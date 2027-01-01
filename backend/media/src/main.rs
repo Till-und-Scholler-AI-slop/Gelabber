@@ -3,7 +3,8 @@ use std::process::ExitCode;
 use tokio::net::TcpListener;
 use tracing::{error, info};
 
-use gelabber_media::{AppState, Config, app, telemetry};
+use gelabber_media::{AppState, Config, app, without_delay};
+use gelabber_shared::telemetry;
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -55,7 +56,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // The peer address keys the pending-socket cap when no proxy wrote
     // `X-Forwarded-For` (`ws::client_key`).
     axum::serve(
-        listener,
+        without_delay(listener),
         app(state.clone()).into_make_service_with_connect_info::<std::net::SocketAddr>(),
     )
     .with_graceful_shutdown(async move {

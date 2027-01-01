@@ -113,7 +113,6 @@ export function MemberSelectionBar({
             <>
               <Button
                 size="sm"
-                variant="danger"
                 disabled={busy}
                 onClick={() => setAsking("ban")}
               >
@@ -121,7 +120,6 @@ export function MemberSelectionBar({
               </Button>
               <Button
                 size="sm"
-                variant="danger-outline"
                 disabled={busy}
                 onClick={() => setAsking("kick")}
               >

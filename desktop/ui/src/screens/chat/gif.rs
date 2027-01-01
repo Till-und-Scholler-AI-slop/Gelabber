@@ -1,25 +1,27 @@
-//! The GIF picker (components/GifPicker.tsx in a wide `Modal`): the
-//! account's favourites, topics and trending GIFs, a search after 550ms of
-//! typing, three columns of 150×112 tiles, "Weitere GIFs anzeigen" and the
-//! KLIPY attribution. And the star a GIF has here and in a message.
+//! The GIF picker in the composer's tray (tray.rs): the account's
+//! favourites, topics and trending GIFs, a search after 550ms of typing, a
+//! grid of tiles, "Weitere GIFs anzeigen" and the KLIPY attribution. And
+//! the star a GIF has here and in a message.
 
-use egui::{Color32, Rect, Sense, Stroke, StrokeKind, TextBuffer, Ui, Vec2, pos2, vec2};
+use egui::{Color32, Rect, Sense, Ui, Vec2, pos2, vec2};
 use gelabber_client::{ApiError, Client, Gif, GifFavourites, GifPage, GifPick, PickedGif};
 use gelabber_i18n::{chat as texts, common};
 
+use super::emoji::{LINE, LINE_GAP};
 use crate::icons::{self, Icon};
 use crate::images::{Fit, ImageState, Images, cover_uv};
 use crate::task::{Pending, poll};
-use crate::text::{Block, TextStyle};
+use crate::text::Block;
 use crate::theme::{Theme, corner};
+use crate::widgets::scroll;
 use crate::widgets::tooltip::{Side, Tooltip};
-use crate::widgets::{Modal, ModalWidth};
 
 const DEBOUNCE: f64 = 0.55;
-const LABEL: TextStyle = TextStyle::new(14.0, 500.0, 20.0 / 14.0);
-const INPUT: TextStyle = TextStyle::new(14.0, 400.0, 1.5);
-const SMALL: TextStyle = TextStyle::new(12.0, 400.0, 16.0 / 12.0);
 const TILE_H: f32 = 112.0;
+/// A tile's width at least.
+const TILE_W: f32 = 130.0;
+/// A topic's width at least.
+const TOPIC_W: f32 = 84.0;
 const GAP: f32 = 6.0;
 /// Favourites shown before "Alle … anzeigen": two rows, so the topics and
 /// trending GIFs stay in reach below a long list.
@@ -52,25 +54,21 @@ impl GifState {
     }
 }
 
-fn status(state: &GifState) -> String {
+/// What there is to say where the GIFs are not.
+fn status(state: &GifState) -> Option<String> {
     if state.request.is_some() && !state.more {
-        return texts::gif_loading().into();
+        return Some(texts::gif_loading().into());
     }
     if let Some(error) = &state.error {
-        return match error.code() {
+        return Some(match error.code() {
             "rate_limited" | "upstream_quota" | "upstream_unavailable" => {
                 crate::rules::error_message(error.code()).to_owned()
             }
             _ if state.gifs.is_empty() => texts::gif_failed().into(),
             _ => texts::gif_more_failed().into(),
-        };
+        });
     }
-    let query = state.query.clone().unwrap_or_default();
-    match (state.gifs.len(), query.is_empty()) {
-        (0, _) => texts::gif_none().into(),
-        (n, true) => texts::gif_trending(n as u64),
-        (n, false) => texts::gif_found(n as u64, &query),
-    }
+    state.gifs.is_empty().then(|| texts::gif_none().into())
 }
 
 fn fetch(client: &Client, query: &str, page: Option<u32>) -> Pending<Result<GifPage, ApiError>> {
@@ -140,8 +138,11 @@ impl Star {
         if self != Self::Kept && !focused && !ui.rect_contains_pointer(picture) {
             return false;
         }
-        ui.painter()
-            .rect_filled(r, corner(5.0), Color32::from_black_alpha(166));
+        ui.painter().rect_filled(
+            r,
+            corner(Theme::of(ui.ctx()).radius.sm),
+            Color32::from_black_alpha(166),
+        );
         let color = match self {
             Self::Add => Color32::WHITE,
             Self::Kept => Color32::from_rgb(0xff, 0xd2, 0x4a),
@@ -240,12 +241,7 @@ pub fn paint_picture(
         }
         Some(ImageState::Loading) => {}
         Some(ImageState::Failed) | None => {
-            let block = Block::single(
-                ui,
-                "GIF",
-                TextStyle::new(13.0, 700.0, 1.5).tracking(0.04),
-                c.muted,
-            );
+            let block = Block::single(ui, "GIF", crate::text::UI, c.muted);
             block.paint(ui.painter(), r.center() - block.size() / 2.0);
         }
     }
@@ -265,7 +261,8 @@ enum Asked {
     Star(Gif, bool),
 }
 
-/// Three columns of GIFs; `section` tells the grids apart.
+/// GIFs in as many columns as the width takes, two at least; `section`
+/// tells the grids apart.
 fn grid(
     ui: &mut Ui,
     images: &Images,
@@ -274,15 +271,16 @@ fn grid(
     favourites: Option<&GifFavourites>,
 ) -> Option<Asked> {
     let width = ui.available_width();
-    let tile = vec2((width - 2.0 * GAP) / 3.0, TILE_H);
-    let rows = gifs.len().div_ceil(3) as f32;
+    let cols = (((width + GAP) / (TILE_W + GAP)).floor() as usize).max(2);
+    let tile = vec2((width - (cols as f32 - 1.0) * GAP) / cols as f32, TILE_H);
+    let rows = gifs.len().div_ceil(cols) as f32;
     let height = (rows * (TILE_H + GAP) - GAP).max(0.0);
     let (grid, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let mut asked = None;
     for (i, gif) in gifs.iter().enumerate() {
         let at = vec2(
-            (i % 3) as f32 * (tile.x + GAP),
-            (i / 3) as f32 * (TILE_H + GAP),
+            (i % cols) as f32 * (tile.x + GAP),
+            (i / cols) as f32 * (TILE_H + GAP),
         );
         let r = Rect::from_min_size(grid.min + at, tile);
         if !ui.is_rect_visible(r) {
@@ -296,7 +294,8 @@ fn grid(
         } else {
             Color32::from_gray(235)
         };
-        paint_picture(ui, images, gif, r, 7.0, plays(ui, &resp), tint);
+        let radius = Theme::of(ui.ctx()).radius.sm;
+        paint_picture(ui, images, gif, r, radius, plays(ui, &resp), tint);
         if resp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
@@ -316,12 +315,12 @@ fn grid(
 }
 
 fn heading(ui: &mut Ui, text: &str) {
-    let color = Theme::of(ui.ctx()).c.text;
-    let resp = crate::text::label(ui, text, TextStyle::new(13.0, 600.0, 1.5), color);
+    let color = Theme::of(ui.ctx()).c.muted;
+    let resp = crate::text::label(ui, text, crate::text::META, color);
     crate::widgets::announce(&resp, egui::Role::Heading, text);
 }
 
-/// The tiles that help to browse, four in a row. The word is the search it
+/// The tiles that help to browse, all in a row or four. The word is the search it
 /// runs: a fixed list costs none of the provider's quota until one is
 /// clicked.
 fn topics(ui: &mut Ui) -> Option<&'static str> {
@@ -337,14 +336,17 @@ fn topics(ui: &mut Ui) -> Option<&'static str> {
     ];
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    let tile = vec2((ui.available_width() - 3.0 * GAP) / 4.0, 44.0);
-    let size = vec2(ui.available_width(), 2.0 * tile.y + GAP);
+    let width = ui.available_width();
+    let cols = if width >= 8.0 * (TOPIC_W + GAP) { 8 } else { 4 };
+    let tile = vec2((width - (cols as f32 - 1.0) * GAP) / cols as f32, 32.0);
+    let rows = words.len().div_ceil(cols) as f32;
+    let size = vec2(width, rows * (tile.y + GAP) - GAP);
     let (area, _) = ui.allocate_exact_size(size, Sense::hover());
     let mut chosen = None;
     for (i, word) in words.into_iter().enumerate() {
         let at = vec2(
-            (i % 4) as f32 * (tile.x + GAP),
-            (i / 4) as f32 * (tile.y + GAP),
+            (i % cols) as f32 * (tile.x + GAP),
+            (i / cols) as f32 * (tile.y + GAP),
         );
         let r = Rect::from_min_size(area.min + at, tile);
         let resp = ui.interact(
@@ -354,14 +356,14 @@ fn topics(ui: &mut Ui) -> Option<&'static str> {
         );
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, word));
         let fill = if resp.hovered() { c.hover } else { c.surface };
-        ui.painter().rect_filled(r, corner(7.0), fill);
-        let block = Block::single(ui, word, TextStyle::new(14.0, 600.0, 1.5), c.text);
+        ui.painter().rect_filled(r, corner(theme.radius.sm), fill);
+        let block = Block::single(ui, word, crate::text::UI, c.text);
         block.paint(ui.painter(), r.center() - block.size() / 2.0);
         if resp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         if resp.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
-            crate::widgets::focus_ring_edge(ui.painter(), r, 7.0, &theme);
+            crate::widgets::focus_ring_edge(ui.painter(), r, theme.radius.sm, &theme);
         }
         if resp.clicked() {
             chosen = Some(word);
@@ -370,16 +372,18 @@ fn topics(ui: &mut Ui) -> Option<&'static str> {
     chosen
 }
 
-/// Shows the picker; `Some(Some(picked))` chosen, `Some(None)` closed.
-pub fn show(
-    ctx: &egui::Context,
+/// The picker in `area` on a surface in `ground`; what was chosen.
+pub fn body(
+    ui: &mut Ui,
+    area: Rect,
+    ground: Color32,
     client: &Client,
     images: &Images,
     state: &mut GifState,
-) -> Option<Option<PickedGif>> {
-    let theme = Theme::of(ctx);
+) -> Option<PickedGif> {
+    let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    let now = ctx.input(|i| i.time);
+    let now = ui.input(|i| i.time);
     let wanted = state.input.trim().to_owned();
     if state.query.as_deref() != Some(wanted.as_str()) {
         // Only typing waits: a topic and the emptied field answer at once.
@@ -391,7 +395,8 @@ pub fn show(
             state.more = false;
             state.request = Some(fetch(client, &wanted, None));
         } else {
-            ctx.request_repaint_after(std::time::Duration::from_secs_f64(DEBOUNCE));
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs_f64(DEBOUNCE));
         }
     }
     if let Some(result) = poll(&mut state.request) {
@@ -406,164 +411,137 @@ pub fn show(
         state.more = false;
     }
     let kept = client.with_state(|s| s.gif_favourites.clone());
+
+    // The search, and whose GIFs they are, which the provider asks for.
+    let line = Rect::from_min_size(area.min, vec2(area.width(), LINE));
+    let by = Block::single(
+        ui,
+        "Powered by KLIPY", // i18n-ok: the provider's attribution
+        crate::text::TIME,
+        c.muted,
+    );
+    let by_left = line.right() - 4.0 - by.width();
+    by.paint(
+        ui.painter(),
+        pos2(by_left, line.center().y - by.height() / 2.0),
+    );
+    let input_id = egui::Id::unique("gelabber-gif-search");
+    let before = state.input.clone();
+    super::emoji::search_field(
+        ui,
+        line.with_max_x(by_left - 12.0),
+        input_id,
+        &mut state.input,
+        (texts::gif_search(), "Search KLIPY"), // i18n-ok: the provider's words
+        SEARCH_MAX,
+    );
+    if state.input != before {
+        state.changed_at = now;
+    }
+    if !state.mounted {
+        state.mounted = true;
+        ui.memory_mut(|m| m.request_focus(input_id));
+        // A star set on another device shows with the next look.
+        client.load_gif_favourites();
+    }
+
+    let query = state.query.clone().unwrap_or_default();
+    let view = area.with_min_y((line.bottom() + LINE_GAP).min(area.bottom()));
+    let scroller = egui::ScrollArea::vertical()
+        // Another search starts at its first GIF.
+        .id_salt(("gelabber-gif-grid", &query))
+        .max_height(view.height())
+        .auto_shrink(false)
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden);
     let mut asked = None;
-    let output = Modal::new("gif-picker", texts::composer_send_gif())
-        .width(ModalWidth::Wide)
-        .show(
-            ctx,
-            |ui| {
-                let width = ui.available_width();
-                ui.spacing_mut().item_spacing.y = 12.0;
-                crate::text::label(ui, texts::gif_search(), LABEL, c.text);
-                let input_id = egui::Id::unique("gelabber-gif-search");
-                let (r, _) = ui.allocate_exact_size(vec2(width, 39.0), Sense::hover());
-                let focused = ui.memory(|m| m.has_focus(input_id));
-                crate::widgets::field_box(ui.painter(), r, &theme, focused, false);
-                let color = c.text;
-                let mut layouter = move |ui: &Ui, buf: &dyn TextBuffer, _w: f32| {
-                    let mut job = crate::text::job(buf.as_str(), INPUT, color, None);
-                    job.keep_trailing_whitespace = true;
-                    ui.fonts_mut(|f| f.layout_job(job))
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(view));
+    scroll::soft(&mut child, scroller, ground, 0.0, |ui| {
+        ui.set_width(area.width());
+        ui.spacing_mut().item_spacing.y = GAP;
+        if query.is_empty() {
+            let list = kept.as_ref().map_or(&[][..], |list| &list.gifs);
+            if !list.is_empty() {
+                let count = if state.all_favourites {
+                    list.len()
+                } else {
+                    list.len().min(FAVOURITES_SHOWN)
                 };
-                let before = state.input.clone();
-                ui.scope_builder(egui::UiBuilder::new().max_rect(r.shrink(1.0)), |ui| {
-                    egui::TextEdit::singleline(&mut state.input)
-                        .id(input_id)
-                        .frame(egui::Frame::NONE.inner_margin(egui::Margin::same(8)))
-                        .desired_width(r.width() - 2.0)
-                        .char_limit(SEARCH_MAX)
-                        .layouter(&mut layouter)
-                        .show(ui)
-                        .response
-                        .response
-                        // The label above names the field (`<label for>`).
-                        .accessible_name(texts::gif_search())
-                });
-                if state.input.is_empty() {
-                    Block::single(ui, "Search KLIPY", INPUT, c.subtle) // i18n-ok
-                        .paint(ui.painter(), pos2(r.left() + 9.0, r.top() + 9.0));
-                }
-                if state.input != before {
-                    state.changed_at = now;
-                }
-                if !state.mounted {
-                    state.mounted = true;
-                    ui.memory_mut(|m| m.request_focus(input_id));
-                    // A star set on another device shows with the next look.
-                    client.load_gif_favourites();
-                }
-                crate::text::label(ui, &status(state), SMALL, c.muted);
-                if state.error.is_some()
-                    && state.gifs.is_empty()
-                    && retry_button(ui, width, common::try_again())
-                {
-                    let q = state.query.clone().unwrap_or_default();
-                    state.error = None;
-                    state.request = Some(fetch(client, &q, None));
-                }
-                let query = state.query.clone().unwrap_or_default();
-                egui::ScrollArea::vertical()
-                    .id_salt("gelabber-gif-grid")
-                    .max_height((ctx.content_rect().height() * 0.5).floor())
-                    .auto_shrink([false, true])
-                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-                    .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.y = GAP;
-                        if query.is_empty() {
-                            let list = kept.as_ref().map_or(&[][..], |list| &list.gifs);
-                            if !list.is_empty() {
-                                let count = if state.all_favourites {
-                                    list.len()
-                                } else {
-                                    list.len().min(FAVOURITES_SHOWN)
-                                };
-                                heading(ui, texts::gif_favourites());
-                                asked = grid(ui, images, "kept", &list[..count], kept.as_ref());
-                                if list.len() > FAVOURITES_SHOWN {
-                                    let label = if state.all_favourites {
-                                        texts::gif_fewer_favourites().to_owned()
-                                    } else {
-                                        texts::gif_all_favourites(list.len() as u64)
-                                    };
-                                    if retry_button(ui, width, &label) {
-                                        state.all_favourites = !state.all_favourites;
-                                    }
-                                }
-                                ui.add_space(10.0);
-                            }
-                            heading(ui, texts::gif_topics());
-                            if let Some(topic) = topics(ui) {
-                                state.input = topic.to_owned();
-                                state.changed_at = f64::NEG_INFINITY;
-                                // The tile goes with the search it starts.
-                                ui.memory_mut(|m| m.request_focus(input_id));
-                            }
-                            ui.add_space(10.0);
-                            heading(ui, texts::gif_trending_title());
-                        }
-                        let found = grid(ui, images, "found", &state.gifs, kept.as_ref());
-                        asked = found.or(asked.take());
-                    });
-                if let Some(page) = state.next {
-                    let label = if state.more {
-                        texts::gif_loading_more()
+                heading(ui, texts::gif_favourites());
+                asked = grid(ui, images, "kept", &list[..count], kept.as_ref());
+                if list.len() > FAVOURITES_SHOWN {
+                    let label = if state.all_favourites {
+                        texts::gif_fewer_favourites().to_owned()
                     } else {
-                        texts::gif_more()
+                        texts::gif_all_favourites(list.len() as u64)
                     };
-                    if retry_button(ui, width, label) && !state.more {
-                        let q = state.query.clone().unwrap_or_default();
-                        state.more = true;
-                        state.request = Some(fetch(client, &q, Some(page)));
+                    if more_button(ui, &label) {
+                        state.all_favourites = !state.all_favourites;
                     }
                 }
-                let note = Block::single(
-                    ui,
-                    "Powered by KLIPY", // i18n-ok: the provider's attribution
-                    TextStyle::new(11.0, 400.0, 1.5),
-                    c.muted,
-                );
-                let (r, _) = ui.allocate_exact_size(vec2(width, note.height()), Sense::hover());
-                note.paint(ui.painter(), pos2(r.right() - note.width(), r.top()));
-            },
-            None,
-        );
-    match asked {
-        Some(Asked::Pick(gif)) => {
-            return Some(Some(PickedGif {
-                pick: GifPick {
-                    slug: gif.slug.clone(),
-                    query: state.query.clone().unwrap_or_default(),
-                },
-                gif,
-            }));
+                ui.add_space(GAP);
+            }
+            if let Some(topic) = topics(ui) {
+                state.input = topic.to_owned();
+                state.changed_at = f64::NEG_INFINITY;
+                // The tile goes with the search it starts.
+                ui.memory_mut(|m| m.request_focus(input_id));
+            }
+            ui.add_space(GAP);
         }
-        Some(Asked::Star(gif, keep)) => client.star_gif(&gif, keep),
-        None => {}
+        let found = grid(ui, images, "found", &state.gifs, kept.as_ref());
+        asked = found.or(asked.take());
+        if let Some(status) = status(state) {
+            said(ui, &status);
+        }
+        if state.error.is_some() && state.gifs.is_empty() {
+            if more_button(ui, common::try_again()) {
+                state.error = None;
+                state.request = Some(fetch(client, &query, None));
+            }
+        } else if let Some(page) = state.next {
+            let label = if state.more {
+                texts::gif_loading_more()
+            } else {
+                texts::gif_more()
+            };
+            if more_button(ui, label) && !state.more {
+                state.more = true;
+                state.request = Some(fetch(client, &query, Some(page)));
+            }
+        }
+    });
+    match asked {
+        Some(Asked::Pick(gif)) => Some(PickedGif {
+            pick: GifPick {
+                slug: gif.slug.clone(),
+                query: state.query.clone().unwrap_or_default(),
+            },
+            gif,
+        }),
+        Some(Asked::Star(gif, keep)) => {
+            client.star_gif(&gif, keep);
+            None
+        }
+        None => None,
     }
-    output.close_requested.then_some(None)
 }
 
-fn retry_button(ui: &mut Ui, width: f32, label: &str) -> bool {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let block = Block::single(ui, label, TextStyle::new(14.0, 400.0, 20.0 / 14.0), c.text);
-    let (r, resp) = ui.allocate_exact_size(vec2(width, 38.0), Sense::click());
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
-    ui.painter().rect(
-        r,
-        corner(4.0),
-        Color32::TRANSPARENT,
-        Stroke::new(1.0, c.text),
-        StrokeKind::Inside,
-    );
-    block.paint(
-        ui.painter(),
-        pos2(r.center().x - block.width() / 2.0, r.top() + 9.0),
-    );
-    if resp.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    resp.clicked()
+/// What the grid cannot show, in the middle of its width.
+fn said(ui: &mut Ui, text: &str) {
+    let block = Block::single(ui, text, crate::text::UI, Theme::of(ui.ctx()).c.muted);
+    let size = vec2(ui.available_width(), block.height() + 16.0);
+    let (r, resp) = ui.allocate_exact_size(size, Sense::hover());
+    block.paint(ui.painter(), r.center() - block.size() / 2.0);
+    crate::widgets::announce(&resp, egui::Role::Status, text);
+}
+
+/// A quiet button in the middle of the grid's width.
+fn more_button(ui: &mut Ui, label: &str) -> bool {
+    ui.vertical_centered(|ui| {
+        ui.add(crate::widgets::Button::new(label).small().ghost())
+            .clicked()
+    })
+    .inner
 }
 
 #[cfg(test)]

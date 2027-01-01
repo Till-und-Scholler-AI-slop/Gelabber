@@ -18,8 +18,6 @@ describe("a refused seat (GEL-205)", () => {
 
   it("says when it was one change too many", () => {
     refuse("rate_limited");
-    expect(said()).toEqual([
-      "Du hast gerade zu oft den Platz gewechselt. Warte einen Moment.",
-    ]);
+    expect(said()).toEqual(["Zu oft gewechselt. Warte kurz."]);
   });
 });

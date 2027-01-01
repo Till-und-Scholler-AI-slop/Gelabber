@@ -1,18 +1,15 @@
 //! A person's name as GEL-82 draws it wherever it is styled: in their
 //! font, in their highest role's colour or gradient or in their own colour
-//! as the theme reads it ([`Theme::name_ink`]), then the role's dot and the
-//! role's icon. Every such place lays the name out through [`Name`].
+//! as the theme reads it ([`Theme::name_fill`]), then the role's icon.
+//! Every such place lays the name out through [`Name`].
 
 use egui::{Color32, Id, Rect, Sense, Ui, pos2};
-use gelabber_client::{NameFont, NameStyle, RoleColor};
+use gelabber_client::{NameFont, NameStyle};
 
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{NameFill, Theme};
 
-/// `.role-name__dot`: 6px after the name, 8px wide.
-const DOT_GAP: f32 = 6.0;
-const DOT: f32 = 8.0;
-/// The role icon: 4px after the name, or after the dot.
+/// The role icon: 4px after the name.
 const ICON_GAP: f32 = 4.0;
 
 /// `base` in the person's font: Inter Italic at the place's own weight,
@@ -30,7 +27,6 @@ pub fn with_font(base: TextStyle, font: Option<NameFont>) -> TextStyle {
 pub struct Name {
     style: TextStyle,
     fill: Option<NameFill>,
-    dot: Option<RoleColor>,
     /// The role's name and its icon, laid out.
     icon: Option<(String, Block)>,
 }
@@ -38,16 +34,19 @@ pub struct Name {
 impl Name {
     pub fn new(ui: &Ui, style: &NameStyle, base: TextStyle) -> Self {
         let theme = Theme::of(ui.ctx());
-        let ink = theme.name_ink(style.paint);
         let icon = style.icon.as_ref().map(|icon| {
-            let face = TextStyle::new(base.size, 400.0, base.line_height);
+            let face = TextStyle {
+                weight: 400.0,
+                tracking: 0.0,
+                italic: false,
+                ..base
+            };
             let block = Block::single(ui, &icon.emoji, face, theme.c.text);
             (icon.role.clone(), block)
         });
         Self {
             style: with_font(base, style.font),
-            fill: ink.fill,
-            dot: ink.dot,
+            fill: theme.name_fill(style.paint),
             icon,
         }
     }
@@ -98,37 +97,27 @@ impl Name {
         }
     }
 
-    /// How wide the dot and the icon after the name are.
+    /// How wide the icon after the name is.
     pub fn marks_width(&self) -> f32 {
-        let dot = self.dot.map_or(0.0, |_| DOT_GAP + DOT);
-        dot + self
-            .icon
+        self.icon
             .as_ref()
             .map_or(0.0, |(_, icon)| ICON_GAP + icon.width())
     }
 
-    /// Paints the dot and the icon after a name whose right edge is `x`,
+    /// Paints the icon after a name whose right edge is `x`,
     /// centred on `mid`; the icon reads as its role's name and says it on
     /// hover. Returns their width.
     pub fn paint_marks(&self, ui: &Ui, id: Id, x: f32, mid: f32) -> f32 {
-        let theme = Theme::of(ui.ctx());
-        let mut at = x;
-        if let Some(color) = self.dot {
-            let center = pos2(at + DOT_GAP + DOT / 2.0, mid);
-            crate::screens::shell::common::role_name_dot(ui.painter(), &theme, center, color);
-            at += DOT_GAP + DOT;
-        }
         if let Some((role, icon)) = &self.icon {
-            let top_left = pos2(at + ICON_GAP, mid - icon.height() / 2.0);
+            let top_left = pos2(x + ICON_GAP, mid - icon.height() / 2.0);
             icon.paint(ui.painter(), top_left);
             let rect = Rect::from_min_size(top_left, icon.size());
             let hover = ui
                 .interact(rect, id.with("role-icon"), Sense::hover())
                 .on_hover_text(role);
             crate::widgets::announce(&hover, egui::Role::Image, role);
-            at += ICON_GAP + icon.width();
         }
-        at - x
+        self.marks_width()
     }
 }
 

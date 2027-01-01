@@ -1,8 +1,10 @@
-/* global Response, Request, URL, AbortSignal, btoa, setTimeout */
+/* global Event, EventTarget, Response, Request, URL, AbortSignal, btoa, setTimeout */
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { PUSH_CHOICE_CACHE, PUSH_CHOICE_URL } from "./push.ts";
 
 const source = readFileSync(
   new URL("../../public/sw.js", import.meta.url),
@@ -16,15 +18,15 @@ const offlinePage = readFileSync(
 // cannot import the route table and keeps a pattern of its own (APP_PAGE).
 const appPages = [
   ...readFileSync(new URL("../routes.tsx", import.meta.url), "utf8").matchAll(
-    /\bpath:\s*"([^"]+)"/g,
+    /\bpath:\s*"(\/[^"]*)"/g,
   ),
 ].map(([, path]) => path.replace(/\$\w+/g, "x1"));
 const origin = "https://gelabber.example";
 // The cache name under which browsers keep their copy of offline.html, and
 // the page it was last raised for. See the test at the end of this file.
-const OFFLINE_CACHE = "gelabber-pwa-offline-v5";
+const OFFLINE_CACHE = "gelabber-pwa-offline-v7";
 const OFFLINE_PAGE_SHA256 =
-  "b3baa70bcc8b9fccfbde47f945922448be8d99913011164b9ea13d2e223132a7";
+  "64ccae440d378ac6fc297c2a1e815f44cf5187d7dd07fb91401b2a35267094ce";
 
 function appWindow(path, state = {}) {
   const client = {
@@ -38,7 +40,59 @@ function appWindow(path, state = {}) {
   return client;
 }
 
-function worker({ windows = [], notifications = [], endpoint } = {}) {
+/** The offline page as the worker shows it at `pathname`, with its last
+ * script, the one that retries, run. */
+function openOffline(pathname) {
+  const script = [...offlinePage.matchAll(/<script>(.*?)<\/script>/gs)].at(-1);
+  const taps = [];
+  const window = new EventTarget();
+  const document = Object.assign(new EventTarget(), {
+    hidden: false,
+    querySelectorAll: (selector) =>
+      selector === ".retry"
+        ? [
+            {
+              addEventListener: (type, tap) =>
+                type === "click" && taps.push(tap),
+            },
+          ]
+        : [],
+  });
+  const location = { pathname, reload: vi.fn(), replace: vi.fn() };
+  const serviceWorker = new EventTarget();
+  const navigator = { onLine: false, serviceWorker };
+  runInNewContext(script[1], {
+    addEventListener: window.addEventListener.bind(window),
+    document,
+    location,
+    navigator,
+  });
+  return {
+    ...location,
+    window,
+    tap() {
+      const event = { preventDefault: vi.fn() };
+      taps.forEach((tap) => tap(event));
+      return event;
+    },
+    tell(data) {
+      serviceWorker.dispatchEvent(
+        Object.assign(new Event("message"), { data }),
+      );
+    },
+    comeBack({ onLine }) {
+      navigator.onLine = onLine;
+      document.dispatchEvent(new Event("visibilitychange"));
+    },
+  };
+}
+
+function worker({
+  windows = [],
+  notifications = [],
+  endpoint,
+  pushChoice,
+} = {}) {
   const handlers = new Map();
   const shown = [];
   // On screen until closed, as `getNotifications` lists them.
@@ -78,7 +132,12 @@ function worker({ windows = [], notifications = [], endpoint } = {}) {
   runInNewContext(source, {
     self: {
       location: { origin },
-      clients: { claim, matchAll, openWindow },
+      clients: {
+        claim,
+        matchAll,
+        openWindow,
+        get: async (id) => windows.find((client) => client.id === id),
+      },
       registration: {
         showNotification,
         getNotifications,
@@ -90,9 +149,14 @@ function worker({ windows = [], notifications = [], endpoint } = {}) {
       addEventListener: (name, handler) => handlers.set(name, handler),
     },
     caches: {
-      open: async () => ({
+      open: async (name) => ({
         add,
-        match: async (path) => entries.get(path),
+        match: async (path) =>
+          name === PUSH_CHOICE_CACHE
+            ? path === PUSH_CHOICE_URL && pushChoice
+              ? Response.json(pushChoice)
+              : undefined
+            : entries.get(path),
       }),
       keys: async () => names,
       delete: deleteCache,
@@ -123,6 +187,8 @@ function worker({ windows = [], notifications = [], endpoint } = {}) {
     let response;
     handlers.get("fetch")({
       request: { url: new URL(path, origin).href, mode, method },
+      resultingClientId: "loading",
+      waitUntil: () => {},
       respondWith: (value) => {
         response = value;
       },
@@ -216,23 +282,6 @@ describe("PWA offline worker", () => {
     expect(w.add).not.toHaveBeenCalled();
   });
 
-  it("serves the public offline page for unreachable app deep links", async () => {
-    const w = worker();
-    await w.lifecycle("install");
-    w.fetch.mockRejectedValue(new TypeError("offline"));
-    for (const path of [
-      "/",
-      "/login",
-      "/settings",
-      "/s/abc/c/xyz",
-      "/d/123",
-      "/invite/code",
-    ]) {
-      expect(await w.navigate(path)).toBe(w.entries.get("/offline.html"));
-    }
-    expect(w.add).toHaveBeenCalledOnce();
-  });
-
   // A page the pattern in sw.js leaves out gets the browser's error page when
   // the connection is gone, and a notification tap cannot lead to it.
   it("knows every route of the app as an app page", async () => {
@@ -308,6 +357,76 @@ describe("PWA offline worker", () => {
     expect(await w.navigate("/")).toBe(unavailable);
   });
 
+  describe("on a line that connects but never answers", () => {
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    async function silent() {
+      const page = appWindow("/s/server/c/channel", { id: "loading" });
+      const w = worker({ windows: [page] });
+      await w.lifecycle("install");
+      // The page's request and, once that took too long, the worker's own.
+      const requests = [];
+      w.fetch.mockImplementation(
+        () => new Promise((answer, fail) => requests.push({ answer, fail })),
+      );
+      return { w, page, requests };
+    }
+
+    it("shows the offline page after 15 s", async () => {
+      const { w } = await silent();
+      let shown;
+      void w.navigate("/s/server/c/channel").then((r) => (shown = r));
+      await vi.advanceTimersByTimeAsync(14_999);
+      expect(shown).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(shown).toBe(w.entries.get("/offline.html"));
+    });
+
+    it("passes on an answer that takes long, and asks no further", async () => {
+      const { w, page, requests } = await silent();
+      const response = w.navigate("/s/server/c/channel");
+      await vi.advanceTimersByTimeAsync(14_000);
+      const network = new Response("app shell");
+      requests[0].answer(network);
+      expect(await response).toBe(network);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(requests).toHaveLength(1);
+      expect(page.postMessage).not.toHaveBeenCalled();
+    });
+
+    it("has the offline page load again once the server answers after all", async () => {
+      const { w, page, requests } = await silent();
+      const response = w.navigate("/s/server/c/channel");
+      await vi.advanceTimersByTimeAsync(15_000);
+      await response;
+      // As Chromium does once the offline page is there.
+      requests[0].fail(new TypeError("cancelled"));
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(page.postMessage).not.toHaveBeenCalled();
+      requests[1].answer(new Response(null));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(page.postMessage).toHaveBeenCalledOnce();
+
+      const offline = openOffline("/s/server/c/channel");
+      offline.tell({ type: "something else" });
+      expect(offline.reload).not.toHaveBeenCalled();
+      offline.tell(page.postMessage.mock.calls[0][0]);
+      expect(offline.reload).toHaveBeenCalledOnce();
+    });
+
+    // Else a page that fails at once while the server answers would load
+    // again and again.
+    it("does not have it load again when the connection failed", async () => {
+      const { w, requests } = await silent();
+      const response = w.navigate("/s/server/c/channel");
+      requests[0].fail(new TypeError("offline"));
+      expect(await response).toBe(w.entries.get("/offline.html"));
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(requests).toHaveLength(1);
+    });
+  });
+
   it("returns a network error if the offline cache is unavailable", async () => {
     const w = worker();
     w.fetch.mockRejectedValue(new TypeError("offline"));
@@ -330,8 +449,32 @@ describe("PWA offline worker", () => {
   });
 
   it("retries the address the user wanted, not the start page", () => {
-    expect(offlinePage).toContain("location.reload()");
-    expect(offlinePage).toContain('addEventListener("online", retry)');
+    const link = openOffline("/s/srv/c/chan");
+    const tap = link.tap();
+    expect(tap.preventDefault).toHaveBeenCalledOnce();
+    expect(link.reload).toHaveBeenCalledOnce();
+
+    const online = openOffline("/s/srv/c/chan");
+    online.window.dispatchEvent(new Event("online"));
+    expect(online.reload).toHaveBeenCalledOnce();
+
+    // Back from the background: only once there is a connection.
+    const suspended = openOffline("/s/srv/c/chan");
+    suspended.comeBack({ onLine: false });
+    expect(suspended.reload).not.toHaveBeenCalled();
+    suspended.comeBack({ onLine: true });
+    expect(suspended.reload).toHaveBeenCalledOnce();
+
+    for (const { replace } of [link, online, suspended])
+      expect(replace).not.toHaveBeenCalled();
+
+    // Opened by its own address there is nothing to go back to.
+    const itself = openOffline("/offline.html");
+    itself.tap();
+    expect(itself.replace).toHaveBeenCalledExactlyOnceWith("/");
+    expect(itself.reload).not.toHaveBeenCalled();
+
+    // Without the script the links lead to the same address.
     expect(offlinePage).not.toContain('href="/"');
   });
 });
@@ -485,25 +628,6 @@ describe("PWA push", () => {
   const declarative = ({ title, body, recall, ...data }) => ({
     web_push: 8030,
     notification: { title, body, data: recall ? { ...data, recall } : data },
-  });
-
-  it("shows a pushed message like the page would, with the same tag", async () => {
-    const w = worker();
-    await w.push(declarative(message));
-    expect(w.showNotification).toHaveBeenCalledWith("Ada · #allgemein", {
-      body: "@Bob schau mal",
-      tag: "gelabber:u1:c1",
-      renotify: true,
-      icon: "/icons/icon-192.png",
-      badge: "/icons/badge-96.png",
-      data: {
-        path: "/s/s1/c/c1",
-        user: "u1",
-        channel: "c1",
-        message: "m2",
-        at: "2026-10-17T10:00:00.000002Z",
-      },
-    });
   });
 
   it("shows it with a visible window of the app too", async () => {
@@ -700,31 +824,6 @@ describe("PWA push", () => {
     });
     expect(w.showNotification).toHaveBeenCalledWith(...shownAsBefore);
   });
-
-  it("recalls through a declarative push message too", async () => {
-    const shown = {
-      title: message.title,
-      body: message.body,
-      tag: "gelabber:u1:c1",
-      data: { path: message.path, user: "u1", message: "m2", at: message.at },
-    };
-    const w = worker({ notifications: [shown] });
-    await w.push({
-      web_push: 8030,
-      notification: {
-        ...declared,
-        body: "Nachricht gelöscht",
-        renotify: false,
-        silent: true,
-        data: { ...declared.data, recall: true },
-      },
-      mutable: true,
-    });
-    expect(w.showNotification).toHaveBeenCalledWith(
-      "Ada · #allgemein",
-      expect.objectContaining({ body: "Nachricht gelöscht", silent: true }),
-    );
-  });
 });
 
 // GEL-239: a conversation read on another device leaves this screen, and a
@@ -850,7 +949,6 @@ describe("PWA push: read elsewhere and mark as read", () => {
       headers: {
         "Content-Type": "application/json",
         "X-CSRF-Token": "token-1",
-        "X-Gelabber-Knows": "forums",
       },
       body: JSON.stringify({ message_id: "m2" }),
     });
@@ -1071,33 +1169,6 @@ describe("PWA push: the author's picture and the count", () => {
       body: "",
       data: { count: 3 },
     });
-    // GEL-201 design pass: the title names several messages too, in the
-    // words the push brought.
-    const plural = worker({
-      notifications: [{ tag: "gelabber:u1:c1", ...shownOptions(w) }],
-    });
-    await plural.push({
-      web_push: 8030,
-      notification: {
-        ...pushed().notification,
-        title: "New message from Ada",
-        body: "",
-        data: {
-          ...pushed().notification.data,
-          message: "m3",
-          at: "2026-10-17T10:00:00.000003Z",
-          more: "",
-          many: "New messages from Ada",
-        },
-      },
-    });
-    expect(plural.showNotification.mock.calls.at(-1)[0]).toBe(
-      "New messages from Ada",
-    );
-    expect(shownOptions(plural)).toMatchObject({
-      body: "",
-      data: { count: 4 },
-    });
   });
 
   it("counts nothing a push brought no words for, and nothing shown without a count", async () => {
@@ -1141,6 +1212,26 @@ describe("PWA push: the author's picture and the count", () => {
     expect(shownOptions(w)).toMatchObject({
       silent: true,
       data: { message: "m2", count: 2 },
+    });
+  });
+
+  it("no longer counts a deleted message under a newer one", async () => {
+    const w = worker();
+    await w.push(pushed());
+    const newer = pushed({ message: "m3", at: "2026-10-17T10:00:00.000003Z" });
+    await w.push(newer);
+    const { data } = shownOptions(w);
+    expect(data).toMatchObject({ message: "m3", count: 2 });
+
+    const recalled = worker({
+      notifications: [{ title: "Ada", body: "", tag: "gelabber:u1:c1", data }],
+    });
+    await recalled.push(
+      pushed({ recall: true, more: undefined, body: "Nachricht gelöscht" }),
+    );
+    expect(shownOptions(recalled).data).toMatchObject({
+      message: "m3",
+      count: 1,
     });
   });
 
@@ -1196,6 +1287,16 @@ describe("PWA push subscription renewal", () => {
       },
       body: JSON.stringify(fresh.toJSON()),
     });
+  });
+
+  // GEL-797: the server gives a new subscription without a choice every push.
+  it("keeps the device's push choice", async () => {
+    const pushChoice = { enabled: false, kinds: ["dm"] };
+    const w = worker({ pushChoice });
+    api(w);
+    await w.subscriptionChange({ newSubscription: fresh });
+    const [, { body }] = w.fetch.mock.calls.at(-1);
+    expect(JSON.parse(body)).toEqual({ ...fresh.toJSON(), ...pushChoice });
   });
 
   it("subscribes again with the old key where the browser only dropped it", async () => {

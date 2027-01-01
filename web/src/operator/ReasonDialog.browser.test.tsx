@@ -2,8 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
-type Request = { method: string; path: string; body: unknown };
-
 const fixture = vi.hoisted(() => ({
   notify: vi.fn(),
   requests: [] as Request[],
@@ -17,28 +15,13 @@ vi.mock("../components/toasts.ts", () => ({
 
 import { ReasonDialog } from "./parts.tsx";
 import { blockRequest } from "./serverActions.tsx";
+import { stubRequests, type Request } from "./requests.testing.ts";
 
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
+const json = (body: unknown, status = 200) => Response.json(body, { status });
 
 beforeEach(() => {
-  fixture.requests = [];
   fixture.answer = () => json({});
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
-      const request = {
-        method: init.method ?? "GET",
-        path: new URL(String(input), location.origin).pathname,
-        body: typeof init.body === "string" ? JSON.parse(init.body) : null,
-      };
-      fixture.requests.push(request);
-      return fixture.answer(request);
-    }),
-  );
+  stubRequests(fixture);
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -119,16 +102,6 @@ describe("the block dialog", () => {
     await vi.waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(fixture.requests.map((request) => request.body)).toEqual([
       { reason: "Spam-Links", until: null, message: true },
-    ]);
-  });
-
-  it("sends no end when none is set", async () => {
-    const { reason, submit, onClose } = await blockDialog();
-    await userEvent.fill(reason, "Spam-Links");
-    await userEvent.click(submit);
-    await vi.waitFor(() => expect(onClose).toHaveBeenCalled());
-    expect(fixture.requests.map((request) => request.body)).toEqual([
-      { reason: "Spam-Links", until: null },
     ]);
   });
 

@@ -7,6 +7,7 @@
 // host's C++ compiler. By hand, in desktop/native:
 //   c++ -std=c++20 -O2 -I src -o decoder_restart_test tests/decoder_restart_test.cc && ./decoder_restart_test
 #include "decoder_restart.h"
+#include "expect.h"
 
 #include <cstdio>
 #include <string>
@@ -15,16 +16,6 @@ using gelabber::DecoderRestart;
 
 namespace
 {
-	int failures = 0;
-
-	void Expect(bool holds, const std::string& what)
-	{
-		if (holds)
-			return;
-		++failures;
-		std::printf("FAILED: %s\n", what.c_str());
-	}
-
 	// GEL-520: av1dec decoded frames, failed on one, and dav1d took over for
 	// the rest of the call.
 	void RestartsAfterFrames()

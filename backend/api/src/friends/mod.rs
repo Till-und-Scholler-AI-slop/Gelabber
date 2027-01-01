@@ -21,8 +21,6 @@
 
 pub mod code;
 
-use std::time::Duration;
-
 use axum::Router;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -43,6 +41,7 @@ use crate::error::{ApiError, FieldErrors};
 use crate::gateway::PresenceStatus;
 use crate::gateway::protocol::{RequestEvent, RequestNotice, UserFrame};
 use crate::json::Body;
+use crate::limits;
 use crate::path::Id;
 use crate::privacy::{FriendRequestsFrom, Via};
 use crate::push::Invite;
@@ -54,7 +53,6 @@ pub const COOLDOWN_SECS: i64 = 3600;
 /// Friend-code and username lookups per account and hour (limiter bucket
 /// `friend_code`), so neither can be found by trying.
 pub const CODE_LOOKUPS_PER_HOUR: u32 = 20;
-const HOUR: Duration = Duration::from_secs(3600);
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -255,18 +253,13 @@ fn given(field: Option<&str>) -> Option<&str> {
 /// Counts one lookup of a code or username against
 /// [`CODE_LOOKUPS_PER_HOUR`].
 fn count_lookup(state: &AppState, user: Uuid) -> Result<(), ApiError> {
-    state
-        .limiter
-        .hit(
-            "friend_code",
-            &user.to_string(),
-            CODE_LOOKUPS_PER_HOUR,
-            HOUR,
-        )
-        .map_err(|retry_after| {
-            state.metrics.rate_limited("friend_code");
-            ApiError::RateLimited { retry_after }
-        })
+    limits::account_hit(
+        state,
+        "friend_code",
+        user,
+        CODE_LOOKUPS_PER_HOUR,
+        limits::HOUR,
+    )
 }
 
 /// `POST /api/friends/requests` with `user_id`, `code` or `username`. `201`

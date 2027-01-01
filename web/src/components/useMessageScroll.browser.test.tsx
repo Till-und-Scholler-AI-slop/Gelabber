@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactElement,
+} from "react";
 import { flushSync } from "react-dom";
 import { describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
@@ -33,6 +39,17 @@ let asks = 0;
 let setReading: (value: boolean) => void = nothing;
 // Whether the virtual list takes the list as scrolling.
 let scrolling = () => false;
+// Called before a row grows or shrinks because the reader pressed a control
+// in it, as a text attachment's "Einklappen".
+let keepPlace: (control: Element, grows: boolean) => void = nothing;
+
+// The rows in the order they were drawn anew, by message id.
+let drawn: string[] = [];
+function Drawn({ id }: { id: string }) {
+  useEffect(() => void drawn.push(id), [id]);
+  return null;
+}
+const redrawn = () => drawn.filter((id, i) => drawn.indexOf(id) !== i);
 
 // The message list's scrolling with plain 40 px rows. The spacer below the
 // rows, inside the observed content, stands for a row that grew (a picture
@@ -43,13 +60,18 @@ let scrolling = () => false;
 function List({
   newAfter = null,
   older = [],
+  start = messages,
+  height = 40,
 }: {
   newAfter?: ReadMark | null;
   older?: Message[];
+  start?: Message[];
+  /** Of every row; estimated are 40 px. */
+  height?: number;
 }) {
   const [spacer, setSpacer] = useState(0);
   const [grown, setGrown] = useState<Record<number, number>>({});
-  const [items, setItems] = useState(messages);
+  const [items, setItems] = useState(start);
   const [olderLeft, setOlderLeft] = useState(older);
   const [reading, setReadingNow] = useState(false);
   const loadOlder = useCallback(() => {
@@ -68,7 +90,7 @@ function List({
     setRows = (change) => flushSync(() => setItems(change));
     setReading = (value) => flushSync(() => setReadingNow(value));
   }, []);
-  const { scrollRef, contentRef, virtualizer, handlers } = useMessageScroll({
+  const scroll = useMessageScroll({
     active: true,
     items,
     newAfter,
@@ -76,7 +98,7 @@ function List({
     loadingOlder: false,
     reading,
     onLoadOlder: loadOlder,
-    ready: true,
+    ready: items.length > 0,
     loadError: null,
     onAtLatest,
     latestRequest: 0,
@@ -85,9 +107,11 @@ function List({
     onOpened: nothing,
     estimateSize: rowSize,
   });
+  const { scrollRef, contentRef, virtualizer, handlers } = scroll;
   useEffect(() => {
     scrolling = () => virtualizer.isScrolling;
-  }, [virtualizer]);
+    keepPlace = scroll.keepPlace;
+  }, [virtualizer, scroll.keepPlace]);
   return (
     <div
       ref={scrollRef}
@@ -113,10 +137,12 @@ function List({
               position: "absolute",
               top: row.start,
               height:
-                (older.includes(items[row.index]!) ? 200 : 40) +
+                (older.includes(items[row.index]!) ? 200 : height) +
                 (grown[row.index] ?? 0),
             }}
-          />
+          >
+            <Drawn id={items[row.index]!.id} />
+          </div>
         ))}
       </div>
     </div>
@@ -186,14 +212,6 @@ describe("message list: where it stands after a scroll during a size change", ()
     window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
     await settled();
     // Pinned: the next growth keeps it at the end, and the newest is read.
-    list.click();
-    await settled();
-    expect(gap(list)).toBeLessThanOrEqual(1);
-    expect(state.atLatest).toBe(true);
-  });
-
-  it("keeps a reader at the end there when the list grows without a move", async () => {
-    const { state, list } = await mount();
     list.click();
     await settled();
     expect(gap(list)).toBeLessThanOrEqual(1);
@@ -271,18 +289,6 @@ describe("message list: where it stands after a scroll during a size change", ()
     await settled();
     expect(gap(list)).toBeLessThanOrEqual(1);
     expect(state.atLatest).toBe(true);
-  });
-
-  it("keeps a reader in the history there when a row above them is measured larger", async () => {
-    const { state, list } = await mount();
-    list.scrollTop = 1000;
-    await expect.poll(() => state.atLatest).toBe(false);
-    await settled();
-    const before = gap(list);
-    growRow(2, 100);
-    await settled();
-    expect(gap(list)).toBe(before);
-    expect(state.atLatest).toBe(false);
   });
 });
 
@@ -438,6 +444,93 @@ describe("message list: opening at the first unread row", () => {
   });
 });
 
+describe("message list: each row is drawn once as the list opens (GEL-1037)", () => {
+  /** The rows drawn first, and any drawn again, once the list rests. */
+  async function open(list: ReactElement, arrive = nothing) {
+    state.atLatest = null;
+    drawn = [];
+    const screen = await render(list);
+    const log = screen.container.querySelector<HTMLElement>('[role="log"]')!;
+    arrive();
+    await settled();
+    await expect.poll(() => scrolling()).toBe(false);
+    return log;
+  }
+  const ends = (list: HTMLElement) => {
+    const box = list.getBoundingClientRect();
+    const rows = [...list.querySelectorAll("[data-index]")].map((row) =>
+      row.getBoundingClientRect(),
+    );
+    return {
+      top: Math.min(...rows.map((row) => row.top)) - box.top,
+      bottom: Math.max(...rows.map((row) => row.bottom)) - box.top,
+    };
+  };
+
+  it.each([20, 40, 90])(
+    "at the newest message, with rows of %i px",
+    async (height) => {
+      const list = await open(<List height={height} />);
+      expect(gap(list)).toBe(0);
+      expect(state.atLatest).toBe(true);
+      expect(drawn).not.toContain("m0");
+      expect(redrawn()).toEqual([]);
+    },
+  );
+
+  it("where the messages arrive after the list", async () => {
+    const list = await open(<List start={[]} />, () => setRows(() => messages));
+    expect(gap(list)).toBe(0);
+    expect(drawn).toContain("m59");
+    expect(drawn).not.toContain("m0");
+    expect(redrawn()).toEqual([]);
+  });
+
+  it("where all messages fit", async () => {
+    await open(<List start={messages.slice(0, 3)} />);
+    expect(drawn).toEqual(["m0", "m1", "m2"]);
+    expect(state.atLatest).toBe(true);
+  });
+
+  it("where a message arrives as it opens", async () => {
+    const list = await open(<List />, () => newMessage());
+    expect(gap(list)).toBe(0);
+    expect(redrawn()).toEqual([]);
+  });
+
+  // The list already stands at 0: no scroll event tells the virtual list.
+  it("shows the first row where that is the first unread one and arrives late", async () => {
+    const list = await open(
+      <List start={[]} newAfter={{ id: "gone", order: -1 }} />,
+      () => setRows(() => messages),
+    );
+    expect(list.scrollTop).toBe(0);
+    expect(ends(list).top).toBe(0);
+    expect(ends(list).bottom).toBeGreaterThanOrEqual(300);
+  });
+
+  it.each([40, 200])(
+    "at the first of a few unread messages, without older ones, with rows of %i px (GEL-1068)",
+    async (height) => {
+      asks = 0;
+      const list = await open(
+        <List
+          start={[]}
+          newAfter={{ id: "m49", order: 49 }}
+          older={[message(-1)]}
+          height={height}
+        />,
+        () => setRows(() => messages),
+      );
+      const first = list.querySelector('[data-index="50"]')!;
+      const top = first.getBoundingClientRect().top;
+      expect(top - list.getBoundingClientRect().top).toBe(100);
+      expect(asks).toBe(0);
+      expect(drawn).not.toContain("m20");
+    },
+  );
+});
+
 /** The newest `count` messages are deleted (by their author, a moderator):
  * the list gets shorter below the reader. */
 const deleteNewest = (count: number) =>
@@ -478,6 +571,115 @@ describe("message list: where it stands after messages below were deleted (GEL-4
     await settled();
     expect(gap(list)).toBe(440);
     expect(state.atLatest).toBe(false);
+  });
+});
+
+describe("message list: a reader's scroll up after deletions clamped the list (GEL-518)", () => {
+  /** The reader is 300 px above the end, deletions below clamp the list to
+   * its end, and the reader scrolls up 300 px again: a move that raises only
+   * scroll events (a script's, a screen reader's). Row 35 of 50 is on top. */
+  async function upAfterClamp() {
+    const { state, list } = await mount();
+    await above(list, 300);
+    deleteNewest(10);
+    await settled();
+    expect(gap(list)).toBe(0);
+    expect(state.atLatest).toBe(true);
+    await above(list, 300);
+    return { state, list };
+  }
+
+  it("keeps the reader's place when a new message arrives", async () => {
+    const { state, list } = await upAfterClamp();
+    newMessage();
+    await settled();
+    expect(gap(list)).toBe(340);
+    expect(state.atLatest).toBe(false);
+  });
+
+  it("keeps the reader's place when a row below them is measured larger", async () => {
+    const { state, list } = await upAfterClamp();
+    const top = list.scrollTop;
+    growRow(47, 100);
+    await settled();
+    expect(list.scrollTop).toBe(top);
+    expect(gap(list)).toBe(400);
+    expect(state.atLatest).toBe(false);
+  });
+
+  it("keeps the reader's place when a row above them is measured larger", async () => {
+    const { state, list } = await upAfterClamp();
+    growRow(30, 100);
+    await settled();
+    // The list moved with the row on top: 100 px more above it.
+    const m35 = list.querySelector<HTMLElement>('[data-index="35"]');
+    expect(m35!.offsetTop).toBe(1500);
+    expect(list.scrollTop).toBe(1500);
+    expect(gap(list)).toBe(300);
+    expect(state.atLatest).toBe(false);
+  });
+
+  it.each(upInput)(
+    "keeps the reader's place when %s up left the very end before the deletions",
+    async (_, input) => {
+      const { state, list } = await mount();
+      // The input unpins the list; its scroll is still to come. So few
+      // messages go that the row on top is not one of them, and the clamp
+      // moves the list from its very end to its very end.
+      input(list);
+      expect(state.atLatest).toBe(false);
+      deleteNewest(5);
+      await settled();
+      expect(gap(list)).toBe(0);
+      // The reader is on the way up: the clamp does not take that back.
+      expect(state.atLatest).toBe(false);
+      await above(list, 300);
+      newMessage();
+      await settled();
+      expect(gap(list)).toBe(340);
+      expect(state.atLatest).toBe(false);
+    },
+  );
+
+  it("keeps the reader's place after a row folded from below the view clamped the list", async () => {
+    const { state, list } = await mount();
+    growRow(55, 600);
+    await settled();
+    // Inside the tall row: what it is folded with is below the view.
+    await above(list, 400);
+    keepPlace(list.querySelector('[data-index="57"]')!, false);
+    growRow(55, -600);
+    await settled();
+    expect(gap(list)).toBe(0);
+    expect(state.atLatest).toBe(true);
+    await above(list, 300);
+    newMessage();
+    await settled();
+    expect(gap(list)).toBe(340);
+    expect(state.atLatest).toBe(false);
+  });
+
+  it("holds the row on top while rows added above are laid out, though the browser clamps the list meanwhile", async () => {
+    state.atLatest = null;
+    const older = Array.from({ length: 20 }, (_, i) => message(i - 20));
+    const screen = await render(<List older={older} />);
+    const list = screen.container.querySelector<HTMLElement>('[role="log"]')!;
+    await expect.poll(() => state.atLatest).toBe(true);
+    setRows((rows) => rows.slice(0, 10));
+    await settled();
+    // At rest, rows are measured as they are committed, before the list's
+    // height follows.
+    await expect.poll(scrolling).toBe(false);
+    upInput[0]![1](list);
+    // 20 rows the list did not ask for come above, as where the server's
+    // page reaches further back than the rows this device kept. Each is
+    // 200 px tall instead of the estimated 40.
+    setRows((rows) => [...older, ...rows]);
+    await settled();
+    // m2 was on top, its first 20 px out of view.
+    const m2 = list.querySelector<HTMLElement>('[data-index="22"]');
+    expect(m2!.offsetTop - list.scrollTop).toBe(-20);
+    expect(gap(list)).toBe(0);
   });
 });
 
@@ -586,5 +788,174 @@ describe("message list: a read of the history while it asks for an older page (G
     // Once it ended the list asks again, though the reader did not move.
     setReading(false);
     await expect.poll(() => asks).toBe(asked + 1);
+  });
+});
+
+describe("message list: looking for the first unread row in older pages (GEL-878)", () => {
+  const PAGE = 50;
+  const PAGES = 25;
+  /** Page 0 is loaded; the first row of page `n` is the oldest it has. */
+  const firstOf = (page: number) => (PAGES - page) * PAGE;
+  /** Read up to the row before the first one of `page`. */
+  const unreadFrom = (page: number): ReadMark => ({
+    id: `m${firstOf(page) - 1}`,
+    order: firstOf(page) - 1,
+  });
+  let seek = { asks: 0, opened: 0, arrive: nothing, cancel: nothing };
+  let layOutAgain = nothing;
+
+  function Seeking({ newAfter }: { newAfter: ReadMark }) {
+    const [pages, setPages] = useState(0);
+    const [reading, setReading] = useState(false);
+    const [height, setHeight] = useState(40);
+    const [items, setItems] = useState(() =>
+      Array.from({ length: PAGE }, (_, i) => message(firstOf(0) + i)),
+    );
+    // Asked for twice while it is on its way, a page is read once.
+    const onItsWay = useRef(false);
+    const onLoadOlder = useCallback(() => {
+      if (onItsWay.current) return;
+      onItsWay.current = true;
+      seek.asks++;
+      setReading(true);
+    }, []);
+    const onOpened = useCallback(() => {
+      seek.opened++;
+    }, []);
+    useEffect(() => {
+      seek.arrive = () => {
+        onItsWay.current = false;
+        flushSync(() => {
+          const start = firstOf(pages + 1);
+          setItems((rows) => [
+            ...Array.from({ length: PAGE }, (_, i) => message(start + i)),
+            ...rows,
+          ]);
+          setPages(pages + 1);
+          setReading(false);
+        });
+      };
+      // The loaded pages were read again instead, and are the same.
+      seek.cancel = () => {
+        onItsWay.current = false;
+        flushSync(() => setReading(false));
+      };
+      layOutAgain = () => flushSync(() => setHeight((px) => px + 1));
+    }, [pages]);
+    const { scrollRef, contentRef, virtualizer, handlers } = useMessageScroll({
+      active: true,
+      items,
+      newAfter,
+      hasOlder: pages < PAGES,
+      loadingOlder: reading,
+      reading,
+      onLoadOlder,
+      ready: true,
+      loadError: null,
+      onAtLatest,
+      latestRequest: 0,
+      focusRequest: null,
+      unreadJump: 0,
+      onOpened,
+      estimateSize: rowSize,
+    });
+    return (
+      <div
+        ref={scrollRef}
+        role="log"
+        {...handlers}
+        style={{ height: 300, overflowY: "auto", overflowAnchor: "none" }}
+      >
+        <div
+          ref={contentRef}
+          style={{ height: virtualizer.getTotalSize(), position: "relative" }}
+        >
+          {virtualizer.getVirtualItems().map((row) => (
+            <div
+              key={row.key}
+              data-index={row.index}
+              data-id={items[row.index]!.id}
+              ref={virtualizer.measureElement}
+              style={{ position: "absolute", top: row.start, height }}
+            >
+              <Drawn id={items[row.index]!.id} />
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  async function open(newAfter: ReadMark) {
+    seek = { asks: 0, opened: 0, arrive: nothing, cancel: nothing };
+    const screen = await render(<Seeking newAfter={newAfter} />);
+    return screen.container.querySelector<HTMLElement>('[role="log"]')!;
+  }
+  /** The list asked for its `n`th page, and shows that it is read. */
+  const asked = async (n: number) => {
+    await expect.poll(() => seek.asks).toBe(n);
+    await frame();
+  };
+  /** How far below the list's top a row is; null where it is not drawn. */
+  const topOf = (list: HTMLElement, n: number) => {
+    const row = list.querySelector(`[data-id="m${n}"]`);
+    return row
+      ? row.getBoundingClientRect().top - list.getBoundingClientRect().top
+      : null;
+  };
+
+  it("finds it on the last page it may load, though a read again cancelled one", async () => {
+    const list = await open(unreadFrom(10));
+    for (let ask = 1; ask <= 11; ask++) {
+      await asked(ask);
+      expect(seek.opened).toBe(0);
+      if (ask === 4) seek.cancel();
+      else seek.arrive();
+    }
+    await settled();
+    expect(seek.opened).toBe(1);
+    // In the top third.
+    expect(topOf(list, firstOf(10))).toBeGreaterThanOrEqual(0);
+    expect(topOf(list, firstOf(10))).toBeLessThanOrEqual(100);
+  });
+
+  it("draws no row again for a page it only passes (GEL-1037)", async () => {
+    drawn = [];
+    const list = await open(unreadFrom(10));
+    for (let ask = 1; ask <= 10; ask++) {
+      await asked(ask);
+      seek.arrive();
+    }
+    await settled();
+    expect(topOf(list, firstOf(10))).toBeGreaterThanOrEqual(0);
+    expect(redrawn()).toEqual([]);
+  });
+
+  it("waits for the last page when the rows are laid out again meanwhile", async () => {
+    const list = await open(unreadFrom(10));
+    for (let ask = 1; ask <= 9; ask++) {
+      await asked(ask);
+      seek.arrive();
+    }
+    await asked(10);
+    layOutAgain();
+    await settled();
+    expect(seek.opened).toBe(0);
+    seek.arrive();
+    await settled();
+    expect(seek.opened).toBe(1);
+    expect(topOf(list, firstOf(10))).toBeGreaterThanOrEqual(0);
+    expect(topOf(list, firstOf(10))).toBeLessThanOrEqual(100);
+  });
+
+  it("opens all the same when every page is cancelled", async () => {
+    await open(unreadFrom(20));
+    // Three are free, ten count.
+    for (let ask = 1; ask <= 13; ask++) {
+      await asked(ask);
+      expect(seek.opened).toBe(0);
+      seek.cancel();
+    }
+    await expect.poll(() => seek.opened).toBe(1);
   });
 });

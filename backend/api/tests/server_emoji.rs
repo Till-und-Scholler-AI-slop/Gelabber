@@ -1,10 +1,10 @@
 //! A server's own emoji (GEL-349): who may add, rename and delete them,
 //! their limits, where they react and what goes with them.
 
-use crate::common;
+use crate::common::{self, create_server, join, registered as signed_in};
 
 use axum::http::{Method, StatusCode};
-use gelabber_api::AppState;
+
 use gelabber_api::image_size::fixtures;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -12,36 +12,16 @@ use uuid::Uuid;
 
 use common::{Client, Response};
 
-async fn signed_in(state: &AppState, email: &str, name: &str) -> Client {
-    let mut client = Client::from_state(state.clone());
-    client.bootstrap().await;
-    let res = client.register(email, "test-pass-123", name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
-
 /// A server of `owner`'s: its id and that of its text channel.
 async fn server(owner: &mut Client) -> (String, String) {
-    let res = owner
-        .send(Method::POST, "/api/servers", Some(json!({"name": "Team"})))
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let channels = res.body["channels"].as_array().unwrap();
+    let res = create_server(owner, "Team").await;
+    let channels = res["channels"].as_array().unwrap();
     let text = channels.iter().find(|c| c["kind"] == "text").unwrap();
-    (id_of(&res.body), id_of(text))
+    (id_of(&res), id_of(text))
 }
 
 fn id_of(value: &Value) -> String {
     value["id"].as_str().unwrap().to_owned()
-}
-
-async fn join(owner: &mut Client, member: &mut Client, server: &str) {
-    let path = format!("/api/servers/{server}/invites");
-    let res = owner.send(Method::POST, &path, Some(json!({}))).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let path = format!("/api/invites/{}/join", res.body["code"].as_str().unwrap());
-    let res = member.send(Method::POST, &path, None).await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
 
 async fn upload(
@@ -116,7 +96,7 @@ async fn reactions(client: &mut Client, channel: &str, message: &str) -> Value {
     found["reactions"].clone()
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn added_renamed_and_deleted_by_who_manages_the_server(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool).await;
     let mut ada = signed_in(&state, "ada@example.com", "Ada").await;
@@ -204,7 +184,7 @@ async fn added_renamed_and_deleted_by_who_manages_the_server(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn takes_only_small_still_pictures_with_a_free_name(pool: PgPool) {
     let state = common::state(pool.clone());
     let mut ada = signed_in(&state, "ada@example.com", "Ada").await;
@@ -265,7 +245,7 @@ async fn takes_only_small_still_pictures_with_a_free_name(pool: PgPool) {
     add(&mut ada, &id, "one_more").await;
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn reacts_only_on_its_server_and_takes_its_reactions_along(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = signed_in(&state, "ada@example.com", "Ada").await;
@@ -337,7 +317,7 @@ async fn reacts_only_on_its_server_and_takes_its_reactions_along(pool: PgPool) {
 
 /// A server's pictures go with it, and an emoji outlives its uploader's
 /// membership.
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn stays_without_its_uploader_and_goes_with_its_server(pool: PgPool) {
     let state = common::state(pool.clone());
     let mut ada = signed_in(&state, "ada@example.com", "Ada").await;
@@ -371,4 +351,57 @@ async fn stays_without_its_uploader_and_goes_with_its_server(pool: PgPool) {
             .await
             .unwrap();
     assert_eq!(left, [format!("server-emoji/{id}/{}", id_of(&emoji))]);
+}
+
+/// Once the cleanup worker has claimed an upload, its object may be gone:
+/// the emoji or icon it is for is refused instead of showing nothing.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn an_upload_the_cleanup_worker_claimed_is_refused(pool: PgPool) {
+    let state = common::state(pool.clone());
+    let mut ada = signed_in(&state, "ada@example.com", "Ada").await;
+    let (team, _) = server(&mut ada).await;
+    for (method, path) in [
+        (
+            Method::POST,
+            format!("/api/servers/{team}/emoji?name=claimed"),
+        ),
+        (Method::PUT, format!("/api/servers/{team}/icon")),
+    ] {
+        // The upload is stored, then waits here for the server's row.
+        let mut held = pool.begin().await.unwrap();
+        sqlx::query("SELECT 1 FROM servers FOR UPDATE")
+            .execute(&mut *held)
+            .await
+            .unwrap();
+        let claim = async {
+            loop {
+                let claimed = sqlx::query("UPDATE storage_cleanup SET attempts = 1")
+                    .execute(&pool)
+                    .await
+                    .unwrap()
+                    .rows_affected();
+                if claimed > 0 {
+                    break;
+                }
+                // A poll interval, not a deadline.
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            held.rollback().await.unwrap();
+        };
+        let upload = ada.send_bytes(method, &path, "image/png", fixtures::png(64, 64));
+        let both = async { tokio::join!(upload, claim) };
+        let ((status, body), ()) = tokio::time::timeout(std::time::Duration::from_secs(15), both)
+            .await
+            .expect("the upload is noted for the cleanup worker");
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{path}: {body}");
+        sqlx::query("DELETE FROM storage_cleanup")
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    assert!(names(&mut ada, &team).await.is_empty());
+    let mut res = ada
+        .send(Method::GET, &format!("/api/servers/{team}"), None)
+        .await;
+    assert_eq!(res.body["icon_url"].take(), Value::Null);
 }

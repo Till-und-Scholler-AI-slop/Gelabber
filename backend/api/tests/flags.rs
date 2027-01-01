@@ -2,7 +2,7 @@
 //! who sees the flags, who hears the count, and who hears that a flag was
 //! handled.
 
-use crate::common;
+use crate::common::{self, create_server, post_message as post};
 
 use axum::http::{Method, StatusCode};
 use gelabber_api::AppState;
@@ -43,36 +43,18 @@ async fn world(state: &AppState) -> World {
     let mut mia = registered(state, "mia@example.test", "Mia").await;
     let mut kai = registered(state, "kai@example.test", "Kai").await;
     let eve = registered(state, "eve@example.test", "Eve").await;
-    let res = tom
-        .send(
-            Method::POST,
-            "/api/servers",
-            Some(json!({ "name": "Abend" })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let server = res.body["id"].as_str().unwrap().to_owned();
-    let text = res.body["channels"]
+    let res = create_server(&mut tom, "Abend").await;
+    let server = res["id"].as_str().unwrap().to_owned();
+    let text = res["channels"]
         .as_array()
         .unwrap()
         .iter()
         .find(|c| c["kind"] == "text")
         .unwrap()
         .clone();
-    let invite = tom
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    assert_eq!(invite.status, StatusCode::CREATED, "{}", invite.body);
-    let code = invite.body["code"].as_str().unwrap();
+    let code = common::invite(&mut tom, &server).await;
     for client in [&mut ben, &mut ali, &mut mia, &mut kai] {
-        let res = client
-            .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-            .await;
-        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+        common::join_by_code(client, &code).await;
     }
     let pool = tom.db.clone();
     grant(&pool, &server, mia.user_id(), "Nachrichten", 64).await;
@@ -113,19 +95,6 @@ async fn grant(pool: &PgPool, server: &str, user: &str, name: &str, permissions:
     .execute(pool)
     .await
     .unwrap();
-}
-
-/// Posts `content` and returns the created message.
-async fn post(client: &mut Client, channel: &str, content: &str) -> Value {
-    let res = client
-        .send(
-            Method::POST,
-            &format!("/api/channels/{channel}/messages"),
-            Some(json!({ "content": content })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    res.body
 }
 
 async fn flag(client: &mut Client, message: &str, body: Value) -> common::Response {
@@ -187,7 +156,7 @@ async fn heard_no_flags(client: &mut Client, ws: &mut Ws) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn members_flag_a_message_once_while_it_is_open(pool: PgPool) {
     let state = common::state(pool.clone());
     let mut w = world(&state).await;
@@ -268,7 +237,7 @@ async fn members_flag_a_message_once_while_it_is_open(pool: PgPool) {
     assert_eq!(count, 1);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn flags_count_against_the_report_limit(pool: PgPool) {
     let state = common::state(pool);
     let mut w = world(&state).await;
@@ -289,7 +258,7 @@ async fn flags_count_against_the_report_limit(pool: PgPool) {
     assert_eq!(res.status, StatusCode::TOO_MANY_REQUESTS, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn only_flag_moderators_see_flags_and_the_reporter(pool: PgPool) {
     let state = common::state(pool);
     let mut w = world(&state).await;
@@ -369,7 +338,7 @@ async fn only_flag_moderators_see_flags_and_the_reporter(pool: PgPool) {
     assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_deleted_message_keeps_its_flag(pool: PgPool) {
     let state = common::state(pool);
     let mut w = world(&state).await;
@@ -391,7 +360,7 @@ async fn a_deleted_message_keeps_its_flag(pool: PgPool) {
     assert_eq!(after["snapshot"]["content"], "Gleich weg");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn moderators_hear_the_count_and_the_reporter_hears_it_was_handled(pool: PgPool) {
     let state = common::ws_state(pool);
     let addr = common::serve_ws_state(state.clone()).await;
@@ -458,7 +427,45 @@ async fn moderators_hear_the_count_and_the_reporter_hears_it_was_handled(pool: P
     assert_ne!(res.body["id"], flag_id.as_str());
 }
 
-#[sqlx::test]
+/// Telling the moderators the new count asks what they see once per channel,
+/// however many flags are open in it.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn the_count_does_not_cost_more_with_every_open_flag(pool: PgPool) {
+    // The same answers as migration 0073 gives, and how often it was asked.
+    sqlx::raw_sql(
+        "CREATE SEQUENCE asked; \
+         CREATE OR REPLACE FUNCTION flag_visible_to(p_channel UUID, p_server UUID, p_user UUID) \
+         RETURNS BOOLEAN LANGUAGE sql VOLATILE AS $$ \
+           SELECT nextval('asked') > 0 AND COALESCE(channel_visible_to(p_channel, p_user), \
+             EXISTS (SELECT 1 FROM servers WHERE id = p_server AND owner_id = p_user)) $$",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let state = common::ws_state(pool);
+    let mut w = world(&state).await;
+    let mut costs = Vec::new();
+    for text in ["eins", "zwei", "drei", "vier"] {
+        let message = post(&mut w.ali, &w.text, text).await;
+        let asked = "SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM asked";
+        let before: i64 = sqlx::query_scalar(asked)
+            .fetch_one(&w.tom.db)
+            .await
+            .unwrap();
+        let id = message["id"].as_str().unwrap();
+        let res = flag(&mut w.ben, id, json!({ "reason": "spam" })).await;
+        assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+        let after: i64 = sqlx::query_scalar(asked)
+            .fetch_one(&w.tom.db)
+            .await
+            .unwrap();
+        costs.push(after - before);
+    }
+    assert!(costs[0] > 0);
+    assert_eq!(costs, vec![costs[0]; 4]);
+}
+
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn moderators_see_only_the_flags_of_channels_they_see(pool: PgPool) {
     let state = common::ws_state(pool);
     let addr = common::serve_ws_state(state.clone()).await;

@@ -332,13 +332,13 @@ export function useWithdrawRequest() {
 }
 
 /** A server's own listing form (any member may read it). */
-export function useListingSettings(serverId: string, enabled: boolean) {
+export function useListingSettings(serverId: string, enabled = true) {
   const userId = useUserId();
   const generation = scopeGeneration();
   return useQuery({
     queryKey: directoryKeys.settings(userId, generation, serverId),
     queryFn: ({ signal }) => remote.getListingSettings(serverId, signal),
-    enabled: userId.length > 0 && enabled,
+    enabled: enabled && userId.length > 0,
     staleTime: STALE_MS,
   });
 }
@@ -369,7 +369,7 @@ export function useSaveListingSettings(serverId: string) {
 }
 
 /** The pending requests of a server (owner and `moderate_members`). */
-export function useJoinRequests(serverId: string, enabled: boolean) {
+export function useJoinRequests(serverId: string) {
   const client = useQueryClient();
   const userId = useUserId();
   const generation = scopeGeneration();
@@ -384,7 +384,7 @@ export function useJoinRequests(serverId: string, enabled: boolean) {
       );
       return requests;
     },
-    enabled: userId.length > 0 && enabled,
+    enabled: userId.length > 0,
     staleTime: STALE_MS,
   });
 }

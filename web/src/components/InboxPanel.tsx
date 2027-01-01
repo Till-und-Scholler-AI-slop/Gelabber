@@ -1,12 +1,13 @@
-// The inbox (GEL-221): the account's recent mentions and its unread
-// conversations across every server and the direct messages, each a way
-// into the conversation. Opened from the rail, with Strg/⌘+I and from the
+// The inbox (GEL-221): the account's recent mentions, its unread
+// conversations across every server and the direct messages, what it saved
+// (GEL-120) and what it scheduled (GEL-96), each a way into the
+// conversation. Opened from the rail, with Strg/⌘+I and from the
 // overview's "{n} weitere Kanäle" (inboxView.ts).
 
 import { BotLabel } from "./BotLabel.tsx";
 import { NO_SERVER_EMOJI, ServerEmojiContext } from "./serverEmojiContext.ts";
 import { Link } from "@tanstack/react-router";
-import { useEffect, useId, useMemo, useRef } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { useUserId } from "../auth/scope.ts";
 import { useSession } from "../auth/session.ts";
@@ -14,7 +15,8 @@ import { useBlockedIds } from "../blocks/queries.ts";
 import { useDms } from "../dms/queries.ts";
 import { useConversationName } from "../dms/group.ts";
 import type { Conversation } from "../dms/types.ts";
-import { useT } from "../i18n/catalog.ts";
+import { translate, useT } from "../i18n/catalog.ts";
+import { chat } from "../i18n/catalogs/chat.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { notifications } from "../i18n/catalogs/notifications.ts";
 import { servers as serverTexts } from "../i18n/catalogs/servers.ts";
@@ -35,7 +37,7 @@ import { starterName } from "../servers/starterNames.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import { Avatar } from "./Avatar.tsx";
 import { confirmWithUndo, useMarkEverythingRead } from "./confirmedActions.ts";
-import { CheckCheckIcon, CheckIcon, CloseIcon } from "./Icons.tsx";
+import { CheckIcon, CloseIcon } from "./Icons.tsx";
 import {
   closeInbox,
   showInbox,
@@ -50,10 +52,13 @@ import {
 import { mentionRenderer, messagePing } from "./mentionRenderer.tsx";
 import { personName } from "./personName.ts";
 import { formatFull, formatWhen } from "./messageTime.ts";
+import { lazyPart } from "./lazyPart.tsx";
 import { Modal } from "./Modal.tsx";
+import { requestClose } from "./modalClose.ts";
 import { shellShortcut } from "./shellShortcuts.ts";
 import { notifyError } from "./toasts.ts";
 import { nextChipIndex } from "./ui/chipKeys.ts";
+import "./smallRow.css";
 import "./inbox.css";
 import { ChannelIcon } from "./ChannelIcon.tsx";
 import { postName } from "../forums/postName.ts";
@@ -62,23 +67,58 @@ export function InboxPanel() {
   const t = useT(shell);
   const view = useInboxView((state) => state.view);
   const opened = useInboxView((state) => state.opened);
+  // A scheduled message's text being changed: closing asks first.
+  const [dirty, setDirty] = useState(false);
+  // Open when its account left: not for the next one.
+  useEffect(() => closeInbox, []);
   return (
     <Modal
       open={view !== null}
       onClose={closeInbox}
       title={t("inbox.title")}
       large
+      dirty={dirty}
     >
       {/* Mounted anew each time it opens: the mentions are asked for again. */}
-      {view ? <InboxBody key={opened} view={view} /> : null}
+      {view ? (
+        <InboxBody key={opened} view={view} dirty={dirty} onDirty={setDirty} />
+      ) : null}
     </Modal>
   );
 }
 
-const TABS = ["mentions", "unread"] as const;
+const TABS = ["mentions", "unread", "saved", "scheduled"] as const;
 
-function InboxBody({ view }: { view: NonNullable<InboxView> }) {
+const SavedListPart = lazyPart(
+  () => import("../bookmarks/SavedList.tsx").then((module) => module.SavedList),
+  () => translate(chat, "list.failed"),
+);
+const ScheduledListPart = lazyPart(
+  () =>
+    import("../scheduled/ScheduledList.tsx").then(
+      (module) => module.ScheduledList,
+    ),
+  () => translate(chat, "list.failed"),
+);
+
+function InboxBody({
+  view,
+  dirty,
+  onDirty,
+}: {
+  view: NonNullable<InboxView>;
+  dirty: boolean;
+  onDirty: (dirty: boolean) => void;
+}) {
   const t = useT(shell);
+  const tc = useT(chat);
+  const labels = {
+    mentions: t("inbox.mentions"),
+    unread: t("inbox.unread"),
+    saved: tc("bookmarks.title"),
+    scheduled: tc("schedule.tab"),
+  };
+  const note = <p className="inbox-note">{useT(common)("loading")}</p>;
   const id = useId();
   // Strg/⌘+I closes it again. The workspace's shortcuts rest while a
   // dialog is open; marked handled, this one does not reach them.
@@ -93,7 +133,9 @@ function InboxBody({ view }: { view: NonNullable<InboxView> }) {
   }, []);
   const pick = (tab: (typeof TABS)[number]) => {
     if (tab === view.tab) return;
-    showInbox(tab === "mentions" ? { tab } : { tab, serverId: null });
+    const go = () =>
+      showInbox(tab === "unread" ? { tab, serverId: null } : { tab });
+    void requestClose({ dirty, onClose: go });
   };
   return (
     <div className="inbox">
@@ -122,7 +164,7 @@ function InboxBody({ view }: { view: NonNullable<InboxView> }) {
               if (sibling instanceof HTMLElement) sibling.focus();
             }}
           >
-            {t(tab === "mentions" ? "inbox.mentions" : "inbox.unread")}
+            {labels[tab]}
           </button>
         ))}
       </div>
@@ -134,8 +176,12 @@ function InboxBody({ view }: { view: NonNullable<InboxView> }) {
       >
         {view.tab === "mentions" ? (
           <Mentions />
-        ) : (
+        ) : view.tab === "unread" ? (
           <Unread serverId={view.serverId} />
+        ) : view.tab === "saved" ? (
+          <SavedListPart.Component fallback={note} />
+        ) : (
+          <ScheduledListPart.Component onDirty={onDirty} fallback={note} />
         )}
       </div>
     </div>
@@ -164,33 +210,42 @@ function Mentions() {
     ),
   ]);
   const more = useRef<HTMLDivElement>(null);
-  const { hasNextPage, isFetchingNextPage, fetchNextPage } = query;
-  // The next page once the end of the list comes into view.
+  const {
+    hasNextPage,
+    isFetchingNextPage,
+    isFetchNextPageError,
+    fetchNextPage,
+  } = query;
+  const readsOn = hasNextPage && !isFetchingNextPage && !isFetchNextPageError;
+  // The next page once the end of the list comes into view; after a failed
+  // one only the button reads on.
   useEffect(() => {
     const end = more.current;
-    if (!end || !hasNextPage || isFetchingNextPage) return;
+    if (!end || !readsOn) return;
     const observer = new IntersectionObserver((entries) => {
       if (entries.some((entry) => entry.isIntersecting)) void fetchNextPage();
     });
     observer.observe(end);
     return () => observer.disconnect();
-  }, [hasNextPage, isFetchingNextPage, fetchNextPage, mentions.length]);
+  }, [readsOn, fetchNextPage, mentions.length]);
 
   if (query.isPending)
     return <p className="inbox-note">{tCommon("loading")}</p>;
-  if (query.isError && mentions.length === 0)
-    return (
-      <div className="inbox-note" role="alert">
-        <p>{t("inbox.mentionsFailed")}</p>
-        <button
-          type="button"
-          className="inbox-retry"
-          onClick={() => void query.refetch()}
-        >
-          {tCommon("tryAgain")}
-        </button>
-      </div>
-    );
+  const failed = (
+    <div className="inbox-note" role="alert">
+      <p>{t("inbox.mentionsFailed")}</p>
+      <button
+        type="button"
+        className="inbox-retry"
+        onClick={() =>
+          void (isFetchNextPageError ? fetchNextPage() : query.refetch())
+        }
+      >
+        {tCommon("tryAgain")}
+      </button>
+    </div>
+  );
+  if (query.isError && mentions.length === 0) return failed;
   return (
     <>
       {mentions.length === 0 && !hasNextPage ? (
@@ -208,7 +263,9 @@ function Mentions() {
           ))}
         </ul>
       )}
-      {hasNextPage ? (
+      {isFetchNextPageError ? (
+        failed
+      ) : hasNextPage ? (
         <div ref={more} className="inbox-note" aria-hidden="true">
           {tCommon("loading")}
         </div>
@@ -266,90 +323,68 @@ function MentionRow({
       messagePing(message),
     );
   }, [detail, self, dm, me, message]);
-  const where =
-    mention.server_id === null ? (
-      <span className="inbox-where">
-        <span className="inbox-where__place">
-          {dm ? nameOf(dm) : personName(message.author)}
-        </span>
-        <span className="inbox-where__detail">{t("rail.dms")}</span>
-      </span>
-    ) : (
-      <span className="inbox-where">
-        <span className="inbox-where__place">
-          <ChannelIcon
-            kind={
-              mention.channel_kind === "voice"
-                ? "voice"
-                : mention.channel_kind === "post"
-                  ? "forum"
-                  : "text"
-            }
-            size={14}
-          />
-          {mention.forum_name
+  const place =
+    mention.server_id === null
+      ? t("rail.dms")
+      : `${
+          mention.forum_name
             ? postName(
                 mention.forum_name,
                 hidden ? "" : (mention.channel_name ?? ""),
               )
-            : starterName(
+            : `#${starterName(
                 mention.channel_name ?? "",
                 mention.channel_starter_key,
-              )}
-        </span>
-        <span className="inbox-where__detail">
-          {mention.server_name ?? detail?.name ?? ""}
-        </span>
-      </span>
-    );
+              )}`
+        }, ${mention.server_name ?? detail?.name ?? ""}`;
+  const where = <span className="lr-small-row__place">{place}</span>;
   const body = hidden ? (
-    <>
-      {where}
-      <span className="inbox-mention__text">{ts("contentNotice.hidden")}</span>
-    </>
+    <span className="lr-small-row__main">
+      <span className="lr-small-row__head">{where}</span>
+      <span className="lr-small-row__text">{ts("contentNotice.hidden")}</span>
+    </span>
   ) : (
     <>
-      {where}
-      <span className="inbox-mention__message">
-        <Avatar
-          id={message.author.id}
-          name={message.author.name}
-          url={message.author.avatar_url}
-          decorative
-        />
-        <span className="inbox-mention__body">
-          <span className="inbox-mention__top">
-            <span className="inbox-mention__author">
-              {personName(message.author)}
-              <BotLabel of={message.author} />
-            </span>
-            <time
-              dateTime={message.created_at}
-              title={formatFull(message.created_at)}
-            >
-              {formatWhen(message.created_at)}
-            </time>
-          </span>
-          <span className="inbox-mention__text">
-            {plainLine(message) ??
-              (message.content ? (
-                <ModeratesHere.Provider
-                  value={Boolean(detail && can(detail, "manage_messages"))}
+      <Avatar
+        id={message.author.id}
+        name={message.author.name}
+        url={message.author.avatar_url}
+        decorative
+      />
+      <span className="lr-small-row__main">
+        <span className="lr-small-row__head">
+          <strong>
+            {dm?.kind === "group" ? `${nameOf(dm)}: ` : null}
+            {personName(message.author)}
+            <BotLabel of={message.author} />
+          </strong>
+          {where}
+          <time
+            dateTime={message.created_at}
+            title={formatFull(message.created_at)}
+          >
+            {formatWhen(message.created_at)}
+          </time>
+        </span>
+        <span className="lr-small-row__text">
+          {plainLine(message) ??
+            (message.content ? (
+              <ModeratesHere.Provider
+                value={Boolean(detail && can(detail, "manage_messages"))}
+              >
+                <ServerEmojiContext.Provider
+                  value={detail?.emoji ?? NO_SERVER_EMOJI}
                 >
-                  <ServerEmojiContext.Provider
-                    value={detail?.emoji ?? NO_SERVER_EMOJI}
-                  >
-                    <MessageContent
-                      content={message.content}
-                      renderMention={renderMention}
-                      interactive={false}
-                    />
-                  </ServerEmojiContext.Provider>
-                </ModeratesHere.Provider>
-              ) : (
-                messagePreview(message, "")
-              ))}
-          </span>
+                  <MessageContent
+                    content={message.content}
+                    renderMention={renderMention}
+                    interactive={false}
+                  />
+                </ServerEmojiContext.Provider>
+              </ModeratesHere.Provider>
+            ) : (
+              messagePreview(message, "")
+            ))}
         </span>
       </span>
     </>
@@ -359,7 +394,7 @@ function MentionRow({
       to="/d/$channelId"
       params={{ channelId: message.channel_id }}
       search={{ m: message.id }}
-      className="inbox-mention"
+      className="lr-small-row"
       onClick={closeInbox}
     >
       {body}
@@ -371,7 +406,7 @@ function MentionRow({
       search={{ m: message.id }}
       // A voice channel's message opens its chat, beside the stage.
       hash={mention.channel_kind === "voice" ? VOICE_CHAT_FRAGMENT : undefined}
-      className="inbox-mention"
+      className="lr-small-row"
       onClick={closeInbox}
     >
       {body}
@@ -434,33 +469,31 @@ function Unread({ serverId }: { serverId: string | null }) {
       .catch(failed);
   return (
     <>
-      <div className="inbox-bar">
-        {serverId !== null ? (
-          <span className="inbox-filter">
-            <span className="inbox-filter__label">
-              {t("inbox.only", { server: filter?.name ?? "" })}
+      {serverId === null && groups.length === 0 ? null : (
+        <div className="inbox-bar">
+          {serverId !== null ? (
+            <span className="inbox-filter">
+              <span className="inbox-filter__label">
+                {t("inbox.only", { server: filter?.name ?? "" })}
+              </span>
+              <button
+                type="button"
+                className="inbox-filter__remove"
+                aria-label={t("inbox.removeFilter")}
+                title={t("inbox.removeFilter")}
+                onClick={() => showInbox({ tab: "unread", serverId: null })}
+              >
+                <CloseIcon size={14} />
+              </button>
             </span>
-            <button
-              type="button"
-              className="inbox-filter__remove"
-              aria-label={t("inbox.removeFilter")}
-              title={t("inbox.removeFilter")}
-              onClick={() => showInbox({ tab: "unread", serverId: null })}
-            >
-              <CloseIcon size={14} />
+          ) : null}
+          {groups.length === 0 ? null : (
+            <button type="button" className="inbox-mark-all" onClick={markAll}>
+              {t("rowMenu.markEverythingRead")}
             </button>
-          </span>
-        ) : null}
-        <button
-          type="button"
-          className="inbox-mark-all"
-          disabled={groups.length === 0}
-          onClick={markAll}
-        >
-          <CheckCheckIcon size={16} />
-          {t("rowMenu.markEverythingRead")}
-        </button>
-      </div>
+          )}
+        </div>
+      )}
       {groups.length === 0 ? (
         <p className="inbox-note">{t("inbox.unreadEmpty")}</p>
       ) : (
@@ -521,9 +554,6 @@ function UnreadSection({
                 )}
               </span>
               <span className="inbox-unread__name">{entry.name}</span>
-              <span className="inbox-unread__count">
-                {tServers("overview.new", { count: entry.unread })}
-              </span>
               {entry.mentions > 0 ? (
                 <span
                   className="inbox-unread__mentions"
@@ -532,7 +562,14 @@ function UnreadSection({
                 >
                   @{entry.mentions}
                 </span>
-              ) : null}
+              ) : (
+                <span className="inbox-unread__count">
+                  <span aria-hidden="true">{entry.unread}</span>
+                  <span className="sr-only">
+                    {tServers("overview.new", { count: entry.unread })}
+                  </span>
+                </span>
+              )}
             </>
           );
           return (

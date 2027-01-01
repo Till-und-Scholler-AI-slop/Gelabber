@@ -17,20 +17,11 @@ vi.mock("../api/client.ts", async (original) => ({
 }));
 
 import { ApiError } from "../api/client.ts";
-import type { User } from "../auth/types.ts";
 import { setLocale } from "../i18n/locale.ts";
 import { CONFIRMATION_CHECK_MS, MailSent } from "./RegisterPage.tsx";
+import { fakeUser } from "../auth/user.testing.ts";
 
-const lena: User = {
-  id: "u1",
-  email: "lena@example.com",
-  name: "Lena",
-  username: "lena",
-  username_chosen: true,
-  avatar_url: null,
-  created_at: "2026-01-01T00:00:00Z",
-  locale: "de",
-};
+const lena = fakeUser("u1", "Lena", { created_at: "2026-01-01T00:00:00Z" });
 const CHECK = {
   email: "lena@example.com",
   password: "password123",
@@ -134,7 +125,7 @@ describe("the check-inbox card (GEL-243)", () => {
 
     await expect
       .element(page.getByRole("status"))
-      .toHaveTextContent("Noch nicht bestätigt. Öffne den Link aus der Mail.");
+      .toHaveTextContent("Nicht bestätigt. Öffne den Link in der E-Mail.");
     expect(loginCalls()).toEqual([
       ["/auth/login", expect.objectContaining({ body: CHECK })],
     ]);
@@ -158,7 +149,7 @@ describe("the check-inbox card (GEL-243)", () => {
 
     await confirmed().click();
     await expect
-      .element(page.getByRole("button", { name: "Anmelden…" }))
+      .element(page.getByRole("button", { name: "Anmelden …" }))
       .toBeDisabled();
     now += CONFIRMATION_CHECK_MS;
     focusWindow();
@@ -198,6 +189,6 @@ describe("the check-inbox card (GEL-243)", () => {
 
     await expect
       .element(page.getByRole("status"))
-      .toHaveTextContent("Not confirmed yet. Open the link in the email.");
+      .toHaveTextContent("Not confirmed. Open the link in the email.");
   });
 });

@@ -2,7 +2,10 @@
 //! and only moderators read it at `GET /api/servers/{id}/members/joins`. And
 //! the line about it in the channel the server chose (GEL-138).
 
-use crate::common;
+use crate::common::{
+    self, PASSWORD, history as messages, invite, join_by_code as join_by_invite, list_in_directory,
+    new_channel, registered, text_channel_id,
+};
 
 use axum::http::{Method, StatusCode};
 use gelabber_api::AppState;
@@ -15,22 +18,12 @@ use uuid::Uuid;
 
 use common::Client;
 
-const PASSWORD: &str = "correct horse";
-
 /// The directory is on; the purge worker is off, so the test runs it.
 fn state(pool: PgPool) -> AppState {
     let mut state = common::state(pool);
     state.directory = true;
     state.workers.account_purge = None;
     state
-}
-
-async fn registered(state: &AppState, email: &str, name: &str) -> Client {
-    let mut client = Client::from_state(state.clone());
-    client.bootstrap().await;
-    let res = client.register(email, PASSWORD, name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
 }
 
 fn id_of(client: &Client) -> Uuid {
@@ -45,42 +38,6 @@ async fn create_server(client: &mut Client, name: &str) -> Uuid {
     assert_eq!(status, StatusCode::CREATED);
     let server: Value = serde_json::from_slice(&body).unwrap();
     server["id"].as_str().unwrap().parse().unwrap()
-}
-
-async fn invite(client: &mut Client, server: Uuid) -> String {
-    let res = client
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    res.body["code"].as_str().unwrap().to_owned()
-}
-
-async fn join_by_invite(client: &mut Client, code: &str) {
-    let res = client
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-}
-
-async fn list_in_directory(client: &mut Client, server: Uuid, join_mode: &str) {
-    let res = client
-        .send(
-            Method::PUT,
-            &format!("/api/servers/{server}/listing"),
-            Some(json!({
-                "listed": true,
-                "description": "Kommt vorbei.",
-                "language": "de",
-                "topic": "other",
-                "join_mode": join_mode,
-            })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
 
 async fn joins(client: &mut Client, server: Uuid) -> common::Response {
@@ -148,7 +105,7 @@ async fn join_every_way(
     code
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn each_join_path_records_its_source(pool: PgPool) {
     let state = state(pool);
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
@@ -175,7 +132,7 @@ async fn each_join_path_records_its_source(pool: PgPool) {
 
 /// The code stays when the inviter's account goes; their name does not,
 /// from the moment they delete it, and the purge leaves the entry intact.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_deleted_inviter_leaves_the_code_without_a_name(pool: PgPool) {
     // Without a grace period (GEL-291): phase one runs at once.
     let mut state = state(pool);
@@ -221,7 +178,7 @@ async fn a_deleted_inviter_leaves_the_code_without_a_name(pool: PgPool) {
     assert_eq!(entry(&list, id_of(&cara)), &gone, "{list}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn only_moderators_read_the_joins(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
@@ -259,7 +216,7 @@ async fn only_moderators_read_the_joins(pool: PgPool) {
 
 /// A member from before the source was recorded has no entry; the clients
 /// show "Unknown" for them.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_member_without_a_recorded_source_is_left_out(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
@@ -299,37 +256,12 @@ async fn change(client: &mut Client, server: Uuid, settings: Value) -> common::R
         .await
 }
 
-async fn new_channel(client: &mut Client, server: Uuid, name: &str, kind: &str) -> String {
-    let res = client
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server}/channels"),
-            Some(json!({ "name": name, "kind": kind })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    res.body["id"].as_str().unwrap().to_owned()
-}
-
 /// The channel that gets the lines.
 async fn line_channel(client: &mut Client, server: Uuid) -> String {
     detail(client, server).await["system_channel_id"]
         .as_str()
         .expect("a channel for the lines")
         .to_owned()
-}
-
-/// The messages of `channel`, oldest first.
-async fn messages(client: &mut Client, channel: &str) -> Vec<Value> {
-    let res = client
-        .send(
-            Method::GET,
-            &format!("/api/channels/{channel}/messages"),
-            None,
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    res.body["messages"].as_array().unwrap().clone()
 }
 
 /// Whose joining the messages of `channel` tell, in order.
@@ -360,7 +292,7 @@ async fn lines_age(pool: &PgPool, interval: &str) {
     .unwrap();
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn each_join_path_writes_one_line_in_the_starter_channel(pool: PgPool) {
     let state = state(pool);
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
@@ -369,15 +301,7 @@ async fn each_join_path_writes_one_line_in_the_starter_channel(pool: PgPool) {
     let mut dora = registered(&state, "dora@example.test", "Dora").await;
     let server = create_server(&mut ada, "Werkstatt").await;
     let created = detail(&mut ada, server).await;
-    let starter = created["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|channel| channel["kind"] == "text")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let starter = text_channel_id(&created);
     assert_eq!(created["system_channel_id"], json!(starter));
     let code = join_every_way(&mut ada, &mut bob, &mut cara, &mut dora, server).await;
     // A member who follows an invite again does not join again.
@@ -416,7 +340,7 @@ async fn each_join_path_writes_one_line_in_the_starter_channel(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn members_react_to_a_line_and_nobody_edits_it(pool: PgPool) {
     let state = state(pool);
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
@@ -467,7 +391,7 @@ async fn members_react_to_a_line_and_nobody_edits_it(pool: PgPool) {
     assert_eq!(announced(&mut ada, &channel).await, ["Cara"]);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn who_rejoins_within_a_day_gets_no_second_line(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
@@ -498,7 +422,7 @@ async fn who_rejoins_within_a_day_gets_no_second_line(pool: PgPool) {
     assert_eq!(announced(&mut ada, &second).await, ["Bob"]);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_rush_writes_ten_lines_a_minute(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
@@ -534,7 +458,7 @@ async fn a_rush_writes_ten_lines_a_minute(pool: PgPool) {
     assert_eq!(announced(&mut ada, &channel).await.len(), 11);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn whoever_manages_the_server_chooses_the_channel_or_none(pool: PgPool) {
     let state = state(pool);
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
@@ -591,7 +515,7 @@ async fn whoever_manages_the_server_chooses_the_channel_or_none(pool: PgPool) {
 
 /// The line holds their name, so it does not stay with the messages they
 /// leave to the others.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_deleted_account_takes_its_line_along(pool: PgPool) {
     let mut state = state(pool);
     state.account_deletion_grace_days = 0;

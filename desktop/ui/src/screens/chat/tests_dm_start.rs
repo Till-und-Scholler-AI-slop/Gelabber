@@ -16,6 +16,7 @@ use crate::app::testkit::{
     wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
+use crate::screens::shell::overlays::person_card;
 use crate::setup::Launcher;
 
 const DM: &str = "00000000-0000-4000-8000-0000000000d1";
@@ -166,9 +167,18 @@ fn an_accepted_request_says_since_when_and_the_anniversary() {
     );
     assert!(!button(&h, "Annehmen") && !button(&h, "Ablehnen"));
     assert!(button(&h, "Blockieren"));
-    // "Profil": the card, with the friendship's button.
+    // "Profil": the card, which can end the friendship.
     click_role(&mut h, Role::Button, "Profil");
-    wait_for(&mut h, "the profile", |h| button(h, "Befreundet"));
+    wait_for(&mut h, "the card", |h| {
+        h.query_by_role_and_label(Role::Heading, "Profil von Jonas")
+            .is_some()
+    });
+    person_card::testing::more(&mut h);
+    let offered = person_card::testing::entries(&h);
+    assert!(
+        offered.iter().any(|e| e == "Freund entfernen"),
+        "{offered:?}"
+    );
 }
 
 /// An empty conversation offers "👋 Winken": a double click sends one
@@ -228,8 +238,8 @@ fn no_wave_where_the_user_may_not_write() {
             "incoming",
             json!({"user": jonas(), "created_at": "2026-12-01T00:00:00Z"}),
         ))),
-        "Jonas möchte mit dir befreundet sein.",
-        &["Annehmen", "Ablehnen", "Profil", "Blockieren"],
+        "Jonas möchte dir schreiben.",
+        &["Profil"],
     );
     // The user's request has no message left.
     shows_no_wave(

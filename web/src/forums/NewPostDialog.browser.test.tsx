@@ -1,5 +1,5 @@
 // "Neuer Beitrag" (GEL-272), from the forum's page.
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 
 import { noisePicture } from "../messages/noisePicture.testing.ts";
@@ -18,6 +18,7 @@ const dialog = page.getByRole("dialog", { name: "Neuer Beitrag" });
 const title = dialog.getByRole("textbox", { name: "Titel" });
 const text = dialog.getByLabelText("Text", { exact: true });
 const publish = dialog.getByRole("button", { name: "Veröffentlichen" });
+const fileInput = () => dialog.element().querySelector("input[type=file]")!;
 
 async function open() {
   const forum = await world.open("hilfe");
@@ -25,6 +26,8 @@ async function open() {
   await expect.element(title).toBeVisible();
   return forum;
 }
+
+afterEach(() => void vi.restoreAllMocks());
 
 it("shows the guideline and opens the post it made", async () => {
   const { at } = await open();
@@ -52,7 +55,10 @@ it("shows the guideline and opens the post it made", async () => {
 
 it("needs a title and a text or a file", async () => {
   await open();
-  await publish.click();
+  await expect.element(publish).toHaveAttribute("aria-disabled", "true");
+  // Enter says what is missing.
+  await title.click();
+  await userEvent.keyboard("{Enter}");
   await expect.element(title).toHaveAttribute("aria-invalid", "true");
   await expect
     .element(dialog.getByText("Schreib einen Text oder hänge eine Datei an."))
@@ -69,7 +75,9 @@ it("needs a tag only where the forum asks for one", async () => {
     .toHaveAccessibleDescription("Wähle mindestens einen Tag.");
   await title.fill("Wer hat Zeit?");
   await text.fill("Am Samstag");
-  await publish.click();
+  await expect.element(publish).toHaveAttribute("aria-disabled", "true");
+  await title.click();
+  await userEvent.keyboard("{Enter}");
   await expect
     .element(dialog.getByText("Wähle mindestens einen Tag."))
     .toHaveClass("ui-field-error");
@@ -129,7 +137,7 @@ it("says so when the server refuses the files as a whole", async () => {
   await open();
   await title.fill("Eins");
   await userEvent.upload(
-    dialog.getByLabelText("Datei anhängen"),
+    fileInput(),
     new File(["Karten"], "karten.txt", { type: "text/plain" }),
   );
   world.instead = ({ path }) =>
@@ -146,7 +154,7 @@ it("says so when the server refuses the files as a whole", async () => {
   await publish.click();
   await expect
     .element(dialog.getByRole("alert"))
-    .toHaveTextContent("Dateiübertragung fehlgeschlagen.");
+    .toHaveTextContent("Datei nicht hochgeladen.");
   await expect.element(title).toHaveValue("Eins");
 });
 
@@ -158,7 +166,7 @@ it.each([
   await open();
   await title.fill("Eins");
   await userEvent.upload(
-    dialog.getByLabelText("Datei anhängen"),
+    fileInput(),
     new File(["Karten"], "karten.txt", { type: "text/plain" }),
   );
   world.instead = ({ path }) =>
@@ -243,16 +251,18 @@ it("asks before it drops what was written", async () => {
 
 it("turns a picture before it is published", async () => {
   await open();
-  await userEvent.upload(
-    dialog.getByLabelText("Datei anhängen"),
-    await noisePicture(80, 40),
-  );
+  await userEvent.upload(fileInput(), await noisePicture(80, 40));
   const picture = dialog.getByRole("button", {
     name: "Bild bearbeiten: foto.png",
   });
   await picture.click();
   const editor = page.getByRole("dialog", { name: "Bild bearbeiten" });
   await editor.getByRole("button", { name: "Um 90° drehen" }).click();
+  // A frame can come while the editor still keeps the focus from the page.
+  vi.spyOn(window, "requestAnimationFrame").mockImplementation((frame) => {
+    frame(performance.now());
+    return 0;
+  });
   await editor.getByRole("button", { name: "Anwenden" }).click();
   await expect.element(editor).not.toBeInTheDocument();
   await expect.element(text).toHaveFocus();

@@ -7,13 +7,12 @@
 
 use std::collections::{HashMap, HashSet};
 
-use chrono::{Datelike, Local, Timelike, Utc};
-use egui::{Color32, Rect, Sense, Shape, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
+use egui::{Color32, Rect, Sense, Shape, StrokeKind, Ui, UiBuilder, pos2, vec2};
 use gelabber_client::{
     ApiError, FEEDBACK_TEXT_MAX, FeedbackAuthor, FeedbackClient, FeedbackEntry,
     FeedbackEntryContext, FeedbackKind, FeedbackMessage, FeedbackPage, FeedbackState,
 };
-use gelabber_i18n::{Locale, common, feedback as texts, intl, language};
+use gelabber_i18n::{Locale, common, feedback as texts, language};
 use uuid::Uuid;
 
 use crate::app::AppCtx;
@@ -24,10 +23,10 @@ use crate::screens::settings::controls::{self, TextareaExtras};
 use crate::task::{Pending, poll};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner, space};
-use crate::widgets::{Badge, BadgeTone, Button, FormError, focus_ring, keyboard_focus};
+use crate::widgets::{Badge, BadgeTone, Button, FormError, filled, focus_ring, keyboard_focus};
 
 /// A `<p>` in the page's own type: 16px with the root's 1.5.
-const TEXT: TextStyle = TextStyle::new(16.0, 400.0, 1.5);
+const TEXT: TextStyle = crate::text::BODY;
 /// `.feedback-entry__image img`: at most 160px high.
 const THUMB_MAX_H: f32 = 160.0;
 /// `<Textarea rows={3}>`: three rows of 21px plus the field's padding and
@@ -80,7 +79,7 @@ struct ReplyForm {
     focus_text: bool,
 }
 
-/// `sentAlongLine`: "Web-App · Linux · 0.10.0 · Deutsch · /s/…", leaving out
+/// `sentAlongLine`: "Web-App, Linux, 0.10.0, Deutsch, /s/…", leaving out
 /// what was not sent along.
 pub fn sent_along_line(context: &FeedbackEntryContext) -> String {
     let app = match context.client {
@@ -89,7 +88,7 @@ pub fn sent_along_line(context: &FeedbackEntryContext) -> String {
     };
     let system = context
         .os
-        .map(|os| super::security::os_name(os).unwrap_or(texts::context_unknown_system()));
+        .map(|os| super::devices::os_name(os).unwrap_or(texts::context_unknown_system()));
     let locale = Locale::parse(&context.locale).map(language::option);
     [
         Some(app),
@@ -102,30 +101,7 @@ pub fn sent_along_line(context: &FeedbackEntryContext) -> String {
     .flatten()
     .filter(|part| !part.is_empty())
     .collect::<Vec<_>>()
-    .join(" · ")
-}
-
-fn fields(at: chrono::DateTime<Utc>) -> intl::DateTime {
-    let at = at.with_timezone(&Local);
-    intl::DateTime {
-        year: at.year(),
-        month: at.month(),
-        day: at.day(),
-        weekday: at.weekday().num_days_from_monday(),
-        hour: at.hour(),
-        minute: at.minute(),
-    }
-}
-
-/// `dateStyle: "medium", timeStyle: "short"`: "12.11.2026, 19:15" /
-/// "12 Nov 2026, 19:15".
-pub fn message_time(at: chrono::DateTime<Utc>) -> String {
-    let at = fields(at);
-    format!(
-        "{}, {}",
-        intl::format_date(&at, intl::DateStyle::Medium),
-        intl::format_time(&at)
-    )
+    .join(", ")
 }
 
 fn kind_label(kind: FeedbackKind) -> &'static str {
@@ -334,7 +310,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             }
             entry(ui, app, s, id, width);
         }
-        let more = !s.entries.is_empty() && (s.entries.len() as u64) < s.total;
+        let more = (s.entries.len() as u64) < s.total;
         if more {
             ui.add_space(space::S4);
             let pending = s.request.as_ref().is_some_and(|(first, _)| !*first);
@@ -363,18 +339,10 @@ fn paragraph(ui: &mut Ui, s: &str, style: TextStyle, color: Color32, role: egui:
     crate::widgets::announce(&response, role, s);
 }
 
-/// `.feedback-empty`: the line and its hint, 4px apart.
+/// `.feedback-empty`.
 fn empty(ui: &mut Ui) {
     let c = Theme::of(ui.ctx()).c;
     paragraph(ui, texts::area_empty(), TEXT, c.text, egui::Role::Label);
-    ui.add_space(space::S1);
-    paragraph(
-        ui,
-        texts::area_empty_hint(),
-        text::META,
-        c.muted,
-        egui::Role::Label,
-    );
 }
 
 /// `.feedback-entry`: a bordered card, padding 16, its parts 12px apart.
@@ -403,9 +371,9 @@ fn entry(ui: &mut Ui, app: &mut AppCtx, s: &mut State, id: Uuid, width: f32) {
         background,
         egui::epaint::RectShape::new(
             rect,
-            corner(theme.radius.md),
+            corner(theme.radius.sm),
             c.surface,
-            Stroke::new(1.0, c.border),
+            crate::widgets::line(ui.ctx(), c.border),
             StrokeKind::Inside,
         ),
     );
@@ -532,7 +500,7 @@ fn thumbnail(ui: &mut Ui, app: &AppCtx, url: &str) -> bool {
     response
         .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, texts::image_alt()));
     let painter = ui.painter();
-    painter.rect_filled(rect, corner(theme.radius.md), c.bg);
+    painter.rect_filled(rect, corner(theme.radius.sm), c.bg);
     if let ImageState::Ready(texture) = &state {
         painter.image(
             texture.id(),
@@ -543,12 +511,12 @@ fn thumbnail(ui: &mut Ui, app: &AppCtx, url: &str) -> bool {
     }
     painter.rect_stroke(
         rect,
-        corner(theme.radius.md),
-        Stroke::new(1.0, c.border),
+        corner(theme.radius.sm),
+        crate::widgets::line(ui.ctx(), c.border),
         StrokeKind::Inside,
     );
     if response.has_focus() && keyboard_focus(ui.ctx()) {
-        focus_ring(painter, rect, theme.radius.md, &theme);
+        focus_ring(painter, rect, theme.radius.sm, &theme);
     }
     response.clicked()
 }
@@ -630,7 +598,7 @@ fn thread(ui: &mut Ui, s: &State, entry: &FeedbackEntry) {
             FeedbackAuthor::You => texts::thread_you(),
             FeedbackAuthor::Operators => texts::thread_operators(),
         };
-        let when = message_time(message.created_at);
+        let when = crate::screens::server_settings::medium_date_time(message.created_at);
         let mut pieces = vec![
             Piece::Text(author, text::META.weight(600.0), c.text),
             Piece::Text(&when, text::META, c.muted),
@@ -734,6 +702,7 @@ fn reply(ui: &mut Ui, app: &AppCtx, form: &mut ReplyForm, id: Uuid) {
                 .add(
                     Button::new(texts::submit())
                         .primary()
+                        .needs(filled(&[&form.text]))
                         .pending(pending.then_some(texts::sending())),
                 )
                 .clicked()
@@ -755,11 +724,6 @@ fn reply(ui: &mut Ui, app: &AppCtx, form: &mut ReplyForm, id: Uuid) {
         form.errors = FormErrors::default();
         form.focus_toggle = true;
     } else if send {
-        if form.text.trim().is_empty() {
-            form.errors
-                .set_fields(vec![("text", texts::text_required().to_owned())]);
-            return;
-        }
         form.errors = FormErrors::default();
         let http = app.client.http().clone();
         let text = form.text.trim().to_owned();
@@ -774,7 +738,7 @@ mod tests {
     //! Einstellungen → Feedback against the stand-in API
     //! (FeedbackArea.test.tsx).
 
-    use crate::app::testkit::{click_node, click_role, id_of};
+    use crate::app::testkit::{click_node, click_role, id_of, pressable};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -857,7 +821,7 @@ mod tests {
         };
         assert_eq!(
             sent_along_line(&context),
-            "Web-App · Linux · 0.10.0 · Deutsch · /s/x"
+            "Web-App, Linux, 0.10.0, Deutsch, /s/x"
         );
         let bare = FeedbackEntryContext {
             client: FeedbackClient::Desktop,
@@ -866,7 +830,18 @@ mod tests {
             locale: "en".into(),
             page: None,
         };
-        assert_eq!(sent_along_line(&bare), "Desktop-App · Unbekannt · English");
+        assert_eq!(sent_along_line(&bare), "Desktop-App, Unbekannt, English");
+    }
+
+    /// A message in the thread says when it was written.
+    #[test]
+    fn a_threads_message_says_when() {
+        let _config = TempConfig::new("feedback-when");
+        let api = api(|| Reply::json(entries()), 0, Arc::default());
+        let mut harness = launcher(&api, "/settings/feedback");
+        wait_for_label(&mut harness, "Welchen Browser nutzt du?");
+        let said = harness.query_all_by_label_contains("12.11.2026, ");
+        assert!(said.count() > 0);
     }
 
     /// Each entry as a thread: kind, status, Du and Betreiber, "Neu" on the
@@ -888,14 +863,15 @@ mod tests {
             "Betreiber",
             "Du",
             "Neu",
-            "Die Betreiber haben das als erledigt markiert. Wenn du antwortest, ist es wieder offen.",
+            "Erledigt. Eine Antwort öffnet es wieder.",
         ] {
             assert!(harness.query_by_label(shown).is_some(), "{shown}");
         }
-        assert!(
-            harness
-                .query_by_role_and_label(Role::Link, "Feedback, neue Antwort")
-                .is_some()
+        // The list says where the answer waits.
+        let link = harness.get_by_role_and_label(Role::Link, "App & Hilfe");
+        assert_eq!(
+            link.accesskit_node().description().as_deref(),
+            Some("neue Antwort")
         );
         wait_for(&mut harness, "the read call", |_| !posts.lock().is_empty());
         harness.run_steps(10);
@@ -913,7 +889,7 @@ mod tests {
                 .next()
                 .map(id_of)
         });
-        wait_for_label(&mut harness, "Web-App · Linux · 0.10.0 · Deutsch · /s/x");
+        wait_for_label(&mut harness, "Web-App, Linux, 0.10.0, Deutsch, /s/x");
     }
 
     #[test]
@@ -925,21 +901,9 @@ mod tests {
             Arc::default(),
         );
         let mut harness = launcher(&api, "/settings/feedback");
-        wait_for_label(&mut harness, "Du hast noch kein Feedback geschickt.");
-        assert!(
-            harness
-                .query_by_label(
-                    "Ideen, Probleme und Lob gehen direkt an die Betreiber dieser Instanz."
-                )
-                .is_some()
-        );
-        assert!(
-            harness
-                .query_by_role_and_label(Role::Link, "Feedback")
-                .is_some()
-        );
+        wait_for_label(&mut harness, "Noch kein Feedback.");
         click_role(&mut harness, Role::Button, "Feedback geben");
-        wait_for_label(&mut harness, "Wird mitgeschickt");
+        wait_for_label(&mut harness, "Mit App-Version und Seite");
     }
 
     #[test]
@@ -959,13 +923,13 @@ mod tests {
             Arc::default(),
         );
         let mut harness = launcher(&api, "/settings/feedback");
-        wait_for_label(&mut harness, "Feedback konnte nicht geladen werden.");
+        wait_for_label(&mut harness, "Feedback nicht geladen.");
         click_role(
             &mut harness,
             Role::Button,
             gelabber_i18n::common::try_again(),
         );
-        wait_for_label(&mut harness, "Du hast noch kein Feedback geschickt.");
+        wait_for_label(&mut harness, "Noch kein Feedback.");
         assert_eq!(calls.load(Ordering::SeqCst), 2);
     }
 
@@ -985,8 +949,7 @@ mod tests {
                 .map(id_of)
         });
         wait_for_label(&mut harness, "Deine Antwort");
-        click_role(&mut harness, Role::Button, "Senden");
-        wait_for_label(&mut harness, "Schreib ein paar Worte.");
+        assert!(!pressable(&harness, "Senden"), "nothing is written");
         let field = || {
             harness
                 .query_all_by_label("Deine Antwort")
@@ -1122,7 +1085,7 @@ mod tests {
             click_role(harness, Role::Button, "Senden");
         };
         write(&mut harness, 0);
-        wait_for_label(&mut harness, "Dieser Verlauf ist voll (200 Nachrichten).");
+        wait_for_label(&mut harness, "Voll. Höchstens 200 Nachrichten.");
         click_role(&mut harness, Role::Button, "Abbrechen");
         wait_for(&mut harness, "the form closes", |h| {
             h.query_by_label("Deine Antwort").is_none()
@@ -1147,7 +1110,7 @@ mod tests {
         wait_for(&mut harness, "the status", |_| {
             api.saw("GET /feedback/status")
         });
-        crate::app::testkit::wait_for_path(&mut harness, "/settings/appearance");
+        crate::app::testkit::wait_for_path(&mut harness, "/settings/app");
         assert!(
             harness
                 .query_by_role_and_label(Role::Link, "Feedback")

@@ -6,7 +6,7 @@
 
 use egui::Ui;
 use gelabber_client::{Badge, ChannelKind, OpState, PresenceStatus};
-use gelabber_i18n::{friends, servers, shell};
+use gelabber_i18n::{friends, servers, settings, settings_search, shell};
 use uuid::Uuid;
 
 use super::picker::{self, PickerState, Row, RowIcon};
@@ -14,30 +14,20 @@ use crate::app::AppCtx;
 use crate::icons::Icon;
 use crate::initials::{tile_initials, tile_tone};
 use crate::route::Route;
-use crate::screens::settings::search::{self, Place};
+use crate::screens::settings::search;
 use crate::screens::shell::dialogs::{ForeignInvite, InviteError, Linked, read_link};
 use crate::screens::shell::people::{self, Candidate};
 use crate::screens::shell::{channel_sidebar, common, state};
-use crate::text;
 use crate::theme::Theme;
-use crate::widgets::Modal;
+use crate::widgets::{Modal, ModalWidth};
 
+#[derive(Default)]
 pub struct Switcher {
     picker: PickerState,
     /// Server details were asked for once.
     loading: bool,
     /// The person picked: it stays open until their DM is there.
     waiting: Option<Uuid>,
-}
-
-impl Default for Switcher {
-    fn default() -> Self {
-        Self {
-            picker: PickerState::with_hint(shell::switcher_prefixes()),
-            loading: false,
-            waiting: None,
-        }
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -56,6 +46,16 @@ enum Kind {
     Action,
 }
 
+/// The characters of [`Kind::of_prefix`] as the field shows them.
+fn filters() -> [picker::Filter; 4] {
+    [
+        ('#', shell::switcher_only_channels()),
+        ('!', shell::switcher_only_voice()),
+        ('*', shell::switcher_only_servers()),
+        ('@', shell::switcher_only_people()),
+    ]
+}
+
 impl Kind {
     /// What a query's first character narrows the switcher to.
     fn of_prefix(prefix: char) -> Option<&'static [Self]> {
@@ -69,23 +69,24 @@ impl Kind {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) enum Target {
     Server(Uuid),
     Channel(Uuid, Uuid),
     Dm(Uuid),
     /// Their DM opens or starts.
     Person(Uuid),
-    Setting(Place),
+    /// Its address.
+    Setting(String),
     /// "Alles als gelesen markieren" (GEL-225).
     MarkEverythingRead,
 }
 
 impl Target {
     /// The channel or DM it opens.
-    pub(crate) fn conversation(self) -> Option<Uuid> {
+    pub(crate) fn conversation(&self) -> Option<Uuid> {
         match self {
-            Self::Channel(_, id) | Self::Dm(id) => Some(id),
+            Self::Channel(_, id) | Self::Dm(id) => Some(*id),
             Self::Server(_) | Self::Person(_) | Self::Setting(_) | Self::MarkEverythingRead => None,
         }
     }
@@ -197,8 +198,13 @@ pub(crate) fn entries_of(
                         ChannelKind::Media => Kind::Media,
                         _ => Kind::Text,
                     };
+                    // Often named like the server, or like a DM's person.
+                    let detail = match kind {
+                        Kind::Voice => shell::switcher_voice_detail(&server.name),
+                        _ => server.name.clone(),
+                    };
                     out.push(Entry {
-                        detail: Some(server.name.clone()),
+                        detail: Some(detail),
                         badge,
                         ..Entry::new(kind, ch.name(), Target::Channel(server.id, id))
                     });
@@ -285,9 +291,13 @@ fn person_entry(s: &gelabber_client::State, person: Candidate) -> Entry {
 /// `settingEntries`.
 fn setting_entry(found: search::Found) -> Entry {
     Entry {
-        detail: Some(found.detail),
-        keywords: found.keywords,
-        ..Entry::new(Kind::Setting, found.label, Target::Setting(found.place))
+        detail: Some(match found.page {
+            Some(page) => settings_search::detail(page),
+            None => settings::title().to_owned(),
+        }),
+        aliases: found.names.map(str::to_owned).into(),
+        keywords: found.keywords.join(", "),
+        ..Entry::new(Kind::Setting, found.label, Target::Setting(found.href))
     }
 }
 
@@ -301,19 +311,21 @@ fn unread_rank(b: Badge) -> u8 {
     }
 }
 
-/// `entryScore`: by the name, a person also by their other names. A setting
-/// takes no letters with gaps, which some word nearly always has; the start
-/// of one of its keywords counts as the start of a word.
+/// `entryScore`: by the name, a person also by their other names and a
+/// setting by the other language's. A setting takes no letters with gaps,
+/// which some word nearly always has; the start of one of its keywords
+/// counts as the start of a word.
 fn score(entry: &Entry, query: &str) -> Option<u8> {
-    let by_name = picker::match_score(query, &entry.label);
+    let names = std::iter::once(&entry.label).chain(&entry.aliases);
+    let by_name = names
+        .filter_map(|name| picker::match_score(query, name))
+        .max();
     if entry.kind == Kind::Setting {
         let by_keyword = picker::match_score(query, &entry.keywords);
         let by_keyword = by_keyword.filter(|score| *score >= 3).map(|_| 3);
         return by_name.max(by_keyword).filter(|score| *score >= 2);
     }
-    let by_alias = entry.aliases.iter();
-    let by_alias = by_alias.filter_map(|name| picker::match_score(query, name));
-    by_name.into_iter().chain(by_alias).max()
+    by_name
 }
 
 /// Listed at a time.
@@ -345,19 +357,21 @@ fn rank_all(entries: Vec<Entry>, query: &str) -> Vec<Entry> {
 /// Recent places the empty query lists.
 const RECENT_SHOWN: usize = 8;
 
-/// `unsearched`: the entries while nothing is typed. What is unread, then
-/// "Alles als gelesen markieren", the places opened last (`recent`, newest
-/// first) and the rest as it comes. Without an unread mark (what is unread is
-/// open or muted) the recent places lead, or the first of the rest, and the
-/// action follows them: Enter never marks everything read while there is a
-/// place to open (GEL-734).
-fn unsearched(entries: Vec<Entry>, recent: &[Uuid]) -> Vec<Entry> {
-    let (unread, read): (Vec<Entry>, Vec<Entry>) = entries
-        .into_iter()
-        .partition(|entry| unread_rank(entry.badge) > 0);
-    let (action, mut rest): (Vec<Entry>, Vec<Entry>) = read
+/// The rows a heading stands over, counted from the first.
+type Headings = Vec<(usize, &'static str)>;
+
+/// `unsearched`: the entries while nothing is typed. What is unread, the
+/// places opened last (`recent`, newest first), the rest as it comes and at
+/// the end what is no place: Enter never marks everything read while there
+/// is a place to open (GEL-734).
+fn unsearched(entries: Vec<Entry>, recent: &[Uuid]) -> (Vec<Entry>, Headings) {
+    let (actions, places): (Vec<Entry>, Vec<Entry>) = entries
         .into_iter()
         .partition(|entry| entry.kind == Kind::Action);
+    // A server's mark is that of its channels, which stand here themselves.
+    let (unread, mut rest): (Vec<Entry>, Vec<Entry>) = places
+        .into_iter()
+        .partition(|entry| entry.kind != Kind::Server && unread_rank(entry.badge) > 0);
     let mut visited = Vec::new();
     for id in recent {
         if visited.len() == RECENT_SHOWN {
@@ -368,17 +382,29 @@ fn unsearched(entries: Vec<Entry>, recent: &[Uuid]) -> Vec<Entry> {
             .position(|entry| entry.target.conversation() == Some(*id));
         visited.extend(at.map(|at| rest.remove(at)));
     }
-    let lead = if unread.is_empty() {
-        if visited.is_empty() && !rest.is_empty() {
-            visited.push(rest.remove(0));
+    let room = SHOWN - actions.len();
+    let mut found = Vec::new();
+    let mut headings = Vec::new();
+    for (name, part) in [
+        (shell::switcher_unread(), rank_all(unread, "")),
+        (shell::switcher_recent(), visited),
+        (shell::switcher_more(), rest),
+    ] {
+        let before = found.len();
+        found.extend(part.into_iter().take(room - before));
+        if found.len() > before {
+            headings.push((before, name));
         }
-        [visited, action, Vec::new()]
-    } else {
-        let mut unread = rank_all(unread, "");
-        unread.truncate(SHOWN - action.len());
-        [unread, action, visited]
-    };
-    lead.into_iter().flatten().chain(rest).take(SHOWN).collect()
+    }
+    if !actions.is_empty() {
+        headings.push((found.len(), shell::switcher_actions()));
+        found.extend(actions);
+    }
+    // One group needs no name.
+    if headings.len() == 1 {
+        headings.clear();
+    }
+    (found, headings)
 }
 
 /// People without a DM a word lists; "@" lists more.
@@ -386,7 +412,7 @@ const PEOPLE_SHOWN: usize = 10;
 
 /// The entries that match `query`: its first character may narrow them to
 /// some kinds ([`Kind::of_prefix`]). People and settings come with a word.
-fn places(mut entries: Vec<Entry>, query: &str, recent: &[Uuid]) -> Vec<Entry> {
+fn places(mut entries: Vec<Entry>, query: &str, recent: &[Uuid]) -> (Vec<Entry>, Headings) {
     let mut rest = query.chars();
     let Some(kinds) = rest.next().and_then(Kind::of_prefix) else {
         if query.trim().is_empty() {
@@ -400,13 +426,13 @@ fn places(mut entries: Vec<Entry>, query: &str, recent: &[Uuid]) -> Vec<Entry> {
             entry.kind != Kind::Person || people <= PEOPLE_SHOWN
         });
         found.truncate(SHOWN);
-        return found;
+        return (found, Vec::new());
     };
     entries.retain(|entry| kinds.contains(&entry.kind));
     if rest.as_str().trim().is_empty() {
         unsearched(entries, recent)
     } else {
-        rank(entries, rest.as_str())
+        (rank(entries, rest.as_str()), Vec::new())
     }
 }
 
@@ -427,18 +453,16 @@ fn results(
     query: &str,
     recent: &[Uuid],
     linked: Result<Linked, InviteError>,
-) -> Vec<Found> {
-    let mut found: Vec<Found> = places(entries, query, recent)
-        .into_iter()
-        .map(Found::Place)
-        .collect();
+) -> (Vec<Found>, Headings) {
+    let (places, headings) = places(entries, query, recent);
+    let mut found: Vec<Found> = places.into_iter().map(Found::Place).collect();
     match linked {
         Ok(linked) if query.contains('/') => found.insert(0, Found::Linked(linked)),
         Ok(linked) => found.push(Found::Linked(linked)),
         Err(InviteError::Foreign(Some(invite))) => found.insert(0, Found::ForeignInvite(invite)),
         Err(_) => {}
     }
-    found
+    (found, headings)
 }
 
 fn found_row(found: &Found, theme: &Theme) -> Row {
@@ -460,7 +484,6 @@ fn found_row(found: &Found, theme: &Theme) -> Row {
     Row {
         label,
         detail: Some(detail),
-        note: None,
         trailing: None,
         icon: RowIcon::Glyph(icon),
         badge: Badge::default(),
@@ -479,9 +502,8 @@ pub(crate) fn row_of(e: &Entry, theme: &Theme) -> Row {
             e.label.clone()
         },
         detail: e.detail.clone(),
-        note: None,
         trailing: None,
-        icon: match (e.kind, e.target) {
+        icon: match (e.kind, &e.target) {
             (Kind::Dm | Kind::Person, _) => RowIcon::Avatar {
                 id: e.person,
                 name: e.label.clone(),
@@ -547,32 +569,33 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut Switcher) -> bool {
     }
     let linked = read_link(app.client.http(), &s.picker.query);
     let recent = state::memory(&ctx, user).recent;
-    let found = results(all, &s.picker.query, &recent, linked);
+    let (found, headings) = results(all, &s.picker.query, &recent, linked);
     let theme = Theme::of(&ctx);
     let rows: Vec<Row> = found.iter().map(|f| found_row(f, &theme)).collect();
     let empty = shell::switcher_empty(s.picker.query.trim());
     let mut picked = None;
-    let output = Modal::new("quick-switcher", shell::switcher_title()).show(
-        &ctx,
-        |ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            picked = picker::show(
-                ui,
-                app.images,
-                "quick-switcher",
-                &mut s.picker,
-                shell::switcher_label(),
-                shell::switcher_placeholder(),
-                &rows,
-                &empty,
-                s.waiting.is_some(),
-            );
-            // The hint: body gap 20 + margin-top 12.
-            ui.add_space(32.0);
-            text::label(ui, shell::switcher_hint(), text::META, theme.c.muted);
-        },
-        None,
-    );
+    let output = Modal::new("quick-switcher", shell::switcher_title())
+        .quick()
+        .width(ModalWidth::Wide)
+        .show(
+            &ctx,
+            |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                picked = picker::show_quick(
+                    ui,
+                    app.images,
+                    "quick-switcher",
+                    &mut s.picker,
+                    shell::switcher_label(),
+                    &filters(),
+                    &rows,
+                    &headings,
+                    &empty,
+                    s.waiting.is_some(),
+                );
+            },
+            None,
+        );
     if let Some(i) = picked {
         match &found[i] {
             Found::Place(Entry {
@@ -586,7 +609,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut Switcher) -> bool {
                     return true;
                 }
             },
-            Found::Place(entry) => go(ui, app, entry.target),
+            Found::Place(entry) => go(ui, app, entry.target.clone()),
             Found::Linked(linked) => app.nav.navigate(&linked.path()),
             Found::ForeignInvite(invite) => crate::platform::open_link(&ctx, &invite.url),
         }
@@ -607,7 +630,7 @@ fn go(ui: &Ui, app: &mut AppCtx, target: Target) {
     match target {
         // Asked of the server first, in `show`.
         Target::Person(_) => {}
-        Target::Setting(place) => search::open(ui.ctx(), app, place),
+        Target::Setting(href) => search::open(ui.ctx(), app, &href),
         Target::Dm(c) => app.nav.navigate(&format!("/d/{c}")),
         Target::Channel(s, c) => app.nav.navigate(&format!("/s/{s}/c/{c}")),
         Target::Server(server) => open_server(ui.ctx(), app, server),
@@ -726,10 +749,8 @@ mod tests {
     }
 
     fn listed(entries: Vec<Entry>, query: &str, recent: &[Uuid]) -> Vec<String> {
-        places(entries, query, recent)
-            .into_iter()
-            .map(|entry| entry.label)
-            .collect()
+        let (found, _) = places(entries, query, recent);
+        found.into_iter().map(|entry| entry.label).collect()
     }
 
     /// GEL-196: with nothing unread the place opened last leads, places that
@@ -744,7 +765,7 @@ mod tests {
         // What is unread is muted: nothing marks it.
         let mut entries = channels(&["a", "b"]);
         entries.insert(0, mark_read());
-        assert_eq!(listed(entries, "", &[id(1)]), ["b", "alles gelesen", "a"]);
+        assert_eq!(listed(entries, "", &[id(1)]), ["b", "a", "alles gelesen"]);
     }
 
     #[test]
@@ -755,7 +776,7 @@ mod tests {
         entries.insert(0, mark_read());
         assert_eq!(
             listed(entries, "", &[id(1), id(2)]),
-            ["d", "b", "alles gelesen", "c", "a"]
+            ["d", "b", "c", "a", "alles gelesen"]
         );
         // However much is unread, the action stays in the list.
         let mut entries: Vec<Entry> = (0..60).map(|_| entry("neu", 0, true)).collect();
@@ -791,7 +812,7 @@ mod tests {
         let first = |s: &gelabber_client::State, recent: &[Uuid]| {
             let (entries, _) = entries(s, Some(open), chrono::Utc::now());
             assert!(entries.iter().any(|e| e.kind == Kind::Action));
-            places(entries, "", recent).remove(0).target
+            places(entries, "", recent).0.remove(0).target
         };
         s.read.insert(open, unread(open, false));
         assert_eq!(first(&s, &[open, other]).conversation(), Some(other));
@@ -801,6 +822,34 @@ mod tests {
         assert!(!matches!(first(&s, &[]), Target::MarkEverythingRead));
         s.read.insert(other, unread(other, false));
         assert_eq!(first(&s, &[]).conversation(), Some(other));
+    }
+
+    /// GEL-909: the groups are named where there is more than one, and a
+    /// server whose channels are listed does not count as unread itself.
+    #[test]
+    fn unread_recent_and_the_rest_stand_apart() {
+        let entries = || {
+            let mut all = channels(&["a", "b", "c", "Wohnzimmer"]);
+            all[1].badge.dot = true;
+            all[3].kind = Kind::Server;
+            all[3].badge.dot = true;
+            all.insert(0, mark_read());
+            all
+        };
+        let (found, headings) = places(entries(), "", &[id(2)]);
+        let found: Vec<&str> = found.iter().map(|entry| entry.label.as_str()).collect();
+        assert_eq!(found, ["b", "c", "a", "Wohnzimmer", "alles gelesen"]);
+        assert_eq!(
+            headings,
+            [
+                (0, "Ungelesen"),
+                (1, "Zuletzt besucht"),
+                (2, "Weitere"),
+                (4, "Aktionen")
+            ]
+        );
+        assert!(places(channels(&["a", "b"]), "", &[]).1.is_empty());
+        assert!(places(entries(), "wohn", &[]).1.is_empty());
     }
 
     #[test]
@@ -873,7 +922,8 @@ mod tests {
         let labels = |query: &str, names: &[&str]| -> Vec<String> {
             let entries = names.iter().map(|name| entry(name, 0, false)).collect();
             let linked = parse_invite(query, "https://gelabber.example/invite/x");
-            results(entries, query, &[], linked)
+            let (found, _) = results(entries, query, &[], linked);
+            found
                 .iter()
                 .map(|f| found_row(f, &Theme::dark()).label)
                 .collect()
@@ -955,7 +1005,7 @@ mod tests {
         // An overview is no visit.
         open(&mut h, &format!("/s/{HOME}"));
         open(&mut h, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
-        click_role(&mut h, Role::Button, shell::switcher_open());
+        h.key_press_modifiers(egui::Modifiers::COMMAND, Key::K);
         wait_for_label(&mut h, shell::switcher_title());
         h.key_press(Key::Enter);
         wait_for_path(&mut h, &first);
@@ -1039,10 +1089,8 @@ mod tests {
             all
         };
         let found = |query: &str| -> Vec<(String, Option<String>)> {
-            places(everyone(), query, &[])
-                .into_iter()
-                .map(|e| (e.label, e.detail))
-                .collect()
+            let (found, _) = places(everyone(), query, &[]);
+            found.into_iter().map(|e| (e.label, e.detail)).collect()
         };
         let row = |label: &str, detail: &str| (label.to_owned(), Some(detail.to_owned()));
         let friend = friends::new_message_friend();
@@ -1096,9 +1144,9 @@ mod tests {
     #[test]
     fn settings_are_found_in_both_languages() {
         let first = |query: &str| {
-            let all = search::found_in(|_| true);
+            let all = search::found_in(|_| true, |_| true);
             let all = all.into_iter().map(setting_entry).collect();
-            let found = places(all, query, &[]);
+            let (found, _) = places(all, query, &[]);
             found
                 .into_iter()
                 .next()
@@ -1106,13 +1154,20 @@ mod tests {
         };
         let row = |label: &str, detail: &str| Some((label.to_owned(), detail.to_owned()));
         for query in ["Mikrofon", "microphone", "mikro"] {
-            assert_eq!(first(query), row("Mikrofon", "Einstellungen › Audio"));
+            assert_eq!(first(query), row("Mikrofon", "Einstellungen › Ton & Video"));
         }
-        for query in ["Push-to-Talk", "Sprechtaste", "voice activity"] {
-            assert_eq!(first(query), row("Push-to-Talk", "Einstellungen › Audio"));
+        assert_eq!(
+            first("Push-to-Talk"),
+            row("Push-to-Talk", "Einstellungen › Tastenkürzel")
+        );
+        for query in ["Sprechtaste", "voice activity"] {
+            assert_eq!(first(query), row("Senden", "Einstellungen › Ton & Video"));
         }
         for query in ["Sprache", "language", "English"] {
-            assert_eq!(first(query), row("Sprache", "Einstellungen › Darstellung"));
+            assert_eq!(
+                first(query),
+                row("Sprache der App", "Einstellungen › App & Hilfe")
+            );
         }
         assert_eq!(
             first("dark"),
@@ -1129,7 +1184,10 @@ mod tests {
         assert_eq!(first("@Mikrofon"), None);
 
         let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
-        assert_eq!(first("Mikrofon"), row("Microphone", "Settings › Audio"));
+        assert_eq!(
+            first("Mikrofon"),
+            row("Microphone", "Settings › Sound & video")
+        );
     }
 
     /// The server whose overview is open is no place to switch to.

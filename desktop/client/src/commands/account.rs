@@ -201,17 +201,12 @@ impl Client {
             let work = async move {
                 // Would overwrite a newer server's level with a guess.
                 if body.level == Some(NotificationLevel::Unknown) {
-                    return Err(ApiError::Api {
-                        status: 0,
-                        code: "unknown_level".into(),
-                        message: gelabber_i18n::shell::notify_unknown_level().into(),
-                        fields: serde_json::Value::Null,
-                        retry_after: None,
-                        request_id: None,
-                        scope: None,
-                        limit: None,
-                        measure: None,
-                    });
+                    return Err(ApiError::api(
+                        0,
+                        "unknown_level",
+                        gelabber_i18n::shell::notify_unknown_level(),
+                        serde_json::Value::Null,
+                    ));
                 }
                 match target {
                     SettingTarget::Server(id) => http.set_server_notifications(id, &body).await,
@@ -319,6 +314,17 @@ impl Client {
                 }
             });
         }
+    }
+
+    /// Op key `privacy-load`: reads those settings again where the workspace
+    /// loaded without them.
+    pub fn load_notification_privacy(&self) {
+        let http = self.http().clone();
+        self.run(
+            "privacy-load",
+            async move { http.notification_privacy().await },
+            |s, p| s.notification_privacy = Some(p),
+        );
     }
 
     /// Op key `privacy`: both account settings of what notifications say
@@ -612,7 +618,7 @@ impl Client {
         );
     }
 
-    /// "Export anfordern" / "Erneut anfordern". `export_pending` (409) and
+    /// "Daten exportieren" / "Erneut versuchen". `export_pending` (409) and
     /// `rate_limited` (429, with `retry_after`) fail the op. Op key
     /// `request_export`.
     pub fn request_export(&self, options: ExportOptions) {
@@ -734,15 +740,10 @@ impl Client {
 
 /// The op failure of a deletion that `409 owns_servers` refused.
 fn owns_servers() -> ApiError {
-    ApiError::Api {
-        status: 409,
-        code: "owns_servers".into(),
-        message: crate::http::error_message("owns_servers").into(),
-        fields: serde_json::Value::Null,
-        retry_after: None,
-        request_id: None,
-        scope: None,
-        limit: None,
-        measure: None,
-    }
+    ApiError::api(
+        409,
+        "owns_servers",
+        crate::http::error_message("owns_servers"),
+        serde_json::Value::Null,
+    )
 }

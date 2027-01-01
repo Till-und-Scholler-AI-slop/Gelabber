@@ -12,6 +12,7 @@ import { trustDomain, useTrustedDomains } from "../messages/externalLinks.tsx";
 import { savesConversations, useSavingChoice } from "../saved/preference.ts";
 import type { AccountFrame } from "../ws/protocol.ts";
 import { PrivacyArea } from "./PrivacyArea.tsx";
+import { signIn } from "../auth/session.testing.ts";
 
 const server = vi.hoisted(() => ({
   api: vi.fn(),
@@ -32,8 +33,7 @@ vi.mock("../ws/client.ts", async (original) => ({
 }));
 
 const STORAGE_KEY = "gelabber.trustedDomains";
-const empty =
-  "Noch keine. Im Dialog vor einem Link kannst du einer Domain vertrauen.";
+const empty = "Noch keine.";
 
 function Area() {
   usePrivacyBridge();
@@ -60,9 +60,12 @@ it("lists a domain as soon as it is trusted, and removes it", async () => {
   trustDomain("blog.example");
   const listed = () =>
     page
-      .getByRole("listitem")
+      .getByRole("button", { name: "Entfernen" })
       .elements()
-      .map((row) => row.firstElementChild?.textContent);
+      .map(
+        (button) =>
+          button.closest(".setting-row")?.firstElementChild?.textContent,
+      );
   await expect.poll(listed).toEqual(["blog.example", "zeitung.example"]);
 
   await userEvent.click(
@@ -121,19 +124,7 @@ describe("who may send requests (GEL-320)", () => {
         return stored;
       },
     );
-    useSession.setState({
-      status: "authenticated",
-      user: {
-        id: "u1",
-        email: "ada@example.com",
-        name: "Ada",
-        username: "ada",
-        username_chosen: true,
-        avatar_url: null,
-        created_at: "2026-01-01T00:00:00.000Z",
-        locale: "de",
-      },
-    });
+    signIn("u1", "Ada");
   });
   afterEach(() => {
     server.api.mockReset();
@@ -142,25 +133,15 @@ describe("who may send requests (GEL-320)", () => {
 
   const messages = () =>
     page.getByRole("switch", {
-      name: /^Nachrichtenanfragen von Mitgliedern gemeinsamer Server/,
+      name: /^Nachrichtenanfragen von Servermitgliedern/,
     });
   const friends = () =>
     page.getByRole("combobox", { name: /^Freundschaftsanfragen von/ });
 
-  it("shows the stored values, kept in the account above the device's domains", async () => {
+  it("shows the stored values", async () => {
     await renderArea();
     await expect.element(messages()).not.toBeChecked();
     await expect.element(friends()).toHaveValue("code");
-    const tags = page
-      .getByRole("group")
-      .or(page.getByRole("region"))
-      .elements()
-      .map((group) => group.firstElementChild?.textContent);
-    expect(tags).toEqual([
-      "Anfragen und ProfilFür dein Konto",
-      "Gespeicherte UnterhaltungenNur dieses Gerät",
-      "Vertrauenswürdige DomainsNur dieses Gerät",
-    ]);
   });
 
   it("saves a change at once", async () => {
@@ -183,12 +164,12 @@ describe("who may send requests (GEL-320)", () => {
   it("shows the full card only to friends, and says what others still see (GEL-102)", async () => {
     await renderArea();
     const card = page.getByRole("switch", {
-      name: /^Vollständige Profilkarte nur Freunden zeigen/,
+      name: /^Ganzes Profil nur Freunden/,
     });
     await expect.element(card).toBeEnabled();
     await expect.element(card).not.toBeChecked();
     await expect
-      .element(page.getByText(/^Alle anderen sehen weiter deinen Namen/))
+      .element(page.getByText(/^Andere sehen Name, Bild/))
       .toBeVisible();
     await userEvent.click(card);
     expect(server.api).toHaveBeenCalledWith("/privacy", {
@@ -211,9 +192,7 @@ describe("who may send requests (GEL-320)", () => {
     await expect.element(messages()).not.toBeChecked();
     await expect
       .element(page.getByRole("alert"))
-      .toHaveTextContent(
-        "Die Einstellung konnte nicht gespeichert werden. Versuche es erneut.",
-      );
+      .toHaveTextContent("Nicht gespeichert. Versuche es noch einmal.");
   });
 
   it("reads them again when another device changed them", async () => {

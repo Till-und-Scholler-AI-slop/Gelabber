@@ -9,6 +9,7 @@ import {
   snapshot,
   until,
 } from "./harness.mjs";
+import { openLiveMenu } from "../page-flows.mjs";
 import {
   activePeers,
   armPlaybackRetry,
@@ -325,24 +326,18 @@ export async function mediaExtraScenarios(h, f, { begin, reset, options }) {
         await click(f.member, "Beitreten");
         // Join/capture clicks precede async publication and source-Watch capability.
         // Require actual subscription controls; count=0 must not silently skip Watch.
-        const sourceButtons = {};
-        for (const kind of ["live"]) {
-          const tiles = liveTiles(f.member.page);
-          const start = tiles.getByRole("button", {
-            name: "Zuschauen",
-            exact: true,
-          });
-          await start.first().waitFor({ state: "visible", timeout: 20_000 });
-          sourceButtons[kind] = await start.count();
-          check(
-            sourceButtons[kind] === 1,
-            "fixture-source-watch-control-not-unique",
-          );
-          await start.first().click();
-          await tiles
-            .getByRole("button", { name: "Nicht mehr zuschauen", exact: true })
-            .waitFor();
-        }
+        const tiles = liveTiles(f.member.page);
+        const start = tiles.getByRole("button", {
+          name: "Zuschauen",
+          exact: true,
+        });
+        await start.first().waitFor({ state: "visible", timeout: 20_000 });
+        check(
+          (await start.count()) === 1,
+          "fixture-source-watch-control-not-unique",
+        );
+        await start.first().click();
+        await start.first().waitFor({ state: "hidden" });
         const held = await until(
           () => snapshot(f.member),
           (s) => s.heldVideoTracks === 2,
@@ -362,7 +357,6 @@ export async function mediaExtraScenarios(h, f, { begin, reset, options }) {
         return {
           publisherBefore,
           publisherReady,
-          sourceButtons,
           held,
           consumerAnnouncementOrder: "reversed",
           deliveredKinds: kinds,
@@ -539,6 +533,7 @@ export async function mediaExtraScenarios(h, f, { begin, reset, options }) {
         };
       } catch (error) {
         const observed = await snapshot(f.owner).catch(() => null);
+        // Evidence only: a read that fails never replaces the reason.
         const diagnostics = {
           cameraFixtureWarmup,
           // With the RPC and consumer times below, where a slow retry spent
@@ -548,12 +543,12 @@ export async function mediaExtraScenarios(h, f, { begin, reset, options }) {
           sdpRejectionErrors: observed?.rejectedSdpErrors ?? [],
           publisherLive: await nativeEvaluate(f.owner, samplePublicationFlow, {
             kind: "s",
-          }),
+          }).catch(() => null),
           subscriberLive: await nativeEvaluate(
             f.member,
             samplePublicationFlow,
             { kind: "s" },
-          ),
+          ).catch(() => null),
         };
         if (retryClickedAt !== null) {
           diagnostics.retrySteps = retrySteps(
@@ -573,9 +568,10 @@ export async function mediaExtraScenarios(h, f, { begin, reset, options }) {
         }
         throw new CheckFailure("sdp-fault-interface-error", diagnostics);
       } finally {
+        // A page that cannot take this fails the next case by itself.
         await nativeEvaluate(f.owner, () => {
           window.__e2e.rejectNextVideoAnswer = false;
-        });
+        }).catch(() => null);
       }
     },
   );
@@ -671,7 +667,7 @@ export async function mediaExtraScenarios(h, f, { begin, reset, options }) {
             selected.watchVideoSources.foreign === 0 &&
             selected.duplicateAudioPlaybackTracks === 0 &&
             // A Live is watched inside the call, which takes the microphone
-            // once (since 2026-10-22); watching takes no second capture.
+            // once; watching takes no second capture.
             selected.micCalls === 1,
           "watch-foreign-source-or-duplicate-audio",
           { selected },
@@ -831,15 +827,15 @@ export async function mediaExtraScenarios(h, f, { begin, reset, options }) {
           "session-undeafen-did-not-restore-every-path",
         );
         stage = "session-volume";
-        // The headset's arrow holds the call volume ("Anrufe") beside the
-        // Live's own (GEL-515: only there).
+        // The headset's arrow opens the mixer: "Alle", then each person and
+        // Live.
         await f.watcher.page
           .getByRole("region", { name: "Aktive Medien", exact: true })
           .getByRole("button", { name: "Ausgabeeinstellungen", exact: true })
           .click();
         const volume = f.watcher.page
           .getByRole("dialog", { name: "Ausgabeeinstellungen", exact: true })
-          .getByRole("slider", { name: "Anrufe", exact: true });
+          .getByRole("slider", { name: "Alle: Lautstärke", exact: true });
         await volume.press("Home");
         for (let i = 0; i < 35; i++) await volume.press("ArrowRight");
         const lower = await until(
@@ -889,23 +885,20 @@ export async function mediaExtraScenarios(h, f, { begin, reset, options }) {
       await click(f.owner, "Beitreten");
       // The Live carries sound only when its publisher asked for it before
       // the picker opens: the switch sits in the Live menu.
-      await f.owner.page
-        .getByRole("button", { name: "Live gehen", exact: true })
-        .first()
-        .click();
-      const share = f.owner.page.getByRole("menuitemcheckbox", {
+      const menu = await openLiveMenu(f.owner.page);
+      const share = menu.getByRole("menuitemcheckbox", {
         name: "Ton mitsenden",
         exact: true,
       });
-      await share.click();
+      if ((await share.getAttribute("aria-checked")) !== "true")
+        await share.click();
       await until(
         () => share.getAttribute("aria-checked"),
         (checked) => checked === "true",
         "fixture-live-share-sound-not-on",
       );
-      await f.owner.page
-        .getByRole("menuitem", { name: "Live gehen", exact: true })
-        .click();
+      await f.owner.page.keyboard.press("Escape");
+      await click(f.owner, "Live gehen");
       const shared = await until(
         () => snapshot(f.owner),
         (s) =>
@@ -961,8 +954,8 @@ export async function mediaExtraScenarios(h, f, { begin, reset, options }) {
         "live-sound-not-played-once-paired-to-publisher",
       );
       stage = "live-sound-volume";
-      // The headset's arrow holds the Live's own volume ("Live-Ton")
-      // beside the call volume (GEL-515: only there).
+      // The headset's arrow opens the mixer, where the Live has a volume and
+      // a mute of its own.
       await f.watcher.page
         .getByRole("region", { name: "Aktive Medien", exact: true })
         .getByRole("button", { name: "Ausgabeeinstellungen", exact: true })
@@ -972,17 +965,18 @@ export async function mediaExtraScenarios(h, f, { begin, reset, options }) {
         exact: true,
       });
       const volume = dialog.getByRole("slider", {
-        name: "Live-Ton",
-        exact: true,
+        name: /^Live .+: Lautstärke$/,
       });
-      // 1 % a step up to 100 %; 60 % is no level the voices play at here.
+      // 1 % a step up to 100 %, of what "Alle" lets through; at 60 % it plays
+      // at no level the voices have here.
+      const lowered = liveSound(playing)[0].volume * 0.6;
       await volume.press("Home");
       for (let i = 0; i < 60; i++) await volume.press("ArrowRight");
       const lower = await until(
         () => snapshot(f.watcher),
         (s) =>
           liveSound(s).length === 1 &&
-          Math.abs(liveSound(s)[0].volume - 0.6) < 0.001 &&
+          Math.abs(liveSound(s)[0].volume - lowered) < 0.001 &&
           !liveSound(s)[0].muted &&
           !liveSound(s)[0].paused,
         "live-sound-volume-not-applied",
@@ -994,8 +988,7 @@ export async function mediaExtraScenarios(h, f, { begin, reset, options }) {
       );
       stage = "live-sound-mute";
       const mute = dialog.getByRole("button", {
-        name: "Live-Ton stummschalten",
-        exact: true,
+        name: /^Live .+ für dich stummschalten$/,
       });
       await mute.click();
       const muted = await until(
@@ -1014,7 +1007,7 @@ export async function mediaExtraScenarios(h, f, { begin, reset, options }) {
         (s) =>
           liveSound(s).length === 1 &&
           !liveSound(s)[0].muted &&
-          Math.abs(liveSound(s)[0].volume - 0.6) < 0.001,
+          Math.abs(liveSound(s)[0].volume - lowered) < 0.001,
         "live-sound-unmute-not-applied",
       );
       await f.watcher.page.keyboard.press("Escape");
@@ -1039,7 +1032,7 @@ export async function mediaExtraScenarios(h, f, { begin, reset, options }) {
           liveSound(s).length === 1 &&
           !liveSound(s)[0].muted &&
           !liveSound(s)[0].paused &&
-          Math.abs(liveSound(s)[0].volume - 0.6) < 0.001,
+          Math.abs(liveSound(s)[0].volume - lowered) < 0.001,
         "undeafen-did-not-restore-live-sound",
       );
       result = {

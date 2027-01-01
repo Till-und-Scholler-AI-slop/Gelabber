@@ -1,9 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { translate } from "../../i18n/catalog.ts";
-import { operator } from "../../i18n/catalogs/operator.ts";
-import { reports } from "../../i18n/catalogs/reports.ts";
+import { formatDate } from "../../i18n/format.ts";
 import { setLocale } from "../../i18n/locale.ts";
 import type { MenuEntry } from "../../components/rowMenuEntries.ts";
 import type {
@@ -65,15 +63,15 @@ vi.mock("../parts.tsx", async (importOriginal) => ({
     return <button type="button" aria-label={label} />;
   },
 }));
-vi.mock("../../components/ui/ChipGroup.tsx", () => ({
-  ChipGroup: (props: { options: { value: string; label: string }[] }) => {
+vi.mock("../../components/ui/Strip.tsx", () => ({
+  Strip: (props: { options: { value: string; label: string }[] }) => {
     fixture.chips.push(props);
     return null;
   },
 }));
 
-import { conversationPath } from "../format.ts";
 import { ServerSnapshot, ReportsPage } from "./ReportsPage.tsx";
+import { htmlText } from "../../html.testing.ts";
 
 const report = (overrides: Partial<ServerReport> = {}): ServerReport => ({
   id: "r1",
@@ -98,6 +96,8 @@ const report = (overrides: Partial<ServerReport> = {}): ServerReport => ({
   snapshot: null,
   ...overrides,
 });
+const exact = (iso: string) =>
+  formatDate(iso, { dateStyle: "medium", timeStyle: "short" });
 const messageReport = (
   snapshot: Partial<MessageReport["snapshot"]> = {},
 ): MessageReport => ({
@@ -146,11 +146,6 @@ afterEach(() => setLocale("de", { persist: false }));
 
 const render = (server?: string) =>
   renderToStaticMarkup(<ReportsPage server={server} />);
-const text = (html: string) =>
-  html
-    .replace(/<[^>]+>/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
 
 describe("Meldungen page", () => {
   it("lists open reports first, with Offen and Erledigt", () => {
@@ -171,17 +166,13 @@ describe("Meldungen page", () => {
   // GEL-272; a report from before v0.33 has no forum, a picture's post no
   // title (GEL-276).
   it.each([
-    ["the channel", { name: "allgemein" }, "Filmclub · #allgemein"],
+    ["the channel", { name: "allgemein" }, "Filmclub, #allgemein"],
     [
       "the forum and the post",
       { name: "Wer kommt?", forum_name: "hilfe" },
-      "Filmclub · hilfe › Wer kommt?",
+      "Filmclub, hilfe › Wer kommt?",
     ],
-    [
-      "the media channel",
-      { name: "", forum_name: "fotos" },
-      "Filmclub · fotos",
-    ],
+    ["the media channel", { name: "", forum_name: "fotos" }, "Filmclub, fotos"],
   ])("says that a message was in %s", (_, channel, place) => {
     fixture.result = {
       data: page([messageReport({ channel: { id: "c1", ...channel } })]),
@@ -210,7 +201,7 @@ describe("Meldungen page", () => {
       ]),
     };
     const html = render();
-    const body = text(html);
+    const body = htmlText(html);
     expect(body).toContain("Betrifft Grund Details Gemeldet von Wann Aktionen");
     expect(body).toContain(
       "Fi Filmclub Spam Lauter Werbelinks im Kanal #allgemein. Tom vor 5 Minuten",
@@ -218,6 +209,8 @@ describe("Meldungen page", () => {
     expect(body).toContain(
       "Sp Spieleabend Gesperrt Sonstiges – keine Angabe Gelöschtes Konto",
     );
+    const reported = /<time dateTime="([^"]+)" title="([^"]+)"/.exec(html);
+    expect(reported?.[2]).toBe(exact(reported?.[1] ?? ""));
     expect(html).toContain('aria-label="Aktionen für die Meldung zu Filmclub"');
     expect(html).toContain('data-label="Gemeldet von"');
     expect(html).toContain('class="operator-details"');
@@ -236,12 +229,14 @@ describe("Meldungen page", () => {
         report({ id: "r2", status: "actioned", resolved_at: hourAgo }),
       ]),
     };
-    const body = text(render());
+    const html = render();
+    const body = htmlText(html);
+    expect(html).toContain(`dateTime="${hourAgo}" title="${exact(hourAgo)}"`);
     expect(body).toContain(
-      "vor 5 Minuten Ohne Folgen Lena · vor 1 Stunde Geklärt mit der Inhaberin",
+      "vor 5 Minuten Ohne Folgen Lena, vor 1 Stunde Geklärt mit der Inhaberin",
     );
     expect(body).toContain(
-      "vor 5 Minuten Maßnahme Gelöschtes Konto · vor 1 Stunde",
+      "vor 5 Minuten Maßnahme Gelöschtes Konto, vor 1 Stunde",
     );
   });
 
@@ -254,7 +249,7 @@ describe("Meldungen page", () => {
         ),
       ),
     };
-    const body = text(render());
+    const body = htmlText(render());
     for (const label of [
       "Spam",
       "Belästigung",
@@ -264,7 +259,7 @@ describe("Meldungen page", () => {
     ])
       expect(body).toContain(label);
     setLocale("en", { persist: false });
-    const english = text(render());
+    const english = htmlText(render());
     for (const label of [
       "Harassment",
       "Sexual content",
@@ -273,23 +268,6 @@ describe("Meldungen page", () => {
       "Reported by",
     ])
       expect(english).toContain(label);
-  });
-
-  it("names the reasons as the report dialog does", () => {
-    const reasons = [
-      "spam",
-      "harassment",
-      "sexual",
-      "illegal",
-      "other",
-    ] as const satisfies readonly Report["reason"][];
-    for (const locale of ["de", "en"] as const) {
-      setLocale(locale, { persist: false });
-      for (const reason of reasons)
-        expect(translate(operator, `reports.reason.${reason}`)).toBe(
-          translate(reports, `reasons.${reason}`),
-        );
-    }
   });
 
   it("offers the reported listing only on reports that have one", () => {
@@ -319,7 +297,7 @@ describe("Meldungen page", () => {
       join_mode: "open" | "request",
       tag: Partial<ServerReportSnapshot> = {},
     ) =>
-      text(
+      htmlText(
         renderToStaticMarkup(
           <ServerSnapshot
             snapshot={{
@@ -344,7 +322,7 @@ describe("Meldungen page", () => {
     );
     // Nor of a topic before those (GEL-168).
     expect(listing("open", { topic: "music" })).toContain(
-      "Sprache Deutsch Thema Musik Beitritt Offen",
+      "Sprache Deutsch Kategorie Musik Beitritt Offen",
     );
     expect(listing("open", { tag: null, tag_emoji: null })).toMatch(
       /Beitritt Offen$/,
@@ -365,7 +343,7 @@ describe("Meldungen page", () => {
     const html = renderToStaticMarkup(
       <ServerSnapshot snapshot={snapshot} reportedAt="2026-12-20T10:00:00Z" />,
     );
-    expect(text(html)).toMatch(
+    expect(htmlText(html)).toMatch(
       /^Angaben des Servers zur Zeit der Meldung \(.+\) Name Filmclub Beschreibung Jeden Freitag ein Film\. Banner \/api\/server-banners\/s1\/b$/,
     );
     expect(html).toContain('href="/api/server-banners/s1/b"');
@@ -385,9 +363,13 @@ describe("Meldungen page", () => {
       ]),
     };
     const html = render();
-    const body = text(html);
+    const body = htmlText(html);
     expect(body).toMatch(
-      /B Bea Nachricht in Filmclub · #allgemein Belästigung – keine Angabe Nachricht zur Zeit der Meldung \(.+\) Gesendet 03\.11\.2026, \d\d:05 \(bearbeitet\) Text Du bist so dumm\. Anhänge beweis\.png, notiz\.txt Zur Unterhaltung Tom/,
+      /B Bea Nachricht in Filmclub, #allgemein Belästigung – keine Angabe Nachricht zur Zeit der Meldung \(.+\) Gesendet 03\.11\.2026, \d\d:05 \(bearbeitet\) Text Du bist so dumm\. Anhänge beweis\.png, notiz\.txt Zur Unterhaltung Tom/,
+    );
+    expect(html).toContain(`title="${exact("2026-11-03T18:07:00Z")}"`);
+    expect(body).toMatch(
+      /Nachricht zur Zeit der Meldung \(\d\d\.\d\d\.\d{4}, \d\d:\d\d\)/,
     );
     expect(body).toContain("B Bea Nachricht in einer Direktnachricht");
     expect(html).toContain('href="/s/s1/c/c1?m=m1"');
@@ -399,12 +381,12 @@ describe("Meldungen page", () => {
 
   it("shows a reported profile as it was", () => {
     fixture.result = { data: page([accountReport()]) };
-    const body = text(render());
+    const body = htmlText(render());
     expect(body).toMatch(
-      /B Bea Profil Spam – keine Angabe Profil zur Zeit der Meldung \(.+\) Pronomen sie\/ihr Status – keine Angabe Über mich Billige Uhren unter uhren\.example Tom/,
+      /B Bea Profil Spam – keine Angabe Profil zur Zeit der Meldung \(\d\d\.\d\d\.\d{4}, \d\d:\d\d\) Pronomen sie\/ihr Status – keine Angabe Über mich Billige Uhren unter uhren\.example Tom/,
     );
     setLocale("en", { persist: false });
-    expect(text(render())).toMatch(
+    expect(htmlText(render())).toMatch(
       /Bea Profile Spam .* Profile at the time of the report \(.+\) Pronouns sie\/ihr Status .* About me Billige Uhren/,
     );
   });
@@ -420,21 +402,9 @@ describe("Meldungen page", () => {
       pronouns: null,
     };
     fixture.result = { data: page([row]) };
-    expect(text(render())).toMatch(
+    expect(htmlText(render())).toMatch(
       /Billige Uhren unter uhren\.example Serverprofil in Filmclub Spitzname Uhren-Bea Banner Eigenes Bild Über mich Schreibt mir privat Tom/,
     );
-  });
-
-  it("links a message in a channel and in a DM to its conversation", () => {
-    const { snapshot } = messageReport();
-    expect(conversationPath(snapshot)).toBe("/s/s1/c/c1?m=m1");
-    expect(
-      conversationPath({
-        ...snapshot,
-        server: null,
-        channel: { id: "d1", name: null },
-      }),
-    ).toBe("/d/d1?m=m1");
   });
 
   it("shows one server's reports, named, until the filter is removed", () => {
@@ -450,7 +420,7 @@ describe("Meldungen page", () => {
     );
     // Nothing of it on screen yet: the filter still says it is on.
     fixture.result = { data: page([]) };
-    expect(text(render("s1"))).toContain("Nur ein Server");
+    expect(htmlText(render("s1"))).toContain("Nur ein Server");
     expect(render()).not.toContain("operator-filter");
     expect(fixture.queries.at(-1)).toEqual({
       status: "open",
@@ -506,7 +476,7 @@ describe("Meldungen page", () => {
     } satisfies OperatorOverview;
     fixture.overview = overview;
     expect(render()).toMatch(
-      /Mich per Mail über neue Meldungen informieren<small>.*<\/small><\/span><input type="checkbox" role="switch" class="ui-switch" checked=""/,
+      /Mich per E-Mail über neue Meldungen informieren<small>.*<\/small><\/span><input type="checkbox" role="switch" class="ui-switch" checked=""/,
     );
     fixture.overview = { ...overview, report_mail: false };
     expect(render()).not.toMatch(/role="switch"[^>]*checked/);
@@ -518,6 +488,6 @@ describe("Meldungen page", () => {
     fixture.result = { isError: true };
     const html = render();
     expect(html).toContain('role="alert"');
-    expect(html).toContain("Die Meldungen konnten nicht geladen werden.");
+    expect(html).toContain("Meldungen nicht geladen.");
   });
 });

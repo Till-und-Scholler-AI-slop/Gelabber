@@ -1,4 +1,4 @@
-// The server settings section "Bots" (GEL-292): creating a bot, its name,
+// Server settings › Bots und Webhooks: the bots (GEL-292): creating a bot, its name,
 // picture and roles, a new token, and deleting it. A token shows once, in
 // the dialog of the call that made it.
 
@@ -7,24 +7,22 @@ import { useState } from "react";
 import { ApiError } from "../api/client.ts";
 import { AVATAR_TARGET } from "../auth/avatarImage.ts";
 import { useUserId } from "../auth/scope.ts";
-import { errorMessage } from "../auth/rules.ts";
 import { Avatar } from "../components/Avatar.tsx";
 import { BotLabel } from "../components/BotLabel.tsx";
 import { confirmAction } from "../components/confirm.ts";
-import { KeyIcon, PencilIcon, TrashIcon } from "../components/Icons.tsx";
 import { LoadError } from "../components/LoadError.tsx";
 import { MemberRolePicker, RoleChips } from "../components/MemberRoles.tsx";
+import { MoreButton } from "../components/MoreButton.tsx";
 import { Modal } from "../components/Modal.tsx";
 import { NameForm } from "../components/NameForm.tsx";
 import { PictureActions } from "../components/PictureActions.tsx";
 import { SecretDialog } from "../components/SecretDialog.tsx";
 import { notify, notifyError } from "../components/toasts.ts";
 import { Button } from "../components/ui/Button.tsx";
-import { IconButton } from "../components/ui/IconButton.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { serverSettings } from "../i18n/catalogs/serverSettings.ts";
-import { formatDate } from "../i18n/format.ts";
+import { formatDate, formatDateTime } from "../i18n/format.ts";
 import {
   createBot,
   deleteBot,
@@ -37,6 +35,7 @@ import { mayChangeBot } from "../servers/roles.ts";
 import { BOTS_MAX } from "../servers/rules.ts";
 import type { Bot, ServerDetail } from "../servers/types.ts";
 import { REPOSITORY_URL } from "./about.ts";
+import { ListHead } from "./ListHead.tsx";
 
 const DOCS_URL = `${REPOSITORY_URL}/blob/main/docs/native/bot-api.md`;
 
@@ -73,26 +72,14 @@ export function BotList({
   const edited = bots.find((bot) => bot.user_id === editing);
   return (
     <>
-      <div className="settings-actions">
+      <ListHead title={t("bots.title")} docs={t("bots.docs")} href={DOCS_URL}>
         <Button size="sm" onClick={() => setCreating(true)} disabled={full}>
           {t("bots.create")}
         </Button>
-        <span className="settings-hint">
-          {full
-            ? errorMessage("bots_full")
-            : t("bots.count", { count: bots.length, max: BOTS_MAX })}
-        </span>
-        <span className="settings-hint">
-          <a
-            href={DOCS_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="settings-link"
-          >
-            {t("bots.docs")}
-          </a>
-        </span>
-      </div>
+      </ListHead>
+      {full ? (
+        <p className="settings-hint">{t("bots.full", { max: BOTS_MAX })}</p>
+      ) : null}
       {bots.length === 0 ? (
         <p className="settings-hint">{t("bots.empty")}</p>
       ) : (
@@ -212,21 +199,19 @@ function BotRow({
           {name}
           <BotLabel of={{ bot: true }} />
         </span>
-        <span className="settings-hint">
-          {creator
-            ? t("bots.createdBy", {
-                name: creator.name,
-                date: day(bot.created_at),
-              })
-            : t("bots.created", { date: day(bot.created_at) })}
-          {" · "}
+        <span
+          className="settings-hint"
+          title={
+            creator
+              ? t("bots.createdBy", {
+                  name: creator.name,
+                  date: day(bot.created_at),
+                })
+              : t("bots.created", { date: day(bot.created_at) })
+          }
+        >
           {bot.last_used_at
-            ? t("bots.used", {
-                date: formatDate(bot.last_used_at, {
-                  dateStyle: "medium",
-                  timeStyle: "short",
-                }),
-              })
+            ? t("bots.used", { date: formatDateTime(bot.last_used_at) })
             : t("bots.unused")}
         </span>
       </div>
@@ -241,29 +226,31 @@ function BotRow({
         </>
       ) : null}
       {member && !mayChangeBot(server, me, member) ? null : (
-        <div className="server-settings-row__actions">
-          <IconButton
-            size="sm"
-            label={t("bots.editLabel", { name })}
-            icon={<PencilIcon size={16} />}
-            disabled={busy}
-            onClick={onEdit}
-          />
-          <IconButton
-            size="sm"
-            label={t("bots.tokenLabel", { name })}
-            icon={<KeyIcon size={16} />}
-            disabled={busy}
-            onClick={() => void askToken()}
-          />
-          <IconButton
-            size="sm"
-            label={t("bots.deleteLabel", { name })}
-            icon={<TrashIcon size={16} />}
-            disabled={busy}
-            onClick={() => void askDelete()}
-          />
-        </div>
+        <MoreButton
+          label={t("moreFor", { name })}
+          disabled={busy}
+          entries={[
+            {
+              kind: "item",
+              label: t("bots.edit"),
+              icon: "pencil",
+              onSelect: onEdit,
+            },
+            {
+              kind: "item",
+              label: t("bots.tokenConfirm"),
+              icon: "refresh",
+              onSelect: () => void askToken(),
+            },
+            { kind: "separator" },
+            {
+              kind: "item",
+              label: tc("delete"),
+              icon: "trash",
+              onSelect: () => void askDelete(),
+            },
+          ]}
+        />
       )}
     </li>
   );

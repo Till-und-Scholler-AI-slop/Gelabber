@@ -9,8 +9,8 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 use crate::app::testkit::{
-    FakeApi, LENA, Reply, click, click_role, launcher, wait_for, wait_for_label, wait_for_path,
-    wait_until_idle, workspace,
+    FakeApi, HOME, LENA, Reply, click, click_role, launcher, wait_for, wait_for_label,
+    wait_for_path, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 
@@ -232,4 +232,41 @@ fn shows(h: &egui_kittest::Harness<'_, crate::Launcher>, text: &str) -> bool {
     })
     .next()
     .is_some()
+}
+
+/// A stranger's row names the servers both are on. That a message to them
+/// is a request first shows once, when they are chosen.
+#[test]
+fn the_rule_for_requests_shows_once_a_stranger_is_chosen() {
+    let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+    let _config = TempConfig::new("new-message-stranger");
+    let api = FakeApi::start(true, |method, path, _| match (method, path) {
+        ("GET", "/friends") => Some(Reply::json(friends())),
+        ("GET", p) if p == format!("/servers/{HOME}") => {
+            let mut reply = workspace(method, path)?;
+            let mut stranger = reply.body["members"][0].clone();
+            stranger["user_id"] = json!("00000000-0000-4000-8000-000000000075");
+            stranger["name"] = json!("Emil");
+            stranger["username"] = json!("emil");
+            stranger["role"] = json!("member");
+            reply.body["members"]
+                .as_array_mut()
+                .expect("a list")
+                .push(stranger);
+            Some(reply)
+        }
+        _ => workspace(method, path),
+    });
+    let mut h = launcher(&api, "/d");
+    open_new_message(&mut h);
+    let rule = "Bis zur Annahme 3 Nachrichten, nur Text ohne Links.";
+    wait_for_label(&mut h, "Emil");
+    assert!(shows(&h, "Wohnzimmer"));
+    assert!(!shows(&h, rule));
+    click(&mut h, "Anna");
+    wait_until_idle(&mut h);
+    assert!(!shows(&h, rule), "Anna is a friend");
+    click(&mut h, "Anna");
+    click(&mut h, "Emil");
+    wait_for_label(&mut h, rule);
 }

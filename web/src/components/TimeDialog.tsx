@@ -12,7 +12,7 @@ import { Modal } from "./Modal.tsx";
 import { Button } from "./ui/Button.tsx";
 import { FormField } from "./ui/FormField.tsx";
 import { Input } from "./ui/Input.tsx";
-import { RadioCard } from "./ui/RadioCard.tsx";
+import { ChoiceRow } from "./ui/ChoiceRow.tsx";
 
 const STYLES = [
   { style: "t", label: "time.styleClock" },
@@ -87,7 +87,7 @@ export function TimeDialog({
         <fieldset className="lr-time-styles">
           <legend className="ui-label">{t("time.style")}</legend>
           {STYLES.map(({ style: option, label }) => (
-            <RadioCard
+            <ChoiceRow
               key={option}
               name={`${ids}-style`}
               label={t(label)}

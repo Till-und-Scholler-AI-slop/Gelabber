@@ -45,17 +45,16 @@ use crate::auth::passkeys::{self, Leaving, Passkeys};
 use crate::auth::session::{self, CurrentSession, CurrentUser};
 use crate::auth::two_factor::{self, TwoFactor};
 use crate::auth::{
-    CodeRequired, FirstFactor, Outgoing, Redacted, SessionResponse, after_first_factor, send_mail,
-    transport_allowed, user, validate,
+    CodeRequired, FirstFactor, Outgoing, Redacted, SessionResponse, after_first_factor,
+    check_password, notify_owner, transport_allowed, user, validate,
 };
 use crate::config::OidcProvider;
 use crate::cookies::{self, SESSION_COOKIE, SetCookie};
 use crate::error::{ApiError, FieldErrors};
 use crate::i18n::Locale;
 use crate::json::Body;
-use crate::limits::{self, Guesser, MailBudget};
+use crate::limits;
 use crate::operator::admission;
-use crate::password;
 use crate::servers::invite;
 use crate::state::AppState;
 use crate::token;
@@ -327,28 +326,10 @@ async fn link_allowed(
     if connected {
         return Err(ApiError::IdentityTaken);
     }
-    let stored = user::password_hash_by_id(&state.db, current.user.id).await?;
-    if stored.is_none() {
+    let Some(stored) = user::password_hash_by_id(&state.db, current.user.id).await? else {
         return Ok(());
-    }
-    if current_password.is_empty() {
-        return Err(ApiError::Validation(FieldErrors::from([(
-            "current_password",
-            "required",
-        )])));
-    }
-    let key = validate::canonical(&current.user.email);
-    let guess = limits::login_attempt(state, &key, Guesser::Session)?;
-    let ok = current_password.chars().count() <= validate::PASSWORD_MAX
-        && password::verify(current_password, stored).await?;
-    if !ok {
-        return Err(ApiError::Validation(FieldErrors::from([(
-            "current_password",
-            "wrong",
-        )])));
-    }
-    limits::login_succeeded(state, guess);
-    Ok(())
+    };
+    check_password(state, current, stored, current_password, "current_password").await
 }
 
 /// The browser variant must run at `APP_PUBLIC_URL`: the provider sends the
@@ -475,7 +456,7 @@ async fn callback(
             email: claims.email.as_deref().unwrap_or_default(),
             email_verified: claims.email_verified,
             name_hint: claims.name.as_deref(),
-            purpose: flow.purpose(),
+            purpose: flow.purpose,
             link_user_id: flow.link_user_id,
             binding_hash: None,
             desktop_challenge: flow.desktop_challenge.as_deref(),
@@ -499,7 +480,7 @@ async fn callback(
     if transport_allowed(&state, &headers).is_err() {
         return Ok(fail("insecure_transport"));
     }
-    let outcome = match flow.purpose() {
+    let outcome = match flow.purpose {
         Purpose::Link => web_link(&state, provider, &flow, &claims, &headers).await,
         Purpose::SignIn => web_sign_in(&state, provider, &flow, &claims, &headers).await,
     };
@@ -518,13 +499,7 @@ async fn callback(
                     } => extra.push(("until", deletion.to_rfc3339())),
                     _ => {}
                 }
-                Ok(web_failure(
-                    &state,
-                    flow.purpose(),
-                    code,
-                    Some(&flow),
-                    &extra,
-                ))
+                Ok(web_failure(&state, flow.purpose, code, Some(&flow), &extra))
             }
             None => Err(err),
         },
@@ -689,7 +664,7 @@ async fn pending(
 ) -> Result<Json<PendingResponse>, ApiError> {
     let (stored, provider) = signup_result(&state, &body.token).await?;
     Ok(Json(PendingResponse {
-        provider,
+        provider: provider.into(),
         email: stored.email,
         name: stored.name_hint,
     }))
@@ -697,16 +672,19 @@ async fn pending(
 
 /// The live name-step result behind `token` and its provider, while that
 /// provider is still configured; `410 token_invalid` otherwise.
-async fn signup_result(state: &AppState, token: &str) -> Result<(Stored, ProviderInfo), ApiError> {
+async fn signup_result<'a>(
+    state: &'a AppState,
+    token: &str,
+) -> Result<(Stored, &'a OidcProvider), ApiError> {
     let oidc = state.oidc.as_ref().ok_or(ApiError::TokenInvalid)?;
     let stored = flow::peek_result(&state.db, token)
         .await?
-        .filter(|stored| stored.signup && stored.purpose() == Purpose::SignIn)
+        .filter(|stored| stored.signup && stored.purpose == Purpose::SignIn)
         .ok_or(ApiError::TokenInvalid)?;
     let provider = oidc
         .provider(&stored.provider)
         .ok_or(ApiError::TokenInvalid)?;
-    Ok((stored, provider.into()))
+    Ok((stored, provider))
 }
 
 #[derive(Deserialize)]
@@ -827,7 +805,7 @@ async fn complete(
 
     let user = session::reload(&state.db, user_id).await?;
     if matches!(resolved, SignIn::Joined(_)) {
-        notify_connected(&state, &user, provider_config(&state, provider.id)?);
+        notify_connected(&state, &user, provider);
     }
     let (cookies, next) = after_first_factor(&state, &headers, user, stored.restore).await?;
     info!(provider = provider.id, %user_id, outcome = outcome_of(resolved), "oidc complete");
@@ -918,7 +896,7 @@ async fn desktop_exchange(
         name: stored.name_hint,
     };
 
-    if stored.purpose() == Purpose::Link {
+    if stored.purpose == Purpose::Link {
         let current = current_session(&state, &headers).await?;
         let Some(current) = current.filter(|current| Some(current.user.id) == stored.link_user_id)
         else {
@@ -1146,14 +1124,6 @@ fn identity_of<'a>(provider: &'a OidcProvider, claims: &'a Claims) -> Identity<'
     }
 }
 
-fn provider_config<'a>(state: &'a AppState, id: &str) -> Result<&'a OidcProvider, ApiError> {
-    state
-        .oidc
-        .as_ref()
-        .and_then(|oidc| oidc.provider(id))
-        .ok_or(ApiError::TokenInvalid)
-}
-
 fn outcome_of(resolved: SignIn) -> &'static str {
     match resolved {
         SignIn::Known(_) => "signed_in",
@@ -1163,23 +1133,9 @@ fn outcome_of(resolved: SignIn) -> &'static str {
     }
 }
 
-/// Tells the account's owner that a provider can now sign in to it, when
-/// account mail is on and the address has mail left this hour.
+/// Tells the account's owner that a provider can now sign in to it.
 fn notify_connected(state: &AppState, account: &user::User, provider: &OidcProvider) {
-    let Some(mailer) = state.mail.as_ref() else {
-        return;
-    };
-    let email = validate::canonical(&account.email);
-    if limits::mail_allowed(state, MailBudget::Registration, &email) {
-        send_mail(
-            state,
-            mailer,
-            MailBudget::Registration,
-            account.id,
-            &email,
-            Outgoing::ProviderConnected(provider.name),
-        );
-    }
+    notify_owner(state, account, Outgoing::ProviderConnected(provider.name));
 }
 
 /// The `oidc_error` code a web callback reports for `err`; `None` for an
@@ -1207,7 +1163,7 @@ fn failure(state: &AppState, flow: &Flow, code: &'static str) -> Response {
         Some((port, desktop_state)) => {
             see_other(&loopback(port, desktop_state, ("error", code)), [])
         }
-        None => web_failure(state, flow.purpose(), code, Some(flow), &[]),
+        None => web_failure(state, flow.purpose, code, Some(flow), &[]),
     }
 }
 

@@ -26,7 +26,7 @@ const REDRAW: Duration = Duration::from_millis(100);
 /// `.lr-voice-message`: padding 5 and the border around 32px buttons.
 pub const VOICE_HEIGHT: f32 = 44.0;
 const VOICE_WIDTH: f32 = 340.0;
-const TIME: TextStyle = TextStyle::new(12.5, 400.0, 1.5);
+const TIME: TextStyle = crate::text::META;
 const TIME_WIDTH: f32 = 34.0;
 /// Bars drawn, whatever the number of samples.
 const BARS: usize = 50;
@@ -85,7 +85,7 @@ pub fn waveform(painter: &Painter, theme: &Theme, rect: Rect, levels: &[f32], pl
     };
     bars(&part(split, rect.right()), mix(c.panel, c.muted, 0.6));
     if played > 0.0 {
-        bars(&part(rect.left(), split), c.accent_text);
+        bars(&part(rect.left(), split), c.text);
     }
 }
 
@@ -161,11 +161,6 @@ pub(super) fn seek(
     }
     if response.has_focus() {
         list_keys::takes_sideways(ui.ctx(), id);
-        let sideways = egui::EventFilter {
-            horizontal_arrows: true,
-            ..Default::default()
-        };
-        ui.memory_mut(|m| m.set_focus_lock_filter(id, sideways));
         if response.gained_focus() {
             // egui and the list read it from the next pass on.
             ui.ctx().request_repaint();
@@ -247,9 +242,9 @@ impl VoiceRow {
         crate::widgets::announce(&group, egui::Role::Group, &self.name);
         ui.painter().rect(
             rect,
-            corner(7.0),
+            corner(theme.radius.sm),
             c.panel,
-            Stroke::new(1.0, c.border),
+            crate::widgets::line(ui.ctx(), c.border),
             StrokeKind::Inside,
         );
         let mid = rect.center().y;
@@ -335,7 +330,7 @@ impl VoiceRow {
         fill.map(|c| c.gamma_multiply(fade)).paint(
             ui.painter(),
             Rect::from_center_size(rect.center(), egui::Vec2::splat(32.0)),
-            corner(16.0),
+            corner(theme.radius.full),
             Stroke::NONE,
         );
         let ink = c.accent_ink.gamma_multiply(fade);
@@ -422,9 +417,9 @@ fn plain_button(ui: &Ui, rect: Rect, id: egui::Id, standing: &Standing, label: &
     named_button(&response, true, label);
     if response.hovered() {
         ui.painter()
-            .rect_filled(rect, corner(5.0), mix(c.hover, c.text, 0.06));
+            .rect_filled(rect, corner(theme.radius.sm), mix(c.hover, c.text, 0.06));
     }
-    icons::paint_centered(ui.painter(), standing.icon().0, rect, 17.0, c.accent_text);
+    icons::paint_centered(ui.painter(), standing.icon().0, rect, icons::MD, c.text);
     if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
         crate::widgets::focus_ring(ui.painter(), rect, 5.0, &theme);
     }
@@ -481,8 +476,8 @@ fn paint_place(ui: &Ui, line: Rect, id: egui::Id, millis: u64, length: Option<u6
     let painter = ui.painter();
     painter.rect_filled(bar, corner(2.0), mix(c.panel, c.text, 0.18));
     let played = Rect::from_min_max(bar.min, pos2(x, bar.bottom()));
-    painter.rect_filled(played, corner(2.0), c.accent);
-    painter.circle_filled(pos2(x, mid), 5.0, c.accent);
+    painter.rect_filled(played, corner(2.0), c.text);
+    painter.circle_filled(pos2(x, mid), 5.0, c.text);
     if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
         let thumb = Rect::from_center_size(pos2(x, mid), Vec2::splat(10.0));
         crate::widgets::focus_ring(painter, thumb, 5.0, &theme);

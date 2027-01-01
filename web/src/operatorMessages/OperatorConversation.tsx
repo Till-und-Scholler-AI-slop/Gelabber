@@ -3,7 +3,7 @@
 // shield exist only here; nothing a direct message renders can show them.
 
 import { Link } from "@tanstack/react-router";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 
 import { useSession } from "../auth/store.ts";
 import { ExternalIcon, ShieldIcon } from "../components/Icons.tsx";
@@ -13,7 +13,7 @@ import { buttonClass } from "../components/ui/buttonClass.ts";
 import { MainSkeleton } from "../components/ui/Skeleton.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { dms } from "../i18n/catalogs/dms.ts";
-import { formatDate } from "../i18n/format.ts";
+import { formatDateTime } from "../i18n/format.ts";
 import { useCurrentLocale } from "../i18n/locale.ts";
 import { MessageContent } from "../messages/MessageContent.tsx";
 import { unreadLabel } from "../messages/notifyLevel.ts";
@@ -28,11 +28,6 @@ import {
 } from "./inbox.ts";
 import { useMarkOperatorMessagesRead, useOperatorInbox } from "./queries.ts";
 import "./operatorMessages.css";
-
-const WHEN: Intl.DateTimeFormatOptions = {
-  dateStyle: "medium",
-  timeStyle: "short",
-};
 
 /** "Offiziell": only the operators' conversation carries it. */
 export function OfficialBadge() {
@@ -123,7 +118,7 @@ export function OperatorConversationPage() {
             {data.messages.map((message) => (
               <li key={message.id} className="operator-message">
                 <time dateTime={message.created_at}>
-                  {formatDate(message.created_at, WHEN)}
+                  {formatDateTime(message.created_at)}
                 </time>
                 <div className="lr-message-text">
                   <MessageContent content={message.content} />
@@ -156,28 +151,33 @@ export function OperatorConversationPage() {
 /**
  * While the page is in front its messages are read: unread ones are marked
  * read when it opens, as they arrive and when the window comes back, and no
- * window raises a notification for them meanwhile.
+ * window raises a notification for them meanwhile. When the server refuses,
+ * it is asked again once the window comes back or another message arrives.
  */
 function useSeen(inbox: OperatorInbox | undefined) {
   const me = useSession((state) => state.user?.id);
   const mark = useMarkOperatorMessagesRead();
   const unread = (inbox?.unread ?? 0) > 0;
-  const { mutate, isPending } = mark;
+  const newest = inbox?.messages.at(-1)?.id;
+  const asked = useRef<string>(undefined);
+  const { mutate, isPending, isError } = mark;
   useEffect(() => {
     if (me) return silenceWhileViewing(me, OPERATOR_CONVERSATION);
   }, [me]);
   useEffect(() => {
     if (!unread || isPending) return;
     const seen = () => {
-      if (document.visibilityState === "visible" && document.hasFocus())
-        mutate();
+      if (document.visibilityState !== "visible" || !document.hasFocus())
+        return;
+      asked.current = newest;
+      mutate();
     };
-    seen();
+    if (!isError || asked.current !== newest) seen();
     window.addEventListener("focus", seen);
     document.addEventListener("visibilitychange", seen);
     return () => {
       window.removeEventListener("focus", seen);
       document.removeEventListener("visibilitychange", seen);
     };
-  }, [unread, isPending, mutate]);
+  }, [unread, newest, isPending, isError, mutate]);
 }

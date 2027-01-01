@@ -16,7 +16,6 @@
 //! changes nothing. The sweeper ([`start`]) deletes pending entries whose
 //! link ran out and clears the hashes of confirmed ones.
 
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use axum::Router;
@@ -120,6 +119,7 @@ async fn submit(
     if !available(&state) {
         return Err(ApiError::NotFound);
     }
+    let mailer = state.mail.as_ref().ok_or(ApiError::NotFound)?;
     // A page elsewhere could otherwise make a visitor's browser mail a
     // confirmation to any address. Bots without the header meet the rest.
     if let Some(site) = headers.get(&SEC_FETCH_SITE)
@@ -204,12 +204,10 @@ async fn submit(
     .inspect_err(unsent)?;
     tx.commit().await.inspect_err(unsent)?;
 
-    let base = state
-        .mail
-        .as_ref()
-        .map(|mailer| mailer.public_url().to_owned())
-        .unwrap_or_default();
-    let link = format!("{base}/api/public/feedback/confirm?token={token}");
+    let link = format!(
+        "{}/api/public/feedback/confirm?token={token}",
+        mailer.public_url()
+    );
     auth::send_mail_to(
         &state,
         &email,
@@ -332,24 +330,16 @@ async fn confirm(
 /// either way, and a sweep racing the first requests made tests that expire
 /// an entry by hand flaky.
 pub fn start(state: AppState) {
-    let Some(every) = state.workers.feedback_sweep else {
-        return;
-    };
-    if state.feedback_worker_started.swap(true, Ordering::AcqRel) {
-        return;
-    }
-    tokio::spawn(async move {
-        loop {
-            tokio::time::sleep(every).await;
-            if state.db.is_closed() {
-                break;
-            }
+    state.start_worker(
+        state.workers.feedback_sweep,
+        &state.feedback_worker_started,
+        |state| async move {
             match sweep(&state).await {
                 Ok(_) => state.worker_passes.finished(Worker::FeedbackSweep),
                 Err(err) => warn!(error = ?err, "feedback sweep failed"),
             }
-        }
-    });
+        },
+    );
 }
 
 /// One sweep. Returns how many pending entries were deleted and how many

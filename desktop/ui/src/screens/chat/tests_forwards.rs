@@ -23,7 +23,7 @@ const MUSIK: &str = "00000000-0000-4000-8000-0000000000c4";
 const DM_MIA: &str = "00000000-0000-4000-8000-0000000000e5";
 const DM_JONAS: &str = "00000000-0000-4000-8000-0000000000e6";
 const DM_KURT: &str = "00000000-0000-4000-8000-0000000000e7";
-const DIALOG: &str = "Nachricht weiterleiten";
+const DIALOG: &str = "Weiterleiten";
 const SEARCH: &str = "Kanal oder Person suchen";
 
 /// What was posted: the channel and the body.
@@ -114,7 +114,7 @@ fn takes_all(_: &[(String, Value)]) -> Option<Reply> {
 fn menu(h: &mut Harness<'_, Launcher>, message: &str) -> Vec<String> {
     h.get_by_label(message).click_secondary();
     wait_for(h, "the menu", |h| {
-        h.query_by_role_and_label(Role::MenuItem, "Link kopieren")
+        h.query_by_role_and_label(Role::MenuItem, "Kopieren")
             .is_some()
     });
     let items = h.query_all_by_role(Role::MenuItem);
@@ -175,7 +175,10 @@ fn a_message_goes_to_the_chosen_conversations_with_the_comment() {
     let history = vec![message(1, MIA, "Hallo")];
     let (_config, _api, mut h, posts) = open("forward-send", history, takes_all);
     forward(&mut h, "Hallo");
-    assert!(h.query_by_label("Mia Hallo").is_some(), "what is forwarded");
+    assert!(
+        h.query_by_label("Mia: Hallo").is_some(),
+        "what is forwarded"
+    );
     assert_eq!(focused_label(&h).as_deref(), Some(SEARCH));
     // Enter takes the first hit, and the field is ready for the next name.
     h.get_by_label(SEARCH).type_text("mus");
@@ -255,7 +258,7 @@ fn what_failed_stays_chosen_with_its_reason() {
     click_last(&mut h, Role::Button, "Senden");
     wait_for_label(
         &mut h,
-        "#musik: Diese Nachricht lässt sich nicht weiterleiten.",
+        "#musik: Diese Nachricht kannst du nicht weiterleiten.",
     );
     wait_for(&mut h, "Mia has it", |h| !chosen(h, "Mia"));
     assert!(dialog_open(&h) && chosen(&h, "#musik"));
@@ -307,16 +310,11 @@ fn a_forwarded_message_says_where_it_is_from_to_whoever_sees_it_there() {
         .filter_map(|n| n.value())
         .filter(|label| label.starts_with("Weitergeleitet"))
         .collect();
-    let parts: Vec<Vec<&str>> = labels.iter().map(|l| l.split(" · ").collect()).collect();
-    assert_eq!(parts[0][..2], ["Weitergeleitet", "#musik"]);
-    assert_eq!(parts[1][..2], ["Weitergeleitet", "Direktnachricht"]);
-    assert_eq!(
-        parts[2].len(),
-        2,
-        "only when it was written: {:?}",
-        parts[2]
-    );
-    assert_eq!(parts[0][2], parts[2][1]);
+    // Of the third only when it was written.
+    let when = labels[2].strip_prefix("Weitergeleitet, ").expect("when");
+    assert!(when.starts_with(|c: char| c.is_ascii_digit()), "{when}");
+    assert_eq!(labels[0], format!("Weitergeleitet, #musik, {when}"));
+    assert!(labels[1].starts_with("Weitergeleitet, Direktnachricht, "));
     // No way to an original the reader cannot see.
     let links = h.query_all_by_label("Zum Original").count();
     assert_eq!(links, 2);
@@ -337,5 +335,28 @@ fn the_up_key_skips_a_forwarded_message() {
         fields
             .filter_map(|n| n.value())
             .any(|text| text == "Selbst geschrieben")
+    });
+}
+
+/// The way to the original and the dialog's link name the message itself.
+#[test]
+fn a_forward_leads_and_links_to_the_message() {
+    use super::page_tests::{copied, record_copies};
+    let origin = json!({
+        "server_id": HOME, "channel_id": MUSIK, "channel_name": "musik", "message_id": id(40),
+    });
+    let history = vec![forwarded(message(1, MIA, "Aus dem Kanal"), origin)];
+    let (_config, api, mut h, _) = open("forward-address", history, takes_all);
+    record_copies(&h.ctx);
+    forward(&mut h, "Aus dem Kanal");
+    click(&mut h, "Link kopieren");
+    wait_for(&mut h, "the copy", |h| copied(&h.ctx).is_some());
+    let link = format!("{}/s/{HOME}/c/{ALLGEMEIN}?m={}", api.origin, id(1));
+    assert_eq!(copied(&h.ctx), Some(link));
+    h.key_press(Key::Escape);
+    wait_for(&mut h, "the dialog closed", |h| !dialog_open(h));
+    click(&mut h, "Zum Original");
+    wait_for(&mut h, "the page asking for the message", |_| {
+        api.seen.lock().iter().any(|line| line.contains(&id(40)))
     });
 }

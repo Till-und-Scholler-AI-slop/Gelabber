@@ -17,6 +17,8 @@ use super::attachments::{self, MediaAction};
 use super::dm_note::{DmAction, DmNote};
 use super::draft_look::Names;
 use super::forum::chips;
+use super::glide::{Glide, Laid};
+use super::header;
 use super::hold::{self, UnreadHold};
 use super::list_keys::{self, Drawn, Keys, Scroll};
 use super::mentions::{self, Channels, Member};
@@ -24,15 +26,16 @@ use super::own_emoji::OwnEmoji;
 use super::place::Place;
 use super::reactions;
 use super::row::{self, RowAction, RowCx, SendState};
-use super::start_note::{Audience, StartAction, StartNote};
+use super::start_note::{Audience, StartNote};
 use super::suggest::{Source, Suggestions};
 use super::time;
 use crate::icons::{self, Icon};
 use crate::images::Images;
 use crate::screens::settings::prefs::{self, MessageDisplay};
-use crate::text::{self, Block, TextStyle};
-use crate::theme::{Theme, corner, mix};
-use crate::widgets::{Button, ButtonVariant};
+use crate::text::{self, Block};
+use crate::theme::{Theme, control, corner, mix};
+use crate::widgets::tooltip::{Side, Tooltip};
+use crate::widgets::{Button, ButtonVariant, IconButton, motion, skeleton};
 
 /// "At the end" within this distance (`useMessageScroll.ts`).
 const LATEST_SLACK: f32 = 16.0;
@@ -40,16 +43,18 @@ const LATEST_SLACK: f32 = 16.0;
 /// (MessageContext.tsx `PAGE_AHEAD`).
 pub(super) const PAGE_AHEAD: f32 = 400.0;
 const LOADING_ROW: f32 = 32.0;
-/// "Ältere Nachrichten konnten nicht geladen werden." with its button:
+/// Under this width a row's bar has its three main buttons.
+const NARROW: f32 = 560.0;
+/// "Ältere Nachrichten nicht geladen." with its button:
 /// 12 + a 19.5 line + 8 + the 31.5 button + 9.
 const OLDER_FAILED: f32 = LOADING_ROW + 48.0;
 const DAY_DIVIDER: f32 = 38.0;
 const NEW_DIVIDER: f32 = 24.5;
 /// `.lr-blocked-fold`: 4px padding and 2px margin around a 13px line.
 pub const FOLD: f32 = 32.0;
-/// The pills' 32px and the 10px under them: room under the last row while
+/// The round buttons and the 10px under them: room under the last row while
 /// they show, so they cover none of it (GEL-213).
-pub const PILL_SPACE: f32 = 10.0 + 32.0;
+pub const PILL_SPACE: f32 = 10.0 + PILL;
 
 /// Where the conversation's history begins.
 #[derive(Clone, Debug)]
@@ -58,6 +63,8 @@ pub enum Start {
     Channel {
         name: String,
         voice: bool,
+        /// The first line of its topic, as plain text.
+        topic: Option<String>,
         note: StartNote,
     },
     /// A DM, with how the user stands to the other person (GEL-289).
@@ -73,19 +80,29 @@ pub enum Start {
     Post { title: String, tags: Vec<String> },
 }
 
-/// A post's title over its first message, beside the forum's icon.
+/// A post's title over its first message, with room for the arrow behind it.
 fn post_title(ui: &Ui, title: &str, width: f32) -> Block {
     let c = Theme::of(ui.ctx()).c;
-    Block::wrapped(ui, title, text::TITLE, c.text, width)
+    Block::wrapped(ui, title, text::PAGE, c.text, width - header::CHEVRON)
 }
 
-/// A line under the start's first one, as "Dieser Kanal ist für …"
+/// The large title of the post `channel`.
+pub fn post_title_id(channel: Uuid) -> egui::Id {
+    egui::Id::unique(("gelabber-post-title", channel))
+}
+
+/// A line under the start's first one, as "Nur für …"
 /// (GEL-103), wrapped to `width`.
 fn note_block(ui: &Ui, line: &str, width: f32) -> Block {
     let c = Theme::of(ui.ctx()).c;
     Block::wrapped(ui, line, text::UI.weight(400.0), c.muted, width)
 }
 
+/// Above the start, and the lines of its name.
+const START_TOP: f32 = 24.0;
+const START_NAME: f32 = 28.0;
+/// A DM's picture with the room under it.
+const START_AVATAR: f32 = 64.0 + 12.0;
 /// Above the start's buttons: the column's gap and their row's margin.
 const START_ACTIONS_GAP: f32 = 4.0 + 8.0;
 /// Between rows of the start's buttons.
@@ -125,21 +142,21 @@ struct Below {
 /// A button of the start.
 #[derive(Clone, Copy)]
 enum Pressed {
-    Channel(StartAction),
+    Invite,
     Dm(DmAction),
 }
 
 impl Pressed {
     fn label(self) -> &'static str {
         match self {
-            Self::Channel(action) => action.label(),
+            Self::Invite => texts::list_start_invite(),
             Self::Dm(action) => action.label(),
         }
     }
 
     fn list_action(self) -> ListAction {
         match self {
-            Self::Channel(action) => ListAction::Start(action),
+            Self::Invite => ListAction::Invite,
             Self::Dm(action) => ListAction::Dm(action),
         }
     }
@@ -173,14 +190,29 @@ impl Below {
 }
 
 impl Start {
+    /// The start of a channel about `topic`.
+    pub fn about(mut self, about: Option<String>) -> Self {
+        if let Start::Channel { topic, .. } = &mut self {
+            *topic = about;
+        }
+        self
+    }
+
     fn below(&self) -> Below {
         match self {
-            Start::Channel { note, .. } => Below {
-                lines: note.audience.iter().map(Audience::line).collect(),
+            Start::Channel {
+                voice, topic, note, ..
+            } => Below {
+                lines: voice
+                    .then(|| texts::list_start_of_voice_chat().to_owned())
+                    .into_iter()
+                    .chain(topic.clone())
+                    .chain(note.audience.as_ref().map(Audience::line))
+                    .collect(),
                 actions: note
-                    .actions
-                    .iter()
-                    .map(|a| (Pressed::Channel(*a), false))
+                    .invite
+                    .then_some((Pressed::Invite, false))
+                    .into_iter()
                     .collect(),
                 greet: None,
             },
@@ -204,19 +236,19 @@ impl Start {
     /// Its height in a list whose rows are `width` wide inside their
     /// padding.
     fn height(&self, ui: &Ui, width: f32) -> f32 {
-        let mut lines = 25.0 + 4.0 + 17.55;
         let head = match self {
-            Start::Channel { .. } | Start::Group { .. } => 24.0,
+            Start::Channel { .. } | Start::Group { .. } => START_NAME,
             Start::Post { title, tags } => {
-                lines = post_title(ui, title, width).height();
-                if !tags.is_empty() {
-                    lines += 4.0 + chips::HEIGHT;
-                }
-                24.0
+                let tags = if tags.is_empty() {
+                    0.0
+                } else {
+                    4.0 + chips::HEIGHT
+                };
+                post_title(ui, title, width).height() + tags
             }
-            Start::Dm { .. } => 24.0 + 64.0 + 8.0 + 4.0,
+            Start::Dm { .. } => START_AVATAR + START_NAME,
         };
-        head + lines + self.below().height(ui, width) + 8.0
+        START_TOP + head + self.below().height(ui, width) + 8.0
     }
 }
 
@@ -237,13 +269,12 @@ impl ReadMark {
         if row.unread_count <= 0 {
             return None;
         }
-        let before_joining = row.read_at.is_some_and(|at| at < row.membership_at);
-        Some(match row.read_message_id {
-            Some(id) if !before_joining => ReadMark::Read {
+        Some(match row.last_read() {
+            Some(id) => ReadMark::Read {
                 id,
                 order: row.read_order,
             },
-            _ => ReadMark::Since(row.membership_at),
+            None => ReadMark::Since(row.membership_at),
         })
     }
 }
@@ -253,6 +284,12 @@ pub struct PaneState {
     /// Scroll position from the top of the scroll content.
     offset: f32,
     stick: bool,
+    /// How much of the placeholders showed when the rows came.
+    waited: f32,
+    /// How the drawing lags behind that position.
+    glide: Glide,
+    /// Where the list's top was on the screen.
+    page_top: Option<f32>,
     /// A text file was collapsed in the last frame: a list that is at its end
     /// now follows it again.
     collapsed: bool,
@@ -260,6 +297,8 @@ pub struct PaneState {
     /// The first row in view, its distance below the viewport top and its
     /// height.
     anchor: Option<(Uuid, f32, f32)>,
+    /// When the row on top was written.
+    top_written: Option<gelabber_client::Timestamp>,
     heights: HashMap<Uuid, (u64, f32)>,
     /// `undefined` (None) until the read state is known.
     pub new_after: Option<Option<ReadMark>>,
@@ -268,7 +307,8 @@ pub struct PaneState {
     opened: bool,
     /// Older pages the opening may still ask for.
     seek_left: u8,
-    away_from: Option<Uuid>,
+    /// The newest message (its `created_order`) when the reader left the end.
+    away_from: Option<i64>,
     pub highlight: Option<(Uuid, f64)>,
     pub editing: Option<(Uuid, String)>,
     pub edit_ui: row::EditUi,
@@ -276,27 +316,25 @@ pub struct PaneState {
     pub edit_error: Option<String>,
     pub saving: Option<Saving>,
     pub menu: Option<(Uuid, Rect)>,
-    /// A moderator's menu of one emoji's reactions (GEL-149): the message,
-    /// the emoji and its chip.
-    pub reaction_menu: Option<(Uuid, String, Rect)>,
+    /// The menu's group that is open beside it.
+    pub menu_open: Option<super::message_menu::Open>,
+    /// A reminder set from the menu, until the server has it.
+    pub reminding: Option<(Uuid, gelabber_client::Timestamp)>,
     /// The card of a role whose chip was clicked (GEL-107), under the chip.
     pub role_card: Option<(Uuid, Rect)>,
-    /// The whole topic is open under its line in the header (GEL-186).
-    pub topic_open: bool,
     /// What the right click that opened the menu was on.
     pub menu_target: row::MenuTarget,
     /// What had the focus as a key opened the menu: the menu takes the
     /// focus then, and gives it back.
     pub menu_opener: Option<egui::Id>,
-    pub picker: Option<Uuid>,
+    /// The reaction picker, and for which message.
+    pub picker: Option<(Uuid, super::emoji::PickerState)>,
     pub confirm_delete: Option<Uuid>,
-    /// "Nachricht anpinnen?" is asked for this message (GEL-116).
-    pub confirm_pin: Option<Uuid>,
-    /// The pin list or the details, open over the history.
-    pub panel: Option<super::details::Panel>,
     /// "Umfrage beenden?" is asked for this poll (GEL-90).
     pub confirm_end_poll: Option<Uuid>,
     pub poll_voters: Option<super::poll_dialogs::Voters>,
+    /// The answer the pointer rests on, and who voted for it.
+    pub poll_peek: Option<super::poll_dialogs::Peek>,
     /// "Reaktionen ansehen" (GEL-100): the message and the emoji whose
     /// people show.
     pub reactors: Option<(Uuid, String)>,
@@ -308,8 +346,14 @@ pub struct PaneState {
     pub intent_failures: HashMap<Uuid, u64>,
     hover_bar: Option<(Uuid, Rect)>,
     pub last_marked: Option<Uuid>,
-    /// The oldest row older history was last asked before.
-    older_asked: Option<Uuid>,
+    /// Where older history was last asked before.
+    older_asked: Option<(DateTime<Utc>, Uuid)>,
+    /// The end newer history was asked after, until the client loads it.
+    newer_asked: Option<(DateTime<Utc>, Uuid)>,
+    /// The messages around the first unread one were asked for.
+    unread_asked: bool,
+    /// The newest messages were asked for, to go to them.
+    latest_asked: bool,
     /// A scroll to the end was asked for (sent, jump pill).
     pub to_latest: bool,
     /// A scroll to the first unread row was asked for ("Springen",
@@ -319,6 +363,12 @@ pub struct PaneState {
     pills_shown: bool,
     /// A loaded row to scroll to and highlight.
     pub focus: Option<Uuid>,
+    /// The list glides to it from where it stands.
+    pub focus_glides: bool,
+    /// The row the look-up is on: tinted for as long as it is.
+    pub lit: Option<Uuid>,
+    /// Whether the history's start is in view; `None` before the first list.
+    pub big_title: Option<bool>,
     /// A loaded row to put this far below the list's top (going back, a
     /// context the list takes over from).
     pub place_at: Option<(Uuid, f32)>,
@@ -326,6 +376,8 @@ pub struct PaneState {
     pub back: Vec<Place>,
     /// The row on top and how far below the list's top its message starts.
     top: Option<(Uuid, f32)>,
+    /// When a key was last pressed.
+    key_at: Option<f64>,
     /// When the reader last scrolled (wheel or keys); none yet on opening.
     scrolled_at: Option<f64>,
     pub at_latest: bool,
@@ -399,7 +451,6 @@ impl PaneState {
     /// message.
     pub fn go_latest(&mut self) {
         self.to_latest = true;
-        self.panel = None;
         self.back.clear();
     }
 }
@@ -458,15 +509,23 @@ pub struct ListInput<'a> {
 pub enum ListAction {
     Row(RowAction),
     LoadOlder,
+    /// The next page of rows apart from the newest.
+    LoadNewer,
+    /// The messages around the first unread one.
+    LoadUnread,
+    /// The newest messages, from rows apart from them.
+    LoadNewest,
     MarkRead,
     Reload,
     MarkReadNow,
     /// "Zurück zur vorherigen Stelle".
     Back,
-    /// A button of the history start (GEL-103).
-    Start(StartAction),
+    /// "Leute einladen" at the history start (GEL-103).
+    Invite,
     /// A button of a DM's history start (GEL-289).
     Dm(DmAction),
+    /// A post's large title was pressed, which opens the post's menu.
+    Menu(Rect),
 }
 
 /// A row of the list: a loaded message or my own pending send.
@@ -484,7 +543,7 @@ struct Item<'a> {
 /// A row in a run of messages by someone the user blocks (#565).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fold {
-    /// The run's first row: "Blockierte Nachricht(en) · Anzeigen" for all
+    /// The run's first row: "Blockierte Nachricht(en)  Anzeigen" for all
     /// `n` of them.
     First(u64),
     Hidden,
@@ -529,26 +588,24 @@ fn fold_runs(items: &mut [Item], state: &State, unfolded: &HashSet<Uuid>) {
 /// The fold line in place of a blocked run, with its "Anzeigen".
 pub fn paint_fold(ui: &mut Ui, at: egui::Pos2, count: u64) -> egui::Response {
     let c = Theme::of(ui.ctx()).c;
-    let style = TextStyle::new(13.0, 400.0, 1.5);
+    let style = text::UI.weight(400.0);
     let note = Block::single(
         ui,
-        &format!("{} · ", gelabber_i18n::blocks::folded(count)),
+        &format!("{}  ", gelabber_i18n::blocks::folded(count)),
         style,
         c.muted,
     );
     let y = at.y + 2.0 + 4.0;
     note.paint(ui.painter(), pos2(at.x, y));
     let label = gelabber_i18n::blocks::folded_show();
-    let link = Block::single(ui, label, style, c.accent_text);
+    let link = Block::single(ui, label, style, c.text);
     let rect = Rect::from_min_size(
         pos2(at.x + note.width(), y),
         vec2(link.width(), link.height()),
     );
     ui.put(
         rect,
-        crate::widgets::Link::new(label)
-            .style(style)
-            .color(c.accent_text),
+        crate::widgets::Link::new(label).style(style).color(c.text),
     )
 }
 
@@ -706,10 +763,12 @@ struct Snap {
     edit_suggestions: Suggestions,
     copied: Option<(Uuid, usize, bool, f64)>,
     highlight: Option<(Uuid, f64)>,
+    lit: Option<Uuid>,
     /// [`PaneState::quotes_shown`].
     quotes_shown: HashSet<Uuid>,
     empty: HashSet<usize>,
     now_t: f64,
+    narrow: bool,
 }
 
 fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> RowCx<'a> {
@@ -734,7 +793,6 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
         can_edit: input.can_edit,
         can_react: input.can_react,
         can_delete: mine || input.can_moderate,
-        moderate_reactions: input.can_moderate,
         can_end_poll: mine || input.can_moderate,
         me: input.me,
         names: input.names,
@@ -774,7 +832,8 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
                     (1.0 - (age - 2.0) / 0.6).max(0.0)
                 }
             })
-            .unwrap_or(0.0),
+            .unwrap_or(0.0)
+            .max(f32::from(u8::from(snap.lit == Some(m.id)))),
         uploads: item.uploads.clone(),
         gif_url: m.gif.as_ref().map(|g| {
             input
@@ -790,6 +849,7 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
         actions: input.actions,
         quick: input.quick,
         shift: input.shift,
+        narrow: snap.narrow,
         display: snap.display,
         text_scale: snap.text_scale,
         pad_x: input.pad_x,
@@ -916,6 +976,10 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
     let has_more = history.is_some_and(|h| h.has_more);
     let loading_older = history.is_some_and(|h| h.loading_older);
     let error = history.and_then(|h| h.error.as_ref());
+    let apart = history.and_then(|h| h.apart.as_ref());
+    if apart.is_none_or(|apart| apart.loading || apart.failed) {
+        pane.newer_asked = None;
+    }
     let painter = ui.painter_at(rect);
     crate::gradient::paint_page(&painter, rect);
 
@@ -935,9 +999,26 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         paint_state(ui, rect, texts::list_failed(), &mut actions);
         return actions;
     }
+    let waits = egui::Id::unique(("gelabber-chat-waits", input.channel));
     if !loaded {
-        paint_skeleton(ui, rect);
+        let share = skeleton::appear(ui, rect, waits);
+        paint_skeleton(ui, rect, input.pad_x, share);
+        pane.waited = share;
         return actions;
+    }
+    // The rows take the place of the placeholders.
+    let came = motion::presence_in(
+        ui.ctx(),
+        waits.with("rows"),
+        true,
+        crate::theme::motion::FEEDBACK,
+        0.0,
+    );
+    let came = if pane.waited > 0.0 { came } else { 1.0 };
+    if came < 1.0 {
+        paint_skeleton(ui, rect, input.pad_x, pane.waited * (1.0 - came));
+    } else {
+        pane.waited = 0.0;
     }
 
     // Items: loaded rows, then my pending sends.
@@ -950,7 +1031,9 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
     type Uploads = Option<Vec<gelabber_client::store::UploadState>>;
     let mut all: Vec<(&Message, Option<SendState>, Uploads)> =
         history.messages.iter().map(|m| (m, None, None)).collect();
-    for (p, m) in history.pending.iter().zip(pending.iter()) {
+    // My sends follow the newest message.
+    let unsent = history.pending.iter().zip(pending.iter());
+    for (p, m) in unsent.filter(|_| apart.is_none()) {
         let sending = p.status == SendStatus::Sending;
         let state = match &p.status {
             SendStatus::Sending => SendState::Sending {
@@ -977,7 +1060,11 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         all.push((m, Some(state), uploads));
     }
     let refs: Vec<&Message> = all.iter().map(|(m, _, _)| *m).collect();
-    let opens_at = unread_anchor(&refs, pane.new_after.flatten(), has_more);
+    let opens_at = match unread_anchor(&refs, pane.new_after.flatten(), has_more) {
+        // All of them are read, but they are not the newest.
+        Anchor::End if apart.is_some() && pane.new_after.flatten().is_some() => Anchor::Older,
+        anchor => anchor,
+    };
     let new_index = match opens_at {
         Anchor::Row(index) => Some(index),
         Anchor::End | Anchor::Older => None,
@@ -1002,7 +1089,8 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         fold_runs(&mut items, input.state, &pane.unfolded);
     }
 
-    let width = rect.width();
+    // Clear of a floating Live over the list's right side.
+    let width = rect.width() - crate::screens::voice::floating::covers_right(ui.ctx(), rect);
     let start_h = input.start.height(ui, width - 2.0 * input.pad_x);
     // Heights: cached per row, recomputed when the row changed.
     let mut heights = Vec::with_capacity(items.len());
@@ -1033,9 +1121,11 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
             }),
         copied: pane.copied,
         highlight: pane.highlight,
+        lit: pane.lit,
         quotes_shown: pane.quotes_shown.clone(),
         empty: HashSet::new(),
         now_t,
+        narrow: rect.width() < NARROW,
     };
     let make_cx = |item| make_cx(item, input, &snap);
     for (i, item) in items.iter().enumerate() {
@@ -1063,7 +1153,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         heights.push((pre_height(item, start_h) + h).round());
     }
     let content_h: f32 = heights.iter().sum();
-    let top_row = if error.is_some() && loaded {
+    let top_row = if error.is_some() {
         OLDER_FAILED
     } else if !items.is_empty() || has_more || loading_older {
         LOADING_ROW
@@ -1072,8 +1162,10 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
     };
     let viewport = rect.height();
     let pill_space = if pane.pills_shown { PILL_SPACE } else { 0.0 };
-    let scroll_h = (top_row + content_h + pill_space).max(viewport);
-    let content_top = scroll_h - content_h - pill_space;
+    let newer_failed = apart.is_some_and(|apart| apart.failed);
+    let foot = pill_space + if newer_failed { OLDER_FAILED } else { 0.0 };
+    let scroll_h = (top_row + content_h + foot).max(viewport);
+    let content_top = scroll_h - content_h - foot;
     let max_offset = scroll_h - viewport;
     let starts: Vec<f32> = heights
         .iter()
@@ -1090,26 +1182,35 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         pane.stick = true;
         pane.offset = max_offset;
     }
-    // Older history is asked for once per oldest row: the client marks the
+    // Older history is asked for once per place: the client marks the
     // page as loading only after this frame. A failure lets the next ask go
     // again.
-    let oldest = items.first().map_or(Uuid::nil(), |it| it.msg.id);
-    if error.is_some() {
+    let start = history.start();
+    let older_asked = |pane: &PaneState| start.is_some() && pane.older_asked == start;
+    if error.is_some() || loading_older {
         pane.older_asked = None;
     }
     if !pane.opened && pane.new_after.is_some() {
-        let loading = loading_older || pane.older_asked == Some(oldest);
+        let loading = loading_older || older_asked(pane) || history.loading;
+        // Once: if it fails, page by page.
+        let many = !pane.unread_asked && input.state.many_unread(input.channel);
         match opening(opens_at, pane.seek_left, loading, error.is_some()) {
+            Opening::Ask if many => {
+                pane.unread_asked = true;
+                actions.push(ListAction::LoadUnread);
+            }
             Opening::Ask => {
-                pane.older_asked = Some(oldest);
+                pane.older_asked = start;
                 pane.seek_left -= 1;
                 actions.push(ListAction::LoadOlder);
             }
             Opening::Wait => {}
             Opening::At(index) => {
                 pane.opened = true;
+                // Nothing unread among rows apart from the newest.
+                pane.to_latest |= index.is_none() && apart.is_some();
                 if let Some(at) = index.and_then(|i| starts.get(i))
-                    && content_h - (at - content_top) > viewport * 2.0 / 3.0
+                    && (apart.is_some() || content_h - (at - content_top) > viewport * 2.0 / 3.0)
                 {
                     pane.stick = false;
                     pane.offset = (at - (viewport / 3.0).round()).clamp(0.0, max_offset);
@@ -1132,14 +1233,31 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
             Anchor::Older => {
                 pane.opened = false;
                 pane.seek_left = UNREAD_SEEK_PAGES;
+                pane.unread_asked = false;
                 pane.stick = false;
             }
             Anchor::End => {}
         }
     }
     // Whoever goes elsewhere meanwhile stays there.
-    if pane.to_latest {
+    let (mut jumped, mut moved) = (None, None);
+    if pane.to_latest && apart.is_some() {
+        pane.opened = true;
+        if !pane.latest_asked {
+            pane.latest_asked = true;
+            actions.push(ListAction::LoadNewest);
+        } else if newer_failed {
+            // Where it says so.
+            pane.to_latest = false;
+            pane.latest_asked = false;
+            pane.offset = max_offset;
+            pane.anchor = None;
+        }
+    } else if pane.to_latest {
         pane.to_latest = false;
+        // Other rows: there is no way between them to glide.
+        let swapped = std::mem::take(&mut pane.latest_asked);
+        jumped = (!pane.stick && !swapped).then_some(max_offset - pane.offset);
         pane.stick = true;
         pane.opened = true;
     }
@@ -1149,8 +1267,21 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         pane.opened = true;
         pane.stick = false;
         pane.anchor = None;
+        let was = pane.offset;
         pane.offset = (starts[i] + heights[i] / 2.0 - viewport / 2.0).clamp(0.0, max_offset);
-        pane.highlight = Some((target, now_t));
+        moved = Some(if pane.focus_glides {
+            pane.offset - was
+        } else {
+            0.0
+        });
+        pane.focus_glides = false;
+        // A message being edited shows its field.
+        let edited = pane.editing.as_ref().is_some_and(|(id, _)| *id == target);
+        pane.highlight = (!edited).then_some((target, now_t));
+    }
+    // Something over the list came or went: the text stays on the screen.
+    if let (Some(was), Some(anchor)) = (pane.page_top.replace(rect.top()), &mut pane.anchor) {
+        anchor.1 -= rect.top() - was;
     }
     if let Some((target, offset)) = pane.place_at.take()
         && let Some(i) = items.iter().position(|it| it.msg.id == target)
@@ -1172,12 +1303,28 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         pane.offset = (starts[i] - held).clamp(0.0, max_offset);
         // The pill's room goes in the next frame.
         pane.stick = collapsed && pane.offset >= max_offset - pill_space - 0.5;
+    } else if let (Some(top), Some(first)) = (pane.top_written, items.first())
+        && top < first.msg.created_at
+    {
+        // The rows read there went, for a hole after missed messages: on
+        // with the nearest ones, not somewhere among or past the new.
+        pane.offset = 0.0;
+    } else if let (Some((_, delta, _)), Some(top)) = (pane.anchor, pane.top_written) {
+        // It was deleted: the next one takes its place.
+        let next = items.iter().position(|it| it.msg.created_at >= top);
+        pane.offset = next.map_or(max_offset, |i| starts[i] - delta);
     }
+    // Rows deleted while it was empty or further down.
+    pane.offset = pane.offset.clamp(0.0, max_offset);
     // Wheel and keys scroll; the reader takes the position over.
     let pointer_in = ui.rect_contains_pointer(rect);
     if pointer_in {
         let delta = ui.input(|i| i.smooth_scroll_delta.y);
         if delta != 0.0 {
+            // Up, from what the reader sees; further down is the end.
+            if delta > 0.0 {
+                pane.offset -= pane.glide.take(ui.ctx());
+            }
             pane.offset = (pane.offset - delta).clamp(0.0, max_offset);
             pane.stick = pane.offset >= max_offset - 0.5;
             pane.scrolled_at = Some(now_t);
@@ -1229,9 +1376,11 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         pane.stick = pane.offset >= max_offset - 0.5;
         pane.scrolled_at = Some(now_t);
     }
+    // Pages added below rows apart from the newest move nothing.
+    pane.stick &= apart.is_none();
     // Measured from the last row, not the room under it: the pill goes
     // before the last row could come under it.
-    let at_latest = pane.offset >= max_offset - pill_space - LATEST_SLACK;
+    let at_latest = apart.is_none() && pane.offset >= max_offset - pill_space - LATEST_SLACK;
     pane.at_latest = at_latest;
 
     // Visible rows.
@@ -1242,6 +1391,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         .zip(&heights)
         .position(|(s, h)| s + h > view_top);
     pane.anchor = first_visible.map(|i| (items[i].msg.id, starts[i] - view_top, heights[i]));
+    pane.top_written = first_visible.map(|i| items[i].msg.created_at);
     pane.top = first_visible.map(|i| {
         let message = starts[i] + pre_height(&items[i], start_h);
         (items[i].msg.id, message - view_top)
@@ -1251,15 +1401,22 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
     // are left, at once.
     let top_in_view = first_visible.is_some_and(|first| first <= 4)
         && (!pane.stick || max_offset <= 0.0)
-        || items.is_empty() && loaded;
-    if top_in_view
-        && has_more
-        && !loading_older
-        && error.is_none()
-        && pane.older_asked != Some(oldest)
-    {
-        pane.older_asked = Some(oldest);
+        || items.is_empty();
+    if top_in_view && has_more && !loading_older && error.is_none() && !older_asked(pane) {
+        pane.older_asked = start;
         actions.push(ListAction::LoadOlder);
+    }
+    // Newer ones likewise, when the last rows come into view.
+    let bottom_in_view = starts.iter().rev().nth(4).is_none_or(|s| *s < view_bottom);
+    let end = apart.map(|apart| apart.end);
+    if apart.is_some_and(|apart| !apart.loading && !apart.failed)
+        && pane.opened
+        && !pane.to_latest
+        && bottom_in_view
+        && pane.newer_asked != end
+    {
+        pane.newer_asked = end;
+        actions.push(ListAction::LoadNewer);
     }
     if let Some(held) = pane.hold {
         pane.hold = match held.step(hold::Frame {
@@ -1301,43 +1458,61 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         }
     }
     // Who arrived while the reader was away from the end.
-    let newest_id = refs.last().map(|m| m.id);
-    if at_latest {
+    if let Some(apart) = apart {
+        pane.away_from = Some(apart.newest);
+    } else if at_latest {
         pane.away_from = None;
     } else if pane.away_from.is_none() {
-        pane.away_from = newest_id;
+        pane.away_from = history.messages.last().map(|m| m.created_order);
     }
-    let arrived = pane
-        .away_from
-        .and_then(|id| refs.iter().position(|m| m.id == id))
-        .map(|at| {
-            refs[at + 1..]
-                .iter()
-                .filter(|m| m.new_to(input.me) && m.nonce.is_none_or(|_| true))
-                .filter(|m| !history.pending.iter().any(|p| p.nonce == m.id))
-                .count()
-        })
-        .unwrap_or(0);
+    let arrived = pane.away_from.map_or(0, |newest| {
+        history
+            .latest()
+            .iter()
+            .filter(|m| m.created_order > newest && m.new_to(input.me))
+            .count()
+    });
 
     let y0 = rect.top() - pane.offset;
+    pane.glide.step(
+        ui.ctx(),
+        Laid {
+            rows: items
+                .iter()
+                .map(|it| it.msg.id)
+                .zip(heights.iter().copied())
+                .collect(),
+            tops: &|i| y0 + starts[i],
+            stuck: pane.stick,
+            first: first_visible.unwrap_or(0),
+            room: pill_space,
+            viewport,
+            jumped,
+            moved,
+            typed: pane.editing.is_some(),
+        },
+    );
+    // Where each row is drawn; `starts` is where it belongs.
+    let drawn_at: Vec<f32> = (0..items.len())
+        .map(|i| starts[i] + pane.glide.shift(ui.ctx(), i))
+        .collect();
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
     child.set_clip_rect(rect.intersect(ui.clip_rect()));
     if loading_older {
-        let block = Block::single(
-            &child,
-            texts::list_loading_older(),
-            TextStyle::new(12.0, 400.0, 16.0 / 12.0),
-            c.muted,
-        );
+        let block = Block::single(&child, texts::list_loading_older(), text::META, c.muted);
         block.paint(
             child.painter(),
             pos2(rect.center().x - block.width() / 2.0, y0 + 8.0),
         );
     }
-    if let Some(error) = error.filter(|_| loaded) {
-        let _ = error;
+    if error.is_some() {
         let r = Rect::from_min_size(pos2(rect.left(), y0), vec2(width, OLDER_FAILED));
         paint_state(&mut child, r, texts::list_older_failed(), &mut actions);
+    }
+    if newer_failed {
+        let top = pos2(rect.left(), y0 + scroll_h - foot);
+        let r = Rect::from_min_size(top, vec2(width, OLDER_FAILED));
+        paint_state(&mut child, r, texts::list_newer_failed(), &mut actions);
     }
     // Which row the pointer is on; its bar keeps it hovered over the row above.
     let pointer = ui.input(|i| i.pointer.hover_pos());
@@ -1353,8 +1528,8 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         }
         if hovered_id.is_none() {
             for (i, item) in items.iter().enumerate() {
-                let row_top = y0 + starts[i] + pre_height(item, start_h);
-                let row_bottom = y0 + starts[i] + heights[i];
+                let row_top = y0 + drawn_at[i] + pre_height(item, start_h);
+                let row_bottom = y0 + drawn_at[i] + heights[i];
                 if p.y >= row_top && p.y < row_bottom {
                     hovered_id = Some(item.msg.id);
                     break;
@@ -1362,34 +1537,64 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
             }
         }
     }
-    // `:focus-within`: a row holding the focus looks hovered too.
+    // Under an open menu the row it belongs to is the active one; else that
+    // under the pointer, unless a key was used since it last moved: then the
+    // one that holds the focus.
     let focused = ui.ctx().memory(|m| m.focused());
     let focus_at = focused
         .and_then(|id| ui.ctx().read_response(id))
         .filter(|r| r.layer_id == child.layer_id())
-        .map(|r| r.rect.center());
+        .map(|r| r.rect.center())
+        .filter(|at| rect.contains(*at));
     let menu_id = pane.menu.map(|(id, _)| id);
+    if ui.input(|i| {
+        i.events
+            .iter()
+            .any(|e| matches!(e, egui::Event::Key { .. }))
+    }) {
+        pane.key_at = Some(now_t);
+    }
+    let moved = now_t - f64::from(ui.input(|i| i.pointer.time_since_last_movement()));
+    let by_key = pane.key_at.is_some_and(|at| at > moved);
+    let focus_in_list = keys.in_list;
     let mut new_bar = None;
     let layer = child.layer_id();
     let mut drawn: Vec<Drawn> = Vec::new();
     // The history start's buttons come before the list's Tab stop, as
     // what is drawn above the rows does.
     let start_shown = items.first().is_some_and(|item| item.start)
-        && starts[0] + start_h >= view_top - 20.0
-        && starts[0] <= view_bottom + 20.0;
+        && drawn_at[0] + start_h >= view_top - 20.0
+        && drawn_at[0] <= view_bottom + 20.0;
+    // A post's large title, which the header has once it is scrolled away.
+    let big_title =
+        items.first().is_some_and(|item| item.start) && drawn_at[0] + start_h > view_top + 32.0;
+    if pane.big_title != Some(big_title) {
+        pane.big_title = Some(big_title);
+        ui.ctx().request_repaint();
+    }
     if start_shown
-        && let Some(action) =
-            paint_start(&mut child, pos2(rect.left(), y0 + starts[0]), width, input)
+        && let Some(action) = paint_start(
+            &mut child,
+            pos2(rect.left(), y0 + drawn_at[0]),
+            width,
+            input,
+        )
     {
         actions.push(action);
     }
     list_keys::start(ui.ctx(), &mut pane.keys, &keys);
     for (i, item) in items.iter().enumerate() {
-        let top = starts[i];
+        let top = drawn_at[i];
         let bottom = top + heights[i];
         if bottom < view_top - 20.0 || top > view_bottom + 20.0 {
             continue;
         }
+        child.set_opacity(came * pane.glide.opacity(ui.ctx(), i));
+        let mut clip = rect.intersect(ui.clip_rect());
+        if pane.glide.growing(ui.ctx()) == Some(i) && i + 1 < items.len() {
+            clip.max.y = clip.max.y.min(y0 + drawn_at[i + 1]);
+        }
+        child.set_clip_rect(clip);
         let mut y = y0 + top;
         if item.start {
             y += start_h;
@@ -1443,9 +1648,13 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         let within = focused.is_some_and(|f| {
             f == message_id || pane.keys.within(item.msg.id, f) || row::bar_ids(&cx).contains(&f)
         });
-        let hovered = hovered_id == Some(item.msg.id)
-            || within
-            || focus_at.is_some_and(|p| row_rect.contains(p));
+        let focus_here =
+            within && rect.intersects(row_rect) || focus_at.is_some_and(|p| row_rect.contains(p));
+        let hovered = match (menu_id, hovered_id) {
+            (Some(_), _) => false,
+            (None, Some(id)) if !(by_key && focus_in_list) => id == item.msg.id,
+            _ => focus_here,
+        };
         let menu_open = menu_id == Some(item.msg.id);
         let mark = widget_count(ui.ctx(), layer);
         // The message: named by its author and time, described by its
@@ -1474,6 +1683,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
                 autofocus,
                 ui: &mut pane.edit_ui,
                 enter: row::Enter::Saves,
+                bare: None,
             }),
         );
         if let (Some(d), Some((_, current))) = (draft, pane.editing.as_mut()) {
@@ -1538,12 +1748,12 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         }
         actions.extend(painted.actions.into_iter().map(ListAction::Row));
     }
+    child.set_opacity(1.0);
     pane.hover_bar = new_bar;
     list_keys::end(ui.ctx(), &mut pane.keys, &keys, drawn, rect);
-    if let Some((id, at)) = pane.highlight
+    if let Some((_, at)) = pane.highlight
         && now_t - at < 2.7
     {
-        let _ = id;
         ui.ctx().request_repaint();
     }
 
@@ -1565,8 +1775,11 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
             vec2(7.0, thumb_h),
         );
         let fill = ui.visuals().widgets.inactive.bg_fill;
-        ui.painter()
-            .rect_filled(thumb, corner(3.5), fill.gamma_multiply(shown));
+        ui.painter().rect_filled(
+            thumb,
+            corner(thumb.width() / 2.0),
+            fill.gamma_multiply(shown),
+        );
     }
     if scrolling {
         ui.ctx()
@@ -1575,14 +1788,20 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
     // With older history still to come, the list is not empty.
     if items.is_empty()
         && !has_more
-        && let Some(action) = paint_empty(&mut child, rect, start_h, input)
+        && let Some(action) = paint_empty(
+            &mut child,
+            rect.with_max_x(rect.left() + width),
+            start_h,
+            input,
+        )
     {
         actions.push(action);
     }
 
     // The unread bar over the top of the list.
-    if pane.unread_count.is_some() && pane.opened_at_unread {
-        let count = pane.unread_count.unwrap_or(0);
+    if let Some(count) = pane.unread_count
+        && pane.opened_at_unread
+    {
         let first = new_index.map(|i| refs[i]);
         if let Some(action) = paint_unread_bar(ui, rect, count, first, input.now, pane) {
             actions.push(action);
@@ -1593,9 +1812,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
     pane.pills_shown = latest.is_some() || !pane.back.is_empty();
     match pills(ui, rect, latest, !pane.back.is_empty()) {
         Some(Pill::Latest) => {
-            pane.opened = true;
-            pane.stick = true;
-            pane.offset = max_offset;
+            pane.to_latest = true;
             pane.back.clear();
         }
         Some(Pill::Back) => actions.push(ListAction::Back),
@@ -1729,15 +1946,10 @@ pub fn take_conversation_key(input: &mut egui::InputState, focus: Focus) -> Opti
 fn paint_state(ui: &mut Ui, rect: Rect, message: &str, actions: &mut Vec<ListAction>) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    let block = Block::single(ui, message, TextStyle::new(13.0, 400.0, 1.5), c.text);
+    let block = Block::single(ui, message, text::UI.weight(400.0), c.text);
     let y = rect.top() + 12.0;
     block.paint(ui.painter(), pos2(rect.center().x - block.width() / 2.0, y));
-    let label = Block::single(
-        ui,
-        texts::list_reload(),
-        TextStyle::new(13.0, 400.0, 1.5),
-        c.text,
-    );
+    let label = Block::single(ui, texts::list_reload(), text::UI.weight(400.0), c.text);
     let button = Rect::from_min_size(
         pos2(
             rect.center().x - (label.width() + 26.0) / 2.0,
@@ -1755,7 +1967,7 @@ fn paint_state(ui: &mut Ui, rect: Rect, message: &str, actions: &mut Vec<ListAct
     let fill = if response.hovered() { c.hover } else { c.panel };
     ui.painter().rect(
         button,
-        corner(7.0),
+        corner(theme.radius.sm),
         fill,
         Stroke::new(1.0, c.border),
         StrokeKind::Inside,
@@ -1766,49 +1978,52 @@ fn paint_state(ui: &mut Ui, rect: Rect, message: &str, actions: &mut Vec<ListAct
     }
 }
 
-fn paint_skeleton(ui: &Ui, rect: Rect) {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    const WIDTHS: [f32; 6] = [0.38, 0.86, 0.62, 0.74, 0.48, 0.92];
-    let block_h = 6.0 * 32.0 + 5.0 * 16.0;
-    let mut y = rect.bottom() - 16.0 - block_h;
-    for i in 0..6 {
-        let x = rect.left() + 20.0;
-        ui.painter()
-            .circle_filled(pos2(x + 16.0, y + 16.0), 16.0, c.surface);
-        let col = rect.width() - 40.0 - 44.0;
-        let bar = |w: f32, top: f32| Rect::from_min_size(pos2(x + 44.0, top), vec2(col * w, 10.0));
-        ui.painter()
-            .rect_filled(bar(0.22, y + 6.0), corner(5.0), c.surface);
-        ui.painter().rect_filled(
-            bar(WIDTHS[(i + 1) % 6], y + 24.0 - 8.0 + 2.0),
-            corner(5.0),
-            c.surface,
-        );
-        y += 48.0;
+/// Rows as they will come, from the bottom of `rect` up: names and lines
+/// of varying width, in the measures of real ones.
+pub(super) fn paint_skeleton(ui: &Ui, rect: Rect, pad_x: f32, share: f32) {
+    const NAMES: [f32; 4] = [92.0, 64.0, 118.0, 76.0];
+    const LINES: [&[f32]; 6] = [
+        &[0.38],
+        &[0.86, 0.52],
+        &[0.62],
+        &[0.74, 0.92, 0.3],
+        &[0.48],
+        &[0.66],
+    ];
+    if share <= 0.0 {
+        return;
+    }
+    let compact = prefs::get(ui.ctx()).message_display == MessageDisplay::Compact;
+    let mut bottom = rect.bottom();
+    for (i, lines) in LINES.iter().cycle().enumerate().take(24) {
+        let h = row::placeholder_height(lines.len(), compact);
+        bottom -= h;
+        if bottom + h < rect.top() {
+            break;
+        }
+        let at = Rect::from_min_size(pos2(rect.left(), bottom), vec2(rect.width(), h));
+        row::paint_placeholder(ui, at, pad_x, compact, NAMES[i % 4], lines, share);
     }
 }
 
-/// The history's start, `pad_x` in (`.lr-history-start`, as the rows), in
-/// a list `width` wide; under the first line whom a limited channel is for
-/// and its buttons (GEL-103), or how the user stands to a DM's other person
-/// and its buttons (GEL-289). The button pressed.
+/// The history's start, `pad_x` in, as the rows, in a list `width` wide:
+/// the name, under it the topic and whom a limited channel is for (GEL-103),
+/// or how the user stands to a DM's other person (GEL-289), and the buttons.
+/// The button pressed.
 fn paint_start(ui: &mut Ui, at: egui::Pos2, width: f32, input: &ListInput) -> Option<ListAction> {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
+    let c = Theme::of(ui.ctx()).c;
     let x = at.x + input.pad_x;
-    let mut y = at.y + 24.0;
-    let label = match &input.start {
+    let mut y = at.y + START_TOP;
+    let named = |ui: &Ui, icon: Icon, name: &str, y: f32| {
+        icons::paint(ui.painter(), icon, pos2(x, y + 4.0), 20.0, c.muted);
+        Block::single(ui, name, text::PAGE, c.text).paint(ui.painter(), pos2(x + 26.0, y));
+    };
+    match &input.start {
         Start::Channel { name, voice, .. } => {
-            let (icon, label) = if *voice {
-                (Icon::Speaker, texts::list_start_of_voice_chat())
-            } else {
-                (Icon::Hash, texts::list_start_of_channel())
-            };
-            icons::paint(ui.painter(), icon, pos2(x, y + 2.5), 20.0, c.muted);
-            Block::single(ui, name, text::TITLE, c.text).paint(ui.painter(), pos2(x + 26.0, y));
-            label
+            let icon = if *voice { Icon::Speaker } else { Icon::Hash };
+            named(ui, icon, name, y);
         }
+        Start::Group { name } => named(ui, Icon::Users, name, y),
         Start::Dm {
             id, name, avatar, ..
         } => {
@@ -1821,31 +2036,33 @@ fn paint_start(ui: &mut Ui, at: egui::Pos2, width: f32, input: &ListInput) -> Op
                 avatar.as_deref(),
                 20.0,
             );
-            y += 64.0 + 8.0 + 4.0;
-            Block::single(ui, name, text::TITLE, c.text).paint(ui.painter(), pos2(x, y));
-            texts::list_start_of_dm()
-        }
-        Start::Group { name } => {
-            icons::paint(ui.painter(), Icon::Users, pos2(x, y + 2.5), 20.0, c.muted);
-            Block::single(ui, name, text::TITLE, c.text).paint(ui.painter(), pos2(x + 26.0, y));
-            gelabber_i18n::dms::group_start()
+            y += START_AVATAR;
+            Block::single(ui, name, text::PAGE, c.text).paint(ui.painter(), pos2(x, y));
         }
         Start::Post { title, tags } => {
-            let title = post_title(ui, title, width - 2.0 * input.pad_x);
-            title.paint(ui.painter(), pos2(x, y));
-            y += title.height() - 25.0;
+            let block = post_title(ui, title, width - 2.0 * input.pad_x);
+            block.paint(ui.painter(), pos2(x, y));
+            // It stands for the header's name until it is scrolled away, and
+            // opens the same menu.
+            let end = block
+                .galley
+                .rows
+                .last()
+                .map_or(Rect::ZERO, |row| row.rect());
+            let size = vec2(block.width() + header::CHEVRON, block.height());
+            let place = Rect::from_min_size(pos2(x, y), size);
+            let arrow = pos2(x + end.right() + 4.0, y + end.center().y - 8.0);
+            let id = post_title_id(input.channel);
+            let pressed = header::name_button(ui, place, arrow, title, id).clicked();
             if !tags.is_empty() {
-                let mid = y + 25.0 + 4.0 + chips::HEIGHT / 2.0;
+                let mid = y + block.height() + 4.0 + chips::HEIGHT / 2.0;
                 let id = egui::Id::unique("gelabber-post-start");
                 chips::line(ui, tags, (x, at.x + width - input.pad_x), mid, id);
             }
-            return None;
+            return pressed.then_some(ListAction::Menu(place));
         }
-    };
-    y += 25.0 + 4.0;
-    let first = Block::single(ui, label, text::UI.weight(400.0), c.muted);
-    first.paint(ui.painter(), pos2(x, y));
-    y += first.height();
+    }
+    y += START_NAME;
     let below = input.start.below();
     let inner = width - 2.0 * input.pad_x;
     for (i, line) in below.lines.iter().enumerate() {
@@ -1890,7 +2107,7 @@ fn paint_start(ui: &mut Ui, at: egui::Pos2, width: f32, input: &ListInput) -> Op
 fn paint_day(ui: &Ui, label: &str, at: egui::Pos2, width: f32) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    let block = Block::single(ui, label, TextStyle::new(12.0, 600.0, 1.5), c.muted);
+    let block = Block::single(ui, label, text::GROUP, c.muted);
     let line_y = (at.y + 14.0 + 9.0 - 0.5).floor();
     let text_x = at.x + (width - block.width()) / 2.0;
     let left = at.x + 20.0;
@@ -1902,19 +2119,16 @@ fn paint_day(ui: &Ui, label: &str, at: egui::Pos2, width: f32) {
         text_x + block.width() + 12.0..=right,
         line_y,
     );
-    block.paint(ui.painter(), pos2(text_x, at.y + 14.0));
+    block.paint(
+        ui.painter(),
+        pos2(text_x, at.y + 23.0 - block.height() / 2.0),
+    );
 }
 
 fn paint_new(ui: &Ui, at: egui::Pos2, width: f32) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    let style = TextStyle::new(11.0, 700.0, 1.5).tracking(0.4 / 11.0);
-    let block = Block::single(
-        ui,
-        &texts::list_new_divider().to_uppercase(),
-        style,
-        c.accent_text,
-    );
+    let block = Block::single(ui, texts::list_new_divider(), text::GROUP, c.accent_text);
     let right = at.x + width - 20.0;
     let text_x = right - block.width();
     let line_y = (at.y + 6.0 + 8.25 - 0.5).floor();
@@ -1923,24 +2137,28 @@ fn paint_new(ui: &Ui, at: egui::Pos2, width: f32) {
         0.0,
         Color32::from_rgba_unmultiplied(c.accent.r(), c.accent.g(), c.accent.b(), 153),
     );
-    block.paint(ui.painter(), pos2(text_x, at.y + 6.0));
+    block.paint(
+        ui.painter(),
+        pos2(text_x, at.y + 14.25 - block.height() / 2.0),
+    );
 }
 
-/// "Noch keine Nachrichten. Schreib die erste." at the bottom of `rect`,
+/// "Noch keine Nachrichten." at the bottom of `rect`,
 /// the history start (`start_h` tall) above it. The start's button
 /// pressed.
 fn paint_empty(ui: &mut Ui, rect: Rect, start_h: f32, input: &ListInput) -> Option<ListAction> {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    let note = Block::single(
+    let style = text::UI.weight(400.0);
+    let wrap = rect.width() - 2.0 * input.pad_x;
+    let note = Block::new(
         ui,
-        texts::list_empty(),
-        TextStyle::new(13.0, 400.0, 1.5),
-        c.muted,
+        text::job(texts::list_empty(), style, c.muted, Some(wrap)),
+        style,
     );
     let bottom = rect.bottom() - 16.0;
     let note_top = bottom - note.height();
-    note.paint(ui.painter(), pos2(rect.left() + 20.0, note_top));
+    note.paint(ui.painter(), pos2(rect.left() + input.pad_x, note_top));
     let at = pos2(rect.left(), note_top - start_h);
     paint_start(ui, at, rect.width(), input)
 }
@@ -1968,55 +2186,65 @@ fn paint_unread_bar(
         count.to_string()
     };
     let lead = texts::pane_new_messages(count as u64, &shown);
-    let style = TextStyle::new(13.0, 400.0, 1.35);
-    let mut rich = text::Rich::new(style).push(&lead, style.weight(600.0), c.text);
-    if let Some(first) = first {
-        rich = rich.push(
-            &format!(
-                " {}",
-                texts::pane_unread_since(&time::format_when(first.created_at, now))
-            ),
-            style,
-            c.text,
-        );
+    let style = text::UI.weight(400.0);
+    let words = |since: bool| {
+        let mut rich = text::Rich::new(style).push(&lead, style.weight(600.0), c.text);
+        if let Some(first) = first.filter(|_| since) {
+            let when = time::format_when(first.created_at, now);
+            rich = rich.push(
+                &format!(" {}", texts::pane_unread_since(&when)),
+                style,
+                c.text,
+            );
+        }
+        rich.layout(ui)
+    };
+    let row = Rect::from_min_max(
+        pos2(bar.left() + 20.0, bar.top() + 2.0),
+        pos2(bar.right() - 12.0, bar.top() + 34.0),
+    );
+    // Where not all of it fits, "seit …" goes first, then the words of
+    // the button that Esc presses too.
+    let mark_read = format!("{}  Esc", texts::pane_mark_read());
+    let mark_read = Button::new(&mark_read)
+        .small()
+        .variant(ButtonVariant::Ghost);
+    let jump = Button::new(texts::pane_jump()).small();
+    let room = row.width() - jump.natural_width(ui) - 2.0 * 8.0;
+    let roomy = room - mark_read.natural_width(ui);
+    let narrow = words(false).width() > roomy;
+    let mut block = words(true);
+    if block.width() > if narrow { room - control::SM } else { roomy } {
+        block = words(false);
     }
-    let block = rich.layout(ui);
     block.paint(
         ui.painter(),
-        pos2(
-            bar.left() + 20.0,
-            bar.top() + 2.0 + 16.0 - style.line_px() / 2.0,
-        ),
+        pos2(row.left(), row.center().y - style.line_px() / 2.0),
     );
     let mut out = None;
     let mut child = ui.new_child(
         egui::UiBuilder::new()
-            .max_rect(Rect::from_min_max(
-                pos2(bar.left() + 20.0, bar.top() + 2.0),
-                pos2(bar.right() - 12.0, bar.top() + 34.0),
-            ))
+            .max_rect(row)
             .layout(egui::Layout::right_to_left(egui::Align::Center)),
     );
     child.spacing_mut().item_spacing.x = 8.0;
-    let mark_read = format!("{}  Esc", texts::pane_mark_read());
-    if child
-        .add(
-            Button::new(&mark_read)
-                .small()
-                .variant(ButtonVariant::Ghost),
-        )
-        .clicked()
-    {
+    let marked = if narrow {
+        let icon = IconButton::new(Icon::Check, texts::pane_mark_read());
+        child.add(icon.size(control::SM).icon_size(icons::MD))
+    } else {
+        child.add(mark_read)
+    };
+    if marked.clicked() {
         out = Some(ListAction::MarkReadNow);
     }
-    if child.add(Button::new(texts::pane_jump()).small()).clicked() {
+    if child.add(jump).clicked() {
         pane.to_unread = true;
     }
     out
 }
 
 /// A pill over the bottom of the list or a context.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Pill {
     /// "Zu den neuesten Nachrichten", or how many arrived.
     Latest,
@@ -2024,99 +2252,128 @@ pub enum Pill {
     Back,
 }
 
-/// The pills side by side, 8 apart: "Zurück zur vorherigen Stelle" with
-/// `back`, then the jump to the latest messages with how many `latest`
-/// arrived. The one clicked.
+const PILL: f32 = 36.0;
+
+/// Round buttons in the bottom right corner, 8 apart: back to where the
+/// reader was with `back`, and down to the latest messages with how many
+/// `latest` arrived. The one clicked.
 pub fn pills(ui: &mut Ui, rect: Rect, latest: Option<usize>, back: bool) -> Option<Pill> {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let style = TextStyle::new(13.0, 600.0, 1.5);
-    let mut shown = Vec::new();
-    if back {
-        let block = Block::single(ui, texts::pane_to_previous(), style, c.text);
-        shown.push((
-            Pill::Back,
-            Icon::Reply,
-            block,
-            false,
-            texts::pane_to_previous().to_owned(),
-        ));
-    }
-    if let Some(arrived) = latest {
-        let label = match arrived {
-            0 => texts::pane_to_latest().to_owned(),
-            n => texts::pane_new_messages(n as u64, &n.to_string()),
-        };
-        let news = arrived > 0;
-        let block = Block::single(ui, &label, style, if news { c.accent_ink } else { c.text });
-        shown.push((Pill::Latest, Icon::ArrowDown, block, news, label));
-    }
-    if shown.is_empty() {
-        return None;
-    }
-    let width = |block: &Block| (1.0 + 14.0 + 15.0 + 7.0 + block.width() + 14.0 + 1.0).round();
-    const GAP: f32 = 8.0;
-    let total: f32 =
-        shown.iter().map(|(_, _, b, _, _)| width(b)).sum::<f32>() + GAP * (shown.len() - 1) as f32;
     // Beside a floating Live in a bottom corner (GEL-147).
     let free = crate::screens::voice::floating::beside(ui.ctx(), rect);
-    let mut x = (free.center().x - total / 2.0).round();
+    let mut right = free.right() - 16.0;
+    let arrived = latest.unwrap_or(0);
+    let to_latest = match arrived {
+        0 => texts::pane_to_latest().to_owned(),
+        n => texts::pane_new_messages(n as u64, &n.to_string()),
+    };
     let mut clicked = None;
-    for (pill, icon, block, news, label) in shown {
-        let w = width(&block);
-        let r = Rect::from_min_size(pos2(x, rect.bottom() - 10.0 - 32.0), vec2(w, 32.0));
-        x += w + GAP;
-        let id = match pill {
-            Pill::Latest => egui::Id::unique("gelabber-jump-latest"),
-            Pill::Back => egui::Id::unique("gelabber-jump-back"),
-        };
-        let response = ui.interact(r, id, Sense::click());
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
-        let hovered = response.hovered();
-        let fill = match (news, hovered) {
-            (true, false) => theme.accent_fill(),
-            (true, true) => theme
-                .accent_fill()
-                .map(|c| crate::theme::brightness(c, 1.08)),
-            (false, true) => c.hover.into(),
-            (false, false) => c.surface.into(),
-        };
-        let shadow = egui::Shadow {
-            offset: [0, 6],
-            blur: 20,
-            spread: 0,
-            color: Color32::from_black_alpha(61),
-        };
-        ui.painter().add(shadow.as_shape(r, corner(16.0)));
-        fill.paint(
-            ui.painter(),
-            r,
-            corner(16.0),
-            Stroke::new(1.0, if news { Color32::TRANSPARENT } else { c.border }),
-        );
-        let fg = if news { c.accent_ink } else { c.text };
-        icons::paint(
-            ui.painter(),
-            icon,
-            pos2(r.left() + 15.0, r.center().y - 7.5),
-            15.0,
-            fg,
-        );
-        block.paint(
-            ui.painter(),
-            pos2(
-                r.left() + 15.0 + 15.0 + 7.0,
-                r.center().y - block.height() / 2.0,
-            ),
-        );
-        if hovered {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    for (pill, open, icon, label, count) in [
+        (
+            Pill::Latest,
+            latest.is_some(),
+            Icon::ArrowDown,
+            to_latest.as_str(),
+            arrived,
+        ),
+        (Pill::Back, back, Icon::Reply, texts::pane_to_previous(), 0),
+    ] {
+        let id = egui::Id::unique(("gelabber-jump", pill));
+        let share = motion::presence(ui.ctx(), (id, rect.left() as i32), open);
+        if share <= 0.0 {
+            continue;
         }
-        if response.clicked() {
+        let (r, pressed) = ui
+            .scope(|ui| {
+                ui.multiply_opacity(share);
+                round(
+                    ui,
+                    id,
+                    pos2(right, rect.bottom() - 10.0),
+                    icon,
+                    label,
+                    count,
+                    open,
+                )
+            })
+            .inner;
+        right = r.left() - 8.0;
+        if pressed {
             clicked = Some(pill);
         }
     }
     clicked
+}
+
+/// A round button with its bottom right corner at `corner_at`, wider with a
+/// `count` before the icon.
+fn round(
+    ui: &Ui,
+    id: egui::Id,
+    corner_at: egui::Pos2,
+    icon: Icon,
+    label: &str,
+    count: usize,
+    open: bool,
+) -> (Rect, bool) {
+    let theme = Theme::of(ui.ctx());
+    let c = theme.c;
+    let news = count > 0;
+    let fg = if news { c.accent_ink } else { c.text };
+    let number = news.then(|| {
+        let shown = if count > 99 {
+            "99+".to_owned()
+        } else {
+            count.to_string()
+        };
+        Block::single(ui, &shown, text::UI.weight(600.0), fg)
+    });
+    let extra = number.as_ref().map_or(0.0, |n| (n.width() + 8.0).round());
+    let r = Rect::from_min_max(corner_at - vec2(PILL + extra, PILL), corner_at);
+    let sense = if open { Sense::click() } else { Sense::hover() };
+    let response = ui.interact(r, id, sense);
+    if open {
+        crate::widgets::announce(&response, egui::Role::Button, label);
+    }
+    let hovered = open && response.hovered();
+    let fill = match (news, hovered) {
+        (true, false) => theme.accent_fill(),
+        (true, true) => theme
+            .accent_fill()
+            .map(|c| crate::theme::brightness(c, 1.08)),
+        (false, true) => c.hover.into(),
+        (false, false) => c.surface.into(),
+    };
+    let shadow = egui::Shadow {
+        offset: [0, 4],
+        blur: 14,
+        spread: 0,
+        color: Color32::from_black_alpha(41),
+    };
+    let rounding = corner(PILL / 2.0);
+    ui.painter().add(shadow.as_shape(r, rounding));
+    let edge = if news { Color32::TRANSPARENT } else { c.border };
+    fill.paint(
+        ui.painter(),
+        r,
+        rounding,
+        crate::widgets::line(ui.ctx(), edge),
+    );
+    if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
+        crate::widgets::focus_ring(ui.painter(), r, PILL / 2.0, &theme);
+    }
+    if let Some(number) = &number {
+        number.paint(
+            ui.painter(),
+            pos2(r.left() + 14.0, r.center().y - number.height() / 2.0),
+        );
+    }
+    let end = Rect::from_min_max(pos2(r.right() - PILL, r.top()), r.max);
+    icons::paint_centered(ui.painter(), icon, end, icons::MD, fg);
+    if hovered {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        Tooltip::new(label).on_hover(&response, Side::Above);
+    }
+    (r, response.clicked())
 }
 
 /// Where the context list stands (MessageContext.tsx).
@@ -2165,8 +2422,8 @@ pub struct ContextFrame {
 }
 
 /// The rows of a message's context, each a whole row (`continued: false`)
-/// below 12px of padding; the found one, if any, framed in the accent
-/// (`mx-1 rounded border-2`, 12% accent fill) and scrolled to the middle.
+/// below 12px of padding; the found one, if any, tinted as after a jump and
+/// scrolled to the middle.
 /// `room` is left free under the last row, for the pills over it.
 #[allow(clippy::too_many_arguments)]
 pub fn context_rows(
@@ -2179,8 +2436,6 @@ pub fn context_rows(
     scroll: &mut ContextScroll,
     revealed: &HashMap<Uuid, HashSet<usize>>,
 ) -> ContextFrame {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
     let now_t = ui.input(|i| i.time);
     // Spoilers open as in the list; the rows are shown only (`RowCx::actions`),
     // and fold nothing, as their blocked messages do not.
@@ -2203,9 +2458,11 @@ pub fn context_rows(
         edit_suggestions: Suggestions::default(),
         copied: None,
         highlight: None,
+        lit: target,
         quotes_shown: HashSet::new(),
         empty: HashSet::new(),
         now_t,
+        narrow: rect.width() < NARROW,
     };
     let items: Vec<Item> = messages
         .iter()
@@ -2220,21 +2477,13 @@ pub fn context_rows(
             fold: None,
         })
         .collect();
-    // The found row is 4px in from both sides and has a 2px border.
-    const INSET: f32 = 4.0 + 2.0;
     let mut layouts = Vec::with_capacity(items.len());
     let mut y = 12.0;
     let mut spans = Vec::with_capacity(items.len());
     for item in &items {
         let cx = make_cx(item, input, &snap);
-        let found = Some(item.msg.id) == target;
-        let width = if found {
-            rect.width() - 2.0 * INSET
-        } else {
-            rect.width()
-        };
-        let layout = row::layout(ui, &cx, width);
-        let h = layout.height.round() + if found { 2.0 * 2.0 } else { 0.0 };
+        let layout = row::layout(ui, &cx, rect.width());
+        let h = layout.height.round();
         spans.push((y, h));
         y += h;
         layouts.push(layout);
@@ -2285,21 +2534,7 @@ pub fn context_rows(
             continue;
         }
         let cx = make_cx(item, input, &snap);
-        let found = Some(item.msg.id) == target;
-        let outer = Rect::from_min_size(pos2(rect.left(), y), vec2(rect.width(), h));
-        let row_rect = if found {
-            let frame = outer.shrink2(vec2(4.0, 0.0));
-            child.painter().rect(
-                frame,
-                corner(4.0),
-                mix(c.bg, c.accent, 0.12),
-                Stroke::new(2.0, c.accent),
-                StrokeKind::Inside,
-            );
-            frame.shrink(2.0)
-        } else {
-            outer
-        };
+        let row_rect = Rect::from_min_size(pos2(rect.left(), y), vec2(rect.width(), h));
         let hovered = pointer.is_some_and(|p| row_rect.contains(p) && rect.contains(p));
         let painted = row::paint(
             &mut child,

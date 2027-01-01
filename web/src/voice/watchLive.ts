@@ -60,5 +60,5 @@ export function joinToWatch(live: {
   }
   if (call !== `${live.serverId}/${live.channelId}`) return;
   for (const userId of live.people)
-    if (!state.sourceSubscriptions[userId]?.s) toggleSourceWatch(userId, "s");
+    if (!state.sourceSubscriptions[userId]?.s) toggleSourceWatch(userId);
 }

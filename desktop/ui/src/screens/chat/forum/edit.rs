@@ -1,7 +1,7 @@
 //! The dialogs that change a post's title or its tags (web
 //! forums/PostDialogs.tsx). They close once it is saved.
 
-use egui::{Ui, vec2};
+use egui::Ui;
 use gelabber_client::{ApiError, ChannelKind, OpState, POST_TITLE_MAX, PostCard, PostPatch};
 use gelabber_i18n::{common, forums as texts};
 use uuid::Uuid;
@@ -12,7 +12,7 @@ use crate::rules::{Failure, FormErrors, field_message};
 use crate::screens::auth::form_error;
 use crate::text;
 use crate::theme::Theme;
-use crate::widgets::{Button, Modal, TextField, announce};
+use crate::widgets::{Button, Modal, TextField, announce, filled};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Part {
@@ -141,18 +141,18 @@ pub fn dialog(ui: &mut Ui, app: &AppCtx, edit: &mut Edit) -> bool {
                 }
             }
             form_error(ui, &edit.errors);
-            ui.allocate_ui_with_layout(
-                vec2(ui.available_width(), 36.0),
-                egui::Layout::right_to_left(egui::Align::Center),
-                |ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    let button = Button::new(common::save())
-                        .primary()
-                        .pending(edit.sent.then_some(texts::post_saving()));
-                    submit |= ui.add(button).clicked();
-                    done = ui.add(Button::new(common::cancel()).ghost()).clicked();
-                },
-            );
+            crate::widgets::modal::footer(ui, |ui| {
+                let there = match edit.part {
+                    Part::Title => optional || filled(&[&edit.title]),
+                    Part::Tags => !forum.require_tag || !edit.tags.is_empty(),
+                };
+                let button = Button::new(common::save())
+                    .primary()
+                    .needs(there)
+                    .pending(edit.sent.then_some(texts::post_saving()));
+                submit |= ui.add(button).clicked();
+                done = ui.add(Button::new(common::cancel()).ghost()).clicked();
+            });
             if !submit || edit.sent {
                 return;
             }

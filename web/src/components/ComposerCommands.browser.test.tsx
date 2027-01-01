@@ -55,13 +55,13 @@ vi.mock("../discover/queries.ts", async (importOriginal) => ({
 }));
 
 import { createRef } from "react";
-import { useSession } from "../auth/store.ts";
 import { saveDraft } from "../messages/drafts.ts";
 import { setReplyTarget } from "../messages/replyTarget.ts";
 import { Composer } from "./Composer.tsx";
 import { MentionContext } from "./mentionContext.ts";
 import type { ComposerHandle } from "./messagePaneContext.ts";
 import "./chat.css";
+import { signIn } from "../auth/session.testing.ts";
 
 let channel = 0;
 const handle = createRef<ComposerHandle>();
@@ -70,19 +70,7 @@ beforeEach(() => {
   feed.search.mockReset();
   fixture.gifs = true;
   fixture.members = [];
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "u1",
-      email: "ada@example.com",
-      name: "Ada",
-      username: "ada",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("u1", "Ada");
   // A channel of its own per test: drafts outlive the component.
   channel += 1;
 });

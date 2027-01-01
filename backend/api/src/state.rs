@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::fmt;
 use std::str::FromStr;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use sqlx::PgPool;
@@ -11,14 +11,20 @@ use uuid::Uuid;
 
 use gelabber_shared::ice::{self, IceServer};
 
+use crate::attachments::thumbs::Thumbnails;
 use crate::auth::two_factor::key::TotpKey;
 use crate::config::{Config, OperatorContact, RegistrationMode, StartupWarning};
-use crate::gateway::{ConnTable, EventLog, Gateway, VoiceRoster};
+use crate::gateway::{ConnTable, EventLog, Gateway};
 use crate::gifs::Gifs;
 use crate::limits::{Limiter, Limits};
 use crate::metrics::HttpMetrics;
 use crate::previews::LinkPreviews;
 use crate::storage::ObjectStore;
+
+/// How long someone whose last socket closed still shows as they did
+/// (GEL-1080). A reload or a phone that changes networks is back within it,
+/// and nobody hears of either; who really left goes offline that much later.
+pub const OFFLINE_WAIT: Duration = Duration::from_secs(5);
 
 /// One subscribe's replay, gap and `ok` together. They are written after the
 /// frame's transaction has ended (GEL-42), so no row or pool connection waits
@@ -26,18 +32,24 @@ use crate::storage::ObjectStore;
 /// of holding its own loop for minutes.
 pub const REPLAY_DEADLINE: Duration = Duration::from_secs(5);
 
+/// How long a "stopped typing" without its message waits (GEL-1079). A client
+/// sends both at the same moment; the message takes longer, as it is stored
+/// first. Much longer than that, and a line nobody types stays visible.
+pub const STOP_WAIT: Duration = Duration::from_millis(150);
+
 /// Shared handles for request handlers. Both clients are created lazily so
 /// the process boots even while Postgres/Redis are still starting; `/ready`
 /// reports the live state instead.
 #[derive(Clone)]
 pub struct AppState {
-    /// Connection pool for domain queries (later issues).
+    /// Connection pool for domain queries.
     pub db: PgPool,
-    /// The gateway's per-socket session and access checks (every frame in,
-    /// every delivered batch, the security timer). A pool of their own keeps
-    /// thousands of sockets from queueing ahead of REST requests and the
-    /// outbox worker, whose events they wait for (#611, #612). The same pool
-    /// as `db` when `API_DB_GATEWAY_CONNECTIONS` is 0 and in tests.
+    /// The gateway's per-socket session and access checks (every frame in
+    /// but heartbeats and cursors, every delivered batch, the timers). A pool
+    /// of their own keeps thousands of sockets from queueing ahead of REST
+    /// requests and the outbox worker, whose events they wait for (#611,
+    /// #612). The same pool as `db` when `API_DB_GATEWAY_CONNECTIONS` is 0
+    /// and in tests.
     pub gateway_db: PgPool,
     /// Parsed `DATABASE_URL`; `/ready` opens a fresh connection from it so a
     /// refused or misconfigured Postgres surfaces its real error immediately
@@ -54,22 +66,27 @@ pub struct AppState {
     pub gateway: Gateway,
     /// Socket table and Redis subscriber.
     pub connections: ConnTable,
-    /// Sequenced chat log (`publish` / `catch_up`).
+    /// Sequenced chat log (`publish` / `catch_up_epoch`).
     pub events: EventLog,
-    /// Voice roster: seats and publications.
-    pub voice: VoiceRoster,
     pub ws_heartbeat: Duration,
     pub ws_dead: Duration,
     pub ws_idle: Duration,
-    pub ws_replay: usize,
+    /// [`OFFLINE_WAIT`].
+    pub ws_offline_wait: Duration,
     /// How long one subscribe's replay may take to write ([`REPLAY_DEADLINE`]).
     pub ws_replay_deadline: Duration,
+    /// How long a typing stop waits for the message it comes with
+    /// ([`STOP_WAIT`]).
+    pub ws_stop_wait: Duration,
+    /// `Config::ws_shared_checks`.
+    pub ws_shared_checks: bool,
     pub ice_servers: Vec<IceServer>,
     pub turn_auth_secret: Option<String>,
     pub turn_cred_ttl: Duration,
     pub media_ticket_ttl: Duration,
     /// MinIO (or in-memory in tests) for attachment bytes.
     pub store: ObjectStore,
+    pub(crate) thumbnails: Arc<Thumbnails>,
     pub(crate) storage_worker_started: Arc<AtomicBool>,
     pub(crate) media_worker_started: Arc<AtomicBool>,
     pub limits: Limits,
@@ -106,6 +123,8 @@ pub struct AppState {
     /// Wakes the purge of deleted accounts (`account::deletion`).
     pub(crate) account_purge: Arc<tokio::sync::Notify>,
     pub(crate) purge_worker_started: Arc<AtomicBool>,
+    /// Wakes the picture worker (`attachments::media`).
+    pub(crate) pictures_due: Arc<tokio::sync::Notify>,
     /// `API_EXPORT_RETENTION_HOURS`.
     pub export_retention: Duration,
     /// `API_EXPORT_MAX_BYTES`.
@@ -126,6 +145,8 @@ pub struct AppState {
     pub(crate) feedback_worker_started: Arc<AtomicBool>,
     /// The sweeper of old server audit entries (`servers::audit`).
     pub(crate) audit_worker_started: Arc<AtomicBool>,
+    /// The message deletions of bans (`servers::ban_deletion`).
+    pub(crate) ban_deletion_worker_started: Arc<AtomicBool>,
     /// The operators' report mails (`operator::report_mail`).
     pub(crate) report_mail_worker_started: Arc<AtomicBool>,
     /// The end of operator measures (`operator::measure`).
@@ -149,6 +170,12 @@ pub struct AppState {
     /// How long kick, ban and server delete wait for the server row
     /// (`servers::membership::SERVER_LOCK_WAIT`).
     pub server_lock_wait: Duration,
+    /// How long an access change waits for Redis to say who is in voice
+    /// ([`crate::servers::access::VOICE_LOOKUP_WAIT`]).
+    pub voice_lookup_wait: Duration,
+    /// How long a ban's answer waits for the deletion of the messages
+    /// (`servers::ban_deletion::ANSWER_WAIT`).
+    pub ban_deletion_wait: Duration,
     /// Which background workers `app()` starts and how often each looks for
     /// work on its own.
     pub workers: Workers,
@@ -169,7 +196,7 @@ pub struct Workers {
     pub delivery: Option<Duration>,
     /// Object deletion and upload expiry (`attachments::cleanup`).
     pub storage_cleanup: Option<Duration>,
-    /// Picture metadata and thumbnails (`attachments::media`).
+    /// Picture metadata and thumbnails (`attachments::media`), between wakes.
     pub pictures: Option<Duration>,
     /// Purge of deleted accounts (`account::deletion`), between wakes.
     pub account_purge: Option<Duration>,
@@ -192,6 +219,9 @@ pub struct Workers {
     /// Removal of server audit entries older than 90 days
     /// (`servers::audit`).
     pub audit_sweep: Option<Duration>,
+    /// Message deletions of bans that a restart or an error left behind
+    /// (`servers::ban_deletion`).
+    pub ban_deletions: Option<Duration>,
     /// The trailing report mails to operators (`operator::report_mail`).
     pub report_mail: Option<Duration>,
     /// The end of blocks, delistings and disablings whose end date passed
@@ -235,6 +265,7 @@ impl Workers {
             last_call: None,
             feedback_sweep: None,
             audit_sweep: None,
+            ban_deletions: None,
             report_mail: None,
             measure_expiry: None,
             scheduled_messages: None,
@@ -264,6 +295,7 @@ impl Default for Workers {
             last_call: Some(crate::push::last_call::SWEEP_EVERY),
             feedback_sweep: Some(crate::feedback::public::SWEEP_EVERY),
             audit_sweep: Some(crate::servers::audit::SWEEP_EVERY),
+            ban_deletions: Some(crate::servers::ban_deletion::TICK),
             report_mail: Some(crate::operator::report_mail::SWEEP_EVERY),
             measure_expiry: Some(crate::operator::measure::SWEEP_EVERY),
             scheduled_messages: Some(crate::messages::scheduled::TICK),
@@ -296,6 +328,7 @@ pub enum Worker {
     LastCall,
     FeedbackSweep,
     AuditSweep,
+    BanDeletions,
     ReportMail,
     MeasureExpiry,
     ScheduledMessages,
@@ -426,12 +459,7 @@ impl AppState {
             .transpose()
             .map_err(StateError::Oidc)?
             .map(Arc::new);
-        let gateway = Gateway::new(
-            redis.clone(),
-            config.ws_replay,
-            config.ws_presence_ttl,
-            config.ws_typing_ttl,
-        );
+        let gateway = Gateway::new(redis.clone(), config.ws_replay, config.ws_presence_ttl);
 
         Ok(Self {
             gateway_db: db.clone(),
@@ -445,18 +473,20 @@ impl AppState {
             session_idle: config.session_idle,
             connections: gateway.connections.clone(),
             events: gateway.events.clone(),
-            voice: gateway.voice.clone(),
             gateway,
             ws_heartbeat: config.ws_heartbeat,
             ws_dead: config.ws_dead,
             ws_idle: config.ws_idle,
-            ws_replay: config.ws_replay,
+            ws_offline_wait: OFFLINE_WAIT,
             ws_replay_deadline: REPLAY_DEADLINE,
+            ws_stop_wait: STOP_WAIT,
+            ws_shared_checks: config.ws_shared_checks,
             ice_servers: config.ice_servers.clone(),
             turn_auth_secret: config.turn_auth_secret.clone(),
             turn_cred_ttl: config.turn_cred_ttl,
             media_ticket_ttl: config.media_ticket_ttl,
             store,
+            thumbnails: Arc::default(),
             storage_worker_started: Arc::new(AtomicBool::new(false)),
             media_worker_started: Arc::new(AtomicBool::new(false)),
             limits: config.limits,
@@ -480,6 +510,7 @@ impl AppState {
             directory: config.directory,
             account_purge: Arc::new(tokio::sync::Notify::new()),
             purge_worker_started: Arc::new(AtomicBool::new(false)),
+            pictures_due: Arc::new(tokio::sync::Notify::new()),
             export_retention: config.export_retention,
             export_max_bytes: config.export_max_bytes,
             account_export: Arc::new(tokio::sync::Notify::new()),
@@ -490,6 +521,7 @@ impl AppState {
             retention_worker_started: Arc::new(AtomicBool::new(false)),
             feedback_worker_started: Arc::new(AtomicBool::new(false)),
             audit_worker_started: Arc::new(AtomicBool::new(false)),
+            ban_deletion_worker_started: Arc::new(AtomicBool::new(false)),
             report_mail_worker_started: Arc::new(AtomicBool::new(false)),
             measure_worker_started: Arc::new(AtomicBool::new(false)),
             server_tag_worker_started: Arc::new(AtomicBool::new(false)),
@@ -504,6 +536,8 @@ impl AppState {
             event_worker_started: Arc::new(AtomicBool::new(false)),
             media_demand: crate::media::MEDIA_DEMAND,
             server_lock_wait: crate::servers::membership::SERVER_LOCK_WAIT,
+            voice_lookup_wait: crate::servers::access::VOICE_LOOKUP_WAIT,
+            ban_deletion_wait: crate::servers::ban_deletion::ANSWER_WAIT,
             workers: Workers::default(),
             worker_passes: Arc::default(),
         })
@@ -513,6 +547,34 @@ impl AppState {
     /// once at boot, before the listener accepts traffic.
     pub async fn migrate(&self) -> Result<(), sqlx::migrate::MigrateError> {
         crate::migrations::run(&self.db).await
+    }
+
+    /// Starts a background worker once per process: `pass` runs `every`
+    /// after the start and then after each pass, until the pool closes.
+    pub(crate) fn start_worker<F>(
+        &self,
+        every: Option<Duration>,
+        started: &AtomicBool,
+        pass: impl Fn(Self) -> F + Send + 'static,
+    ) where
+        F: Future<Output = ()> + Send + 'static,
+    {
+        let Some(every) = every else {
+            return;
+        };
+        if started.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let state = self.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(every).await;
+                if state.db.is_closed() {
+                    break;
+                }
+                pass(state.clone()).await;
+            }
+        });
     }
 
     /// Ticket ICE list. Static username/password unless `TURN_AUTH_SECRET`

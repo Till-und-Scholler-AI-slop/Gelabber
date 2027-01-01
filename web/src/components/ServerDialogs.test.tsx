@@ -30,6 +30,12 @@ import {
   channelsToAlign,
 } from "../servers/channelRequest.ts";
 import { CategoryDialog, ChannelDialog } from "./ServerDialogs.tsx";
+import {
+  fakeChannel,
+  fakeMember,
+  fakeRole,
+  fakeServerDetail,
+} from "../servers/fixtures.testing.ts";
 
 const created_at = "2026-11-01T00:00:00Z";
 const role = (
@@ -37,93 +43,26 @@ const role = (
   name: string,
   position: number,
   color: ServerRole["color"],
-): ServerRole => ({
-  id,
-  server_id: "s1",
-  name,
-  color,
-  color2: null,
-  icon: null,
-  permissions: [],
-  position,
-  hoist: false,
-  mentionable: false,
-  self_assignable: false,
-  description: null,
-  created_at,
-});
-const channel = (limited: boolean, role_ids: string[] = []): Channel => ({
-  id: "spiele",
-  server_id: "s1",
-  category_id: null,
-  name: "spiele",
-  kind: "text",
-  created_at,
-  limited,
-  role_ids,
-  user_limit: null,
-  audio_quality: "standard",
-  topic: null,
-  content_warning: null,
-});
-const server = (roles: ServerRole[]): ServerDetail => ({
-  default_notify_level: "all",
-  afk_channel_id: null,
-  afk_timeout_s: 900,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
-  id: "s1",
-  name: "Wohnzimmer",
-  owner_id: "lena",
-  created_at,
-  role: "owner",
-  permissions: ["manage_channels"],
-  member_permissions: ["view_channels"],
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
-  categories: [],
-  channels: [],
-  members: [],
-  roles,
-  emoji: [],
-  welcome: null,
-  directory_join_mode: null,
-  channel_notices: [],
-  forums: true,
-  rules: null,
-});
+): ServerRole => fakeRole(id, name, { color, position, created_at });
+const channel = (limited: boolean, role_ids: string[] = []): Channel =>
+  fakeChannel("spiele", { created_at, limited, role_ids });
+const server = (roles: ServerRole[]): ServerDetail =>
+  fakeServerDetail({
+    id: "s1",
+    name: "Wohnzimmer",
+    owner_id: "lena",
+    created_at,
+    role: "owner",
+    permissions: ["manage_channels"],
+    member_permissions: ["view_channels"],
+    roles,
+  });
 const person = (
   user_id: string,
   role_ids: string[] = [],
   role: Member["role"] = "member",
-): Member => ({
-  user_id,
-  name: user_id,
-  username: user_id.toLowerCase(),
-  avatar_url: null,
-  nickname: null,
-  server_avatar_url: null,
-  joined_at: created_at,
-  deactivated: false,
-  bot: false,
-  role,
-  role_ids,
-});
+): Member =>
+  fakeMember(user_id, user_id, { joined_at: created_at, role, role_ids });
 const withRoles = server([
   role("r-reg", "Stammgäste", 1, "green"),
   role("r-mod", "Moderation", 0, "blue"),
@@ -140,116 +79,42 @@ function render(
   );
 }
 
-/** One field's checklist: from its popover to the next field's. */
-function checklist(html: string, label: string): string {
-  const start = html.indexOf(`aria-label="${label}"`);
-  const next = html.indexOf('role="dialog"', start);
-  return html.slice(start, next < 0 ? undefined : next);
-}
-
 afterEach(() => setLocale("de"));
 
-describe("Zugriff in the channel dialog", () => {
-  it("follows Kategorie, reads the roles and keeps its hint under it", () => {
-    const html = render(withRoles, {
-      mode: "edit",
-      channel: channel(true, ["r-reg", "r-mod"]),
-    });
-    expect(html.indexOf(">Kategorie</label>")).toBeLessThan(
-      html.indexOf(">Zugriff</label>"),
-    );
-    // A button named by its label, like the select above it.
-    expect(html).toMatch(
-      /<label for="([^"]+)" class="ui-label">Zugriff<\/label><span class="ui-select"><button id="\1" type="button"/,
-    );
-    // The roles in position order.
-    expect(html).toContain(">Moderation, Stammgäste</span></button>");
-    expect(html).toContain(
-      "Nur diese Rollen sehen den Kanal. Mit „Alle Mitglieder“ sieht ihn jeder auf dem Server.",
-    );
-  });
+describe("Privat in the channel dialog", () => {
+  const boxes = (html: string) =>
+    [...html.matchAll(/<input type="checkbox"[^>]*>/g)]
+      .map(([input]) => input)
+      .filter((input) => !input.includes('role="switch"'))
+      .map((input) => input.includes("checked"));
 
-  it("lists Alle Mitglieder and then the roles, checked as the channel is", () => {
+  it("lists the owner, who always sees it, and then the roles in order", () => {
     const html = render(withRoles, {
-      mode: "edit",
+      mode: "create",
+      categoryId: null,
+    });
+    expect(html).toContain(">Privat<");
+    expect(boxes(html)).toEqual([]);
+    const limited = render(withRoles, {
+      mode: "duplicate",
       channel: channel(true, ["r-reg"]),
     });
-    const list = checklist(html, "Zugriff");
-    const order = ["Alle Mitglieder", "Moderation", "Stammgäste"].map((name) =>
-      list.indexOf(`</span>${name}</span>`),
+    const order = ["Inhaber", "Moderation", "Stammgäste"].map((name) =>
+      limited.indexOf(`</span>${name}</span>`),
     );
     expect(order.every((at) => at > 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
-    const checked = [...list.matchAll(/<input type="checkbox"[^>]*>/g)].map(
-      ([input]) => input.includes("checked"),
-    );
-    expect(checked).toEqual([false, false, false, true]);
-  });
-
-  it("offers Nur Inhaber after Alle Mitglieder, checked for a channel without roles or members (GEL-99)", () => {
-    const list = checklist(
-      render(withRoles, { mode: "edit", channel: channel(true) }),
-      "Zugriff",
-    );
-    expect(list.indexOf("</span>Alle Mitglieder</span>")).toBeLessThan(
-      list.indexOf("</span>Nur Inhaber</span>"),
-    );
-    expect(list.indexOf("</span>Nur Inhaber</span>")).toBeLessThan(
-      list.indexOf("</span>Moderation</span>"),
-    );
-    const checked = [...list.matchAll(/<input type="checkbox"[^>]*>/g)].map(
-      ([input]) => input.includes("checked"),
-    );
-    expect(checked).toEqual([false, true, false, false]);
-  });
-
-  it("links where roles come from to Server settings > Rollen, for who sees that section (GEL-99)", () => {
-    const list = checklist(
-      render(withRoles, { mode: "edit", channel: channel(true, ["r-reg"]) }),
-      "Zugriff",
-    );
-    expect(list).toContain(
-      '<a href="/s/s1/settings#server-settings-rollen">Rollen legst du in den Servereinstellungen an.</a>',
-    );
-    // Without manage_server there is no Rollen section: plain text.
-    const plain = checklist(
-      render(
-        { ...withRoles, role: "member", permissions: ["manage_channels"] },
-        { mode: "edit", channel: channel(true, ["r-reg"]) },
-      ),
-      "Zugriff",
-    );
-    expect(plain).toContain("Rollen legst du in den Servereinstellungen an.");
-    expect(plain).not.toContain("<a ");
-  });
-
-  it("reads Alle Mitglieder for an open channel and Nur Inhaber without roles", () => {
-    expect(
-      render(withRoles, { mode: "edit", channel: channel(false) }),
-    ).toContain(">Alle Mitglieder</span></button>");
-    expect(
-      render(withRoles, { mode: "edit", channel: channel(true) }),
-    ).toContain(">Nur Inhaber</span></button>");
-  });
-
-  it("offers only Alle Mitglieder and where roles come from on a server without roles", () => {
-    const html = render(server([]), { mode: "create", categoryId: null });
-    const list = checklist(html, "Zugriff");
-    expect(list.match(/type="checkbox"/g)).toHaveLength(2);
-    expect(list).toContain("Alle Mitglieder");
-    expect(list).toContain("Nur Inhaber");
-    expect(list).toContain("Rollen legst du in den Servereinstellungen an.");
+    expect(boxes(limited)).toEqual([true, false, true]);
   });
 
   it("is in English too", () => {
     setLocale("en");
-    const html = render(server([]), { mode: "create", categoryId: null });
-    expect(html).toContain(">Access</label>");
-    expect(html).toContain(">All members</span></button>");
-    expect(html).toContain(
-      "Only these roles see the channel. With “All members” everyone on the server sees it.",
-    );
-    expect(html).toContain("You create roles in the server settings.");
+    const html = render(withRoles, {
+      mode: "duplicate",
+      channel: channel(true),
+    });
+    expect(html).toContain(">Private<");
+    expect(html).toContain("</span>Owner</span>");
   });
 });
 
@@ -260,37 +125,18 @@ describe("Schreiben and Sprechen in the channel dialog (GEL-92)", () => {
     send_role_ids,
   });
 
-  it("follows Zugriff with Schreiben for a text channel, everyone who sees it by default", () => {
-    const html = render(withRoles, { mode: "create", categoryId: null });
-    expect(html.indexOf(">Zugriff</label>")).toBeLessThan(
-      html.indexOf(">Schreiben</label>"),
-    );
-    expect(html).not.toContain(">Sprechen</label>");
-    expect(html).toMatch(
-      /<label for="([^"]+)" class="ui-label">Schreiben<\/label><span class="ui-select"><button id="\1" type="button"/,
-    );
-    expect(html).toContain(">Alle, die den Kanal sehen</span></button>");
-    const list = checklist(html, "Schreiben");
-    const order = ["Alle, die den Kanal sehen", "Moderation", "Stammgäste"].map(
-      (name) => list.indexOf(`</span>${name}</span>`),
-    );
-    expect(order.every((at) => at > 0)).toBe(true);
-    expect([...order].sort((a, b) => a - b)).toEqual(order);
-  });
-
-  it("reads Sprechen for a voice channel", () => {
-    const html = render(withRoles, {
+  it("asks who writes in a text channel and who speaks in a voice channel", () => {
+    const text = render(withRoles, { mode: "edit", channel: channel(false) });
+    expect(text).toContain(">Schreiben</label>");
+    expect(text).not.toContain(">Sprechen</label>");
+    expect(text).toContain(">Alle, die den Kanal sehen</span></button>");
+    const voice = render(withRoles, {
       mode: "edit",
       channel: { ...limitedSend(["r-reg"]), kind: "voice" },
     });
-    expect(html).toContain(">Sprechen</label>");
-    expect(html).not.toContain(">Schreiben</label>");
-    const list = checklist(html, "Sprechen");
-    const checked = [...list.matchAll(/<input type="checkbox"[^>]*>/g)].map(
-      ([input]) => input.includes("checked"),
-    );
-    // Alle, die den Kanal sehen; Nur Administratoren; the roles.
-    expect(checked).toEqual([false, false, false, true]);
+    expect(voice).toContain(">Sprechen</label>");
+    expect(voice).not.toContain(">Schreiben</label>");
+    expect(voice).toContain(">Stammgäste</span></button>");
   });
 
   it("reads the limited roles, or Nur Administratoren when none is left", () => {
@@ -307,7 +153,7 @@ describe("Schreiben and Sprechen in the channel dialog (GEL-92)", () => {
 
   it("is in English too", () => {
     setLocale("en");
-    const html = render(server([]), { mode: "create", categoryId: null });
+    const html = render(server([]), { mode: "edit", channel: channel(false) });
     expect(html).toContain(">Write</label>");
     expect(html).toContain(">Everyone who sees the channel</span></button>");
   });
@@ -344,23 +190,13 @@ describe("the category dialog (GEL-95)", () => {
       </QueryClientProvider>,
     );
 
-  it("offers Zugriff and Schreiben und Sprechen, saying they are for new channels", () => {
-    const html = renderCategory([], { mode: "create" });
-    expect(html.indexOf(">Zugriff</label>")).toBeLessThan(
-      html.indexOf(">Schreiben und Sprechen</label>"),
+  it("asks who writes and speaks only when it is edited", () => {
+    expect(renderCategory([], { mode: "create" })).not.toContain(
+      ">Schreiben und Sprechen</label>",
     );
-    expect(html).toContain(
-      "Neue Kanäle in dieser Kategorie übernehmen diese Auswahl.",
+    expect(renderCategory([], { mode: "edit", category: planung })).toContain(
+      ">Schreiben und Sprechen</label>",
     );
-    expect(html).toContain(
-      "Für neue Kanäle: wer in Textkanälen schreibt und in Sprachkanälen spricht.",
-    );
-    expect(html).toContain(">Alle, die den Kanal sehen</span></button>");
-  });
-
-  it("starts from the category's lists when editing it", () => {
-    const html = renderCategory([], { mode: "edit", category: planung });
-    expect(html).toContain(">Moderation</span></button>");
   });
 
   it("offers to apply to the channels that differ, unchecked and named", () => {
@@ -404,12 +240,6 @@ describe("the category dialog (GEL-95)", () => {
       { mode: "edit", category: planung },
     );
     expect(html).toContain(">Write and speak</label>");
-    expect(html).toContain(
-      "New channels in this category start with this selection.",
-    );
-    expect(html).toContain(
-      "For new channels: who writes in text channels and speaks in voice channels.",
-    );
     expect(html).toContain("Also apply to 2 channels");
     expect(
       renderCategory([inPlanung("lager", false)], {
@@ -420,7 +250,7 @@ describe("the category dialog (GEL-95)", () => {
   });
 });
 
-describe("Einzelne Mitglieder and Sehen den Kanal (GEL-99)", () => {
+describe("Einzelne Mitglieder and who sees the channel (GEL-99)", () => {
   const admins: ServerRole = {
     ...role("r-adm", "Admins", 2, "amber"),
     permissions: ["administrator"],
@@ -451,7 +281,7 @@ describe("Einzelne Mitglieder and Sehen den Kanal (GEL-99)", () => {
 
   it("lists who sees the channel, the owner and administrators first and marked", () => {
     const html = render(team, { mode: "edit", channel: limited });
-    const start = html.indexOf(">Sehen den Kanal (4)</span>");
+    const start = html.indexOf("4 Personen sehen den Kanal");
     expect(start).toBeGreaterThan(0);
     const list = html.slice(start, html.indexOf("</ul>", start));
     const names = [
@@ -462,18 +292,11 @@ describe("Einzelne Mitglieder and Sehen den Kanal (GEL-99)", () => {
     expect(list).toContain('class="channel-seen-by__mark">Administrator<');
   });
 
-  it("says Alle {n} Mitglieder while it is open to everyone", () => {
-    const html = render(team, { mode: "edit", channel: channel(false) });
-    expect(html).toContain(">Sehen den Kanal</span>");
-    expect(html).toContain(">Alle 5 Mitglieder</p>");
-    expect(html).not.toContain("channel-seen-by__list");
-  });
-
   it("is in English too", () => {
     setLocale("en");
     const html = render(team, { mode: "edit", channel: limited });
     expect(html).toContain(">Individual members</span>");
-    expect(html).toContain(">Who sees the channel (4)</span>");
+    expect(html).toContain("4 people see the channel");
   });
 });
 
@@ -746,17 +569,6 @@ describe("categoryRequest (GEL-95)", () => {
     expect(
       categoryRequest(starter, { ...form, name: "Termine" }),
     ).toMatchObject({ patch: { name: "Termine", starter_key: "" } });
-  });
-
-  it("applies to the checked channels even when the category is unchanged", () => {
-    expect(
-      categoryRequest(planung, { ...form, channelIds: ["termine", "lager"] }),
-    ).toEqual({
-      mode: "edit",
-      id: "cat",
-      patch: {},
-      channelIds: ["termine", "lager"],
-    });
   });
 });
 

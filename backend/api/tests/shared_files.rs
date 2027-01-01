@@ -3,96 +3,35 @@
 //! each channel's history shows them; and what one channel or DM shares,
 //! page by page (GEL-148).
 
-use crate::common;
+use crate::common::{
+    self, create_server, join, new_channel, post_for_id as post, registered, text_channel_id,
+};
 
 use axum::http::header::USER_AGENT;
 use axum::http::{Method, StatusCode};
 use common::Client;
-use gelabber_api::client_version::{SERVER_VERSION, minor_of};
 use gelabber_api::limits::SHARED_PER_MIN;
+use gelabber_api::{SERVER_VERSION, client_version::minor_of};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
 async fn member_pair(pool: PgPool) -> (Client, Client, String, String) {
-    let mut ada = Client::new(pool.clone());
-    ada.bootstrap().await;
-    let res = ada
-        .register("ada@test.example", "test-pass-123", "Ada")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let mut bob = Client::new(pool);
-    bob.bootstrap().await;
-    let res = bob
-        .register("bob@test.example", "test-pass-123", "Bob")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let mut ada = registered(&common::state(pool.clone()), "ada@test.example", "Ada").await;
+    let mut bob = registered(&common::state(pool), "bob@test.example", "Bob").await;
     let (server, text) = new_server(&mut ada, "Team").await;
-    let invite = ada
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    assert_eq!(invite.status, StatusCode::CREATED, "{}", invite.body);
-    let joined = bob
-        .send(
-            Method::POST,
-            &format!(
-                "/api/invites/{}/join",
-                invite.body["code"].as_str().unwrap()
-            ),
-            None,
-        )
-        .await;
-    assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
+    join(&mut ada, &mut bob, &server).await;
     (ada, bob, server, text)
 }
 
 async fn new_server(client: &mut Client, name: &str) -> (String, String) {
-    let res = client
-        .send(Method::POST, "/api/servers", Some(json!({ "name": name })))
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let text = res.body["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["kind"] == "text")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    (res.body["id"].as_str().unwrap().to_owned(), text)
+    let res = create_server(client, name).await;
+    let text = text_channel_id(&res);
+    (res["id"].as_str().unwrap().to_owned(), text)
 }
 
 async fn channel(client: &mut Client, server: &str, name: &str) -> String {
-    channel_of(client, server, name, "text").await
-}
-
-async fn channel_of(client: &mut Client, server: &str, name: &str, kind: &str) -> String {
-    let res = client
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server}/channels"),
-            Some(json!({ "name": name, "kind": kind })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    res.body["id"].as_str().unwrap().to_owned()
-}
-
-async fn post(client: &mut Client, channel: &str, text: &str) -> String {
-    let res = client
-        .send(
-            Method::POST,
-            &format!("/api/channels/{channel}/messages"),
-            Some(json!({ "content": text })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    res.body["id"].as_str().unwrap().to_owned()
+    new_channel(client, server, name, "text").await
 }
 
 /// A message with one file per name. The rows go straight into the table:
@@ -152,7 +91,7 @@ fn names(body: &Value) -> Vec<&str> {
         .collect()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn newest_message_first_with_sender_and_channel(pool: PgPool) {
     let (mut ada, mut bob, server, text) = member_pair(pool.clone()).await;
     let homework = channel(&mut ada, &server, "hausaufgaben").await;
@@ -177,7 +116,7 @@ async fn newest_message_first_with_sender_and_channel(pool: PgPool) {
     assert_eq!(names(&body), ["b.png"]);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn only_what_the_history_shows(pool: PgPool) {
     let (mut ada, mut bob, server, text) = member_pair(pool.clone()).await;
     let secret = channel(&mut ada, &server, "geheim").await;
@@ -210,10 +149,10 @@ async fn only_what_the_history_shows(pool: PgPool) {
 
 /// A file sent in a voice channel's chat is shared as one of a text
 /// channel (GEL-512), to every client: a desktop app need not ask.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn files_of_voice_channel_chats_are_shared(pool: PgPool) {
     let (mut ada, mut bob, server, text) = member_pair(pool.clone()).await;
-    let lounge = channel_of(&mut ada, &server, "Lounge", "voice").await;
+    let lounge = new_channel(&mut ada, &server, "Lounge", "voice").await;
     send_files(&pool, &mut ada, &text, "", &["text.pdf"]).await;
     let message = send_files(&pool, &mut ada, &lounge, "", &["voice.png"]).await;
 
@@ -236,7 +175,7 @@ async fn files_of_voice_channel_chats_are_shared(pool: PgPool) {
     assert_eq!(names(&app.body), ["voice.png", "text.pdf"]);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn limit_is_checked(pool: PgPool) {
     let (mut ada, _, server, _) = member_pair(pool).await;
     for query in ["?limit=0", "?limit=51"] {
@@ -249,7 +188,7 @@ async fn limit_is_checked(pool: PgPool) {
 
 /// GEL-329: without `read_history` "Geteilt" lists only files sent since
 /// the member joined.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn without_read_history_only_files_since_the_join(pool: PgPool) {
     let (mut ada, mut bob, server, text) = member_pair(pool.clone()).await;
     send_files(&pool, &mut ada, &text, "", &["alt.pdf"]).await;
@@ -320,7 +259,7 @@ async fn mark(pool: &PgPool, message: &str, change: &str) {
     .unwrap();
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_channel_lists_its_media_and_its_other_files(pool: PgPool) {
     let (mut ada, mut bob, server, text) = member_pair(pool.clone()).await;
     let other = channel(&mut ada, &server, "anderswo").await;
@@ -354,7 +293,7 @@ async fn a_channel_lists_its_media_and_its_other_files(pool: PgPool) {
 }
 
 /// A file waits for its message: the list goes by when that was sent.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn pages_follow_the_messages_and_keep_each_one_whole(pool: PgPool) {
     let (mut ada, _, _, text) = member_pair(pool.clone()).await;
     let mut sent = Vec::new();
@@ -398,7 +337,7 @@ async fn pages_follow_the_messages_and_keep_each_one_whole(pool: PgPool) {
     assert_eq!(pages.concat(), all);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_channel_lists_its_links_with_their_titles(pool: PgPool) {
     let (mut ada, mut bob, _, text) = member_pair(pool.clone()).await;
     let first = post(&mut ada, &text, "see https://a.example/x, and no more").await;
@@ -444,7 +383,7 @@ async fn a_channel_lists_its_links_with_their_titles(pool: PgPool) {
 
 /// Also past messages whose text has nothing to open, though the search
 /// finds them.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn links_come_in_pages(pool: PgPool) {
     let (mut ada, _, _, text) = member_pair(pool.clone()).await;
     sqlx::query(
@@ -478,7 +417,7 @@ async fn links_come_in_pages(pool: PgPool) {
     assert_eq!(found, all);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_channel_shares_only_what_its_history_shows(pool: PgPool) {
     let (mut ada, mut bob, server, text) = member_pair(pool.clone()).await;
     let old = "https://old.example/";
@@ -546,7 +485,7 @@ async fn a_channel_shares_only_what_its_history_shows(pool: PgPool) {
     assert_eq!(urls(&body), ["https://open.example/"]);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_channel_out_of_sight_shares_nothing(pool: PgPool) {
     let (mut ada, mut bob, server, text) = member_pair(pool.clone()).await;
     let secret = channel(&mut ada, &server, "geheim").await;
@@ -566,7 +505,7 @@ async fn a_channel_out_of_sight_shares_nothing(pool: PgPool) {
     assert_eq!(links(&mut bob, &text).await.0, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_dm_shares_with_its_two_people(pool: PgPool) {
     let (mut ada, mut bob, _, _) = member_pair(pool.clone()).await;
     let mut eve = Client::new(pool.clone());
@@ -589,7 +528,7 @@ async fn a_dm_shares_with_its_two_people(pool: PgPool) {
 
 /// Reading the lists has its own limit: it uses up no upload, and no upload
 /// uses it up.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_lists_have_their_own_limit(pool: PgPool) {
     let (mut ada, _, _, text) = member_pair(pool).await;
     for n in 0..SHARED_PER_MIN {

@@ -1,4 +1,4 @@
-// GEL-178: "Kanal duplizieren" in a channel's menu, and where the app goes
+// GEL-178: "Duplizieren" in a channel's menu, and where the app goes
 // once a channel is there: a text channel opens, a voice channel is shown in
 // the list, focused, without a call.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -30,26 +30,16 @@ import { useVoice } from "../voice/session.ts";
 import { ChannelSidebar } from "./ChannelSidebar.tsx";
 import { useNavigationDrawer } from "./navigationDrawer.ts";
 import { WorkspaceDrawer } from "./WorkspaceNavigation.tsx";
+import { fakeChannel, fakeServerDetail } from "../servers/fixtures.testing.ts";
 
 const created_at = "2026-12-01T00:00:00Z";
-const channel = (id: string, over: Partial<Channel> = {}): Channel => ({
-  id,
-  server_id: "s1",
-  category_id: null,
-  name: id,
-  kind: "text",
-  created_at,
-  limited: false,
-  role_ids: [],
-  member_ids: [],
-  send_limited: false,
-  send_role_ids: [],
-  user_limit: null,
-  audio_quality: "standard",
-  topic: null,
-  content_warning: null,
-  ...over,
-});
+const channel = (id: string, over: Partial<Channel> = {}): Channel =>
+  fakeChannel(id, {
+    member_ids: [],
+    send_limited: false,
+    send_role_ids: [],
+    ...over,
+  });
 const lounge = channel("lounge", {
   name: "Lounge",
   kind: "voice",
@@ -72,36 +62,12 @@ beforeEach(async () => {
   document.head.append(relative);
   onTestFinished(() => relative.remove());
   requests = [];
-  detail = {
-    default_notify_level: "all",
-    afk_channel_id: null,
-    afk_timeout_s: 900,
-    system_channel_id: null,
-    banner_url: null,
-    description: "",
-    role_choice: false,
-    join_approval: false,
-    join_request_prompt: null,
-    join_message_required: false,
-    needs_rules: false,
-    rail_folder: null,
-    stats_since: "2026-12-21T00:00:00Z",
-    adult: false,
-    adult_notice: false,
-    accent: null,
-    whiteboard: true,
-    webhooks: true,
+  detail = fakeServerDetail({
     id: "s1",
     name: "Wohnzimmer",
     owner_id: "lena",
-    created_at,
     role: "owner",
     permissions: ["manage_channels", "join_voice"],
-    member_permissions: [],
-    blocked: false,
-    timeout_until: null,
-    waiting_until: null,
-    joins_pause: null,
     categories: [
       {
         id: "cat",
@@ -115,15 +81,7 @@ beforeEach(async () => {
       },
     ],
     channels: [channel("plan"), ...many, lounge],
-    members: [],
-    roles: [],
-    emoji: [],
-    welcome: null,
-    directory_join_mode: null,
-    channel_notices: [],
-    forums: true,
-    rules: null,
-  };
+  });
   useSession.setState({
     status: "authenticated",
     user: { id: "lena", name: "Lena", email: "lena@example.com" } as never,
@@ -136,11 +94,7 @@ beforeEach(async () => {
       const method = init?.method ?? "GET";
       const body = init?.body ? JSON.parse(init.body as string) : undefined;
       if (method !== "GET") requests.push({ call: `${method} ${path}`, body });
-      return Promise.resolve(
-        new Response(JSON.stringify(answer(method, path, body)), {
-          headers: { "Content-Type": "application/json" },
-        }),
-      );
+      return Promise.resolve(Response.json(answer(method, path, body)));
     }),
   );
 });
@@ -193,7 +147,7 @@ function Sidebar() {
   );
 }
 
-async function mount() {
+async function mount(client = new QueryClient()) {
   const root = createRootRoute({
     component: () => (
       <div className="workspace" style={{ height: "100vh" }}>
@@ -213,7 +167,7 @@ async function mount() {
     history: createMemoryHistory({ initialEntries: ["/s/s1"] }),
   });
   await render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={client}>
       <RouterProvider router={router} />
     </QueryClientProvider>,
   );
@@ -227,7 +181,8 @@ const dialog = page.getByRole("dialog", { name: "Kanal erstellen" });
 
 async function duplicate(name: string) {
   await row(name).click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Kanal duplizieren" }).click();
+  await page.getByRole("menuitem", { name: "Kanal verwalten" }).click();
+  await page.getByRole("menuitem", { name: "Duplizieren" }).click();
   await expect.element(dialog).toBeVisible();
 }
 
@@ -307,6 +262,21 @@ it("offers duplicating to who manages channels only", async () => {
     .element(page.getByRole("menuitem", { name: "Link kopieren" }))
     .toBeVisible();
   expect(
-    page.getByRole("menuitem", { name: "Kanal duplizieren" }).query(),
+    page.getByRole("menuitem", { name: "Kanal verwalten" }).query(),
   ).toBeNull();
+});
+
+it("opens the dialog once all members are there, whose access it may save (GEL-1013)", async () => {
+  detail = { ...detail, members_left_out: true };
+  const client = new QueryClient();
+  await mount(client);
+  await row("plan").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Kanal verwalten" }).click();
+  await page.getByRole("menuitem", { name: "Duplizieren" }).click();
+  await expect.element(page.getByRole("menuitem")).not.toBeInTheDocument();
+  expect(dialog.query()).toBeNull();
+  delete detail.members_left_out;
+  detail = { ...detail };
+  await client.invalidateQueries();
+  await expect.element(dialog).toBeVisible();
 });

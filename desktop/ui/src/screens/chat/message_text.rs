@@ -3,7 +3,7 @@
 //! a server's welcome text (GEL-156) and rules (GEL-160), and a channel's
 //! topic (GEL-186). It mentions nobody.
 
-use egui::{Id, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2};
+use egui::{Id, Rect, Sense, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2};
 use gelabber_i18n::server_settings as texts;
 use uuid::Uuid;
 
@@ -17,7 +17,7 @@ use super::time_dialog::{self, TimeOutcome};
 use crate::images::Images;
 use crate::rules::field_message;
 use crate::screens::settings::controls;
-use crate::text;
+use crate::text::{self, Block};
 use crate::theme::{Theme, corner, space};
 use crate::widgets::field::layout_unit;
 
@@ -39,6 +39,9 @@ pub struct Look<'a> {
     pub field: &'static str,
     pub label: &'a str,
     pub hint: &'a str,
+    /// Written where it will stand: no box, the label in it while it is
+    /// empty, and the length is its caller's to show.
+    pub bare: bool,
     pub max: i64,
     /// Between the label and the field.
     pub gap: f32,
@@ -55,6 +58,8 @@ pub struct Shown {
     /// Why `wire` cannot be sent.
     pub code: Option<&'static str>,
     pub edited: bool,
+    /// How many characters `wire` has.
+    pub length: usize,
 }
 
 impl MessageText {
@@ -105,8 +110,12 @@ impl MessageText {
         self.ask_time(ui.ctx(), &mut draft);
 
         let c = Theme::of(ui.ctx()).c;
-        controls::paint(ui, ui.cursor().min, look.label, text::UI, c.text);
-        ui.add_space(layout_unit(text::UI.line_px()) + look.gap);
+        let at = ui.cursor().min;
+        if !look.bare {
+            let (style, color) = crate::widgets::field::label_look(&Theme::of(ui.ctx()));
+            controls::paint(ui, at, look.label, style, color);
+            ui.add_space(layout_unit(style.line_px()) + look.gap);
+        }
         let invalid = refused.is_some()
             || check(&wire(ui.ctx(), &draft, members, &self.ui), look.max).is_some();
         self.field(ui, images, look, me, members, invalid, &mut draft);
@@ -120,20 +129,26 @@ impl MessageText {
         let error = code
             .map(|code| field_message(look.field, code))
             .or_else(|| refused.filter(|_| !edited).map(str::to_owned));
-        let count = texts::server_text_count(wire.chars().count(), look.max as usize);
+        let length = wire.chars().count();
+        let count = texts::directory_description_count(length, look.max as usize);
         let note = error.as_deref().unwrap_or(look.hint);
         ui.ctx().accesskit_node_builder(look.id, |node| {
             node.set_label(look.label);
             node.set_description(format!("{note} {count}"));
         });
         let width = ui.available_width();
-        for (line, bad) in [
-            (count.as_str(), code == Some("too_long")),
-            (note, error.is_some()),
-        ] {
+        // The length stands at the label's end once it nears the limit.
+        let long = code == Some("too_long");
+        if !look.bare && length * 5 >= look.max as usize * 4 {
+            let color = if long { c.danger } else { c.muted };
+            let block = Block::single(ui, &count, text::META, color);
+            let down = (text::UI.line_px() - block.height()) / 2.0;
+            block.paint(ui.painter(), at + vec2(width - block.width(), down));
+        }
+        if !note.is_empty() {
             ui.add_space(space::S1_5);
-            let color = if bad { c.danger } else { c.muted };
-            controls::paragraph(ui, line, text::META, color, width);
+            let color = if error.is_some() { c.danger } else { c.muted };
+            controls::paragraph(ui, note, text::META, color, width);
         }
         self.dirty = self.draft.is_some() && wire != mentions::emoji_of_today(saved, members);
         Shown {
@@ -141,6 +156,7 @@ impl MessageText {
             wire,
             code,
             edited,
+            length,
         }
     }
 
@@ -191,9 +207,15 @@ impl MessageText {
         if look.list_below {
             self.list_below(ui, images, look, me, rect, &list, draft);
         } else {
-            let place = pos2(rect.left(), rect.top() - row::list_space(list.len()));
+            let place = pos2(
+                rect.left(),
+                rect.top() - row::list_space(ui.ctx(), list.len()),
+            );
             if self.suggesting {
-                list_box(ui, Rect::from_min_size(place, list_size(width, &list)));
+                list_box(
+                    ui,
+                    Rect::from_min_size(place, list_size(ui.ctx(), width, &list)),
+                );
             }
             above = list;
         }
@@ -212,6 +234,7 @@ impl MessageText {
                 autofocus: std::mem::take(&mut self.focus),
                 ui: &mut self.ui,
                 enter: Enter::Breaks,
+                bare: look.bare.then_some(look.label),
             },
             names,
         );
@@ -233,33 +256,37 @@ impl MessageText {
             return;
         }
         let place = field.left_bottom() + vec2(0.0, 6.0);
-        let rect = Rect::from_min_size(place, list_size(field.width(), list));
+        let rect = Rect::from_min_size(place, list_size(ui.ctx(), field.width(), list));
         egui::Area::new(look.id.with("suggestions"))
             .order(egui::Order::Foreground)
             .fixed_pos(place)
             .fade_in(false)
             .show(ui.ctx(), |ui| {
                 ui.allocate_rect(rect, Sense::hover());
-                list_box(ui, rect);
-                self.ui
-                    .show_list(ui, images, look.id, rect, list, draft, me);
+                crate::theme::on_page(&ui.ctx().clone(), || {
+                    let theme = Theme::of(ui.ctx());
+                    crate::widgets::float::frame(ui.painter(), &theme, rect, 1.0);
+                    let ground = theme.c.elevated;
+                    self.ui
+                        .show_list(ui, images, look.id, rect, ground, list, draft, me);
+                });
             });
     }
 }
 
-fn list_size(width: f32, list: &Suggestions) -> Vec2 {
-    vec2(width, suggest::list_height(list.len()))
+fn list_size(ctx: &egui::Context, width: f32, list: &Suggestions) -> Vec2 {
+    vec2(width, row::list_height(ctx, list.len()))
 }
 
 fn list_box(ui: &Ui, rect: Rect) {
     let theme = Theme::of(ui.ctx());
-    let round = corner(theme.radius.md);
+    let round = corner(theme.radius.sm);
     ui.painter().add(theme.shadow_1.as_shape(rect, round));
     ui.painter().rect(
         rect,
         round,
         theme.c.elevated,
-        Stroke::new(1.0, theme.c.border),
+        crate::widgets::line(ui.ctx(), theme.c.border),
         StrokeKind::Inside,
     );
 }

@@ -14,11 +14,19 @@ export type ReportInput = {
   details?: string;
 };
 
-/** What a report is about, with what the dialog names it by. `flag` goes to
- * the server's moderators instead of the operator. */
+/** What a report is about, with what the dialog names it by. A message goes
+ * to whom the reporter chooses of `to`: the operator, or the moderators of
+ * its server (a flag). */
 export type ReportTarget =
   | { kind: "server"; id: string; name: string }
-  | { kind: "message"; id: string; author: ReportedPerson }
+  | {
+      kind: "message";
+      id: string;
+      author: ReportedPerson;
+      excerpt: string;
+      /** Who can be told, the first one chosen. */
+      to: readonly ReportTo[];
+    }
   | {
       kind: "account";
       id: string;
@@ -26,8 +34,9 @@ export type ReportTarget =
       /** The server their profile was seen in (GEL-94): the report keeps
        * what they show there too. */
       server?: string | undefined;
-    }
-  | { kind: "flag"; id: string; author: ReportedPerson; excerpt: string };
+    };
+
+export type ReportTo = "moderators" | "operator";
 
 export type ReportedPerson = { id: string; name: string };
 

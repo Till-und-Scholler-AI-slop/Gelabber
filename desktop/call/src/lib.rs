@@ -51,8 +51,9 @@ use std::time::{Duration, Instant};
 
 use gelabber_client::store::conversation_call;
 use gelabber_client::{
-    AudioQuality, Client, GatewayEvent, ServerFrame, SigFrame, SigKind, Talk, VoiceRights,
+    AudioQuality, Client, GatewayEvent, Repaint, ServerFrame, SigFrame, SigKind, Talk, VoiceRights,
 };
+use gelabber_i18n::call as texts;
 use parking_lot::{Mutex, RwLock};
 use uuid::Uuid;
 
@@ -72,7 +73,7 @@ pub enum CallStatus {
     Connecting,
     Connected,
     Reconnecting,
-    /// German text for the person, e.g. a refused microphone.
+    /// Text for the person, e.g. a refused microphone.
     Failed(String),
 }
 
@@ -134,7 +135,7 @@ pub struct Devices {
     pub inputs: Vec<Device>,
     pub outputs: Vec<Device>,
     pub cameras: Vec<Device>,
-    /// Applications playing sound, for "Ton von" (`media_audio_apps`).
+    /// Applications playing sound, for "Ton von".
     pub apps: Vec<Device>,
     pub input: Option<String>,
     pub output: Option<String>,
@@ -162,13 +163,6 @@ pub enum CameraPreview {
     Failed(String),
 }
 
-/// What to share as a Live.
-#[derive(Clone, Debug, PartialEq)]
-pub enum LiveSource {
-    /// The system picker (ScreenCast portal on Linux, WGC on Windows).
-    Screen { with_audio: bool },
-}
-
 /// The call's microphone (web `VoiceMic` without push-to-talk's states).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MicStatus {
@@ -180,7 +174,7 @@ pub enum MicStatus {
     Denied,
 }
 
-/// The sound of the own Live (web `sourceAudio.s` with `sourceAudioNote`).
+/// The sound of the own Live (web `sourceAudio.s`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum LiveSound {
     /// No sound asked for, or no Live.
@@ -230,7 +224,6 @@ impl LiveApp {
 
     /// Another source was picked: a window of `app`, or one nobody can name.
     /// A choice made by hand goes on.
-    #[cfg_attr(not(feature = "media"), allow(dead_code))]
     fn follow(&mut self, app: Option<Device>) {
         if !matches!(self, Self::Chosen(_)) {
             *self = app.map_or(Self::Saved, Self::Window);
@@ -277,8 +270,7 @@ impl MicTestPhase {
     }
 }
 
-/// The microphone test: its meters, 0..100 (`media_audio_levels`), and its
-/// recording.
+/// The microphone test: its meters, 0..100, and its recording.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MicTest {
     pub phase: MicTestPhase,
@@ -708,6 +700,7 @@ pub(crate) struct VideoRequest {
 
 pub(crate) struct Inner {
     client: Client,
+    picture_repaint: RwLock<Option<Repaint>>,
     state: RwLock<CallState>,
     settings: RwLock<CallSettings>,
     volumes: Mutex<HashMap<Uuid, UserVolume>>,
@@ -722,6 +715,7 @@ pub(crate) struct Inner {
     programs: Mutex<program_volumes::Wanted>,
     /// The last measured level per person, 0..1 RMS.
     levels: Mutex<HashMap<Uuid, f32>>,
+    live_sound_levels: Mutex<HashMap<Uuid, f32>>,
     requests: Mutex<HashMap<VideoKey, VideoRequest>>,
     /// Keys no tile shows any more: their sinks drop frames until asked
     /// again, the last picture kept.
@@ -969,19 +963,27 @@ impl Inner {
     /// Takes a frame from a sink that is still `flag`'s; checked under the
     /// frames' lock, so a closed sink never puts a picture back.
     pub(crate) fn put_frame(&self, key: VideoKey, flag: &AtomicBool, frame: Frame) {
-        {
+        let shape = |f: &Frame| (f.width, f.height, f.rotation);
+        let now = shape(&frame);
+        let same_shape = {
             let mut frames = self.frames.lock();
             if !flag.load(Ordering::Acquire) {
                 return;
             }
             // A picture nobody asked for repaints once, so a view that
             // shows a key only with a picture can ask for it.
-            let first = frames.insert(key, Arc::new(frame)).is_none();
-            if !first && !self.requests.lock().contains_key(&key) {
+            let before = frames.insert(key, Arc::new(frame));
+            if before.is_some() && !self.requests.lock().contains_key(&key) {
                 return;
             }
+            before.is_some_and(|before| shape(&before) == now)
+        };
+        // A first picture, or one of another shape, can move the layout.
+        let repaint = self.picture_repaint.read().clone();
+        match repaint.filter(|_| same_shape) {
+            Some(repaint) => repaint(),
+            None => self.client.repaint(),
         }
-        self.client.repaint();
     }
 
     /// Ends the sink `flag` and, while it is the key's, the key's picture.
@@ -1020,10 +1022,12 @@ impl Inner {
         frames.clear();
         self.released.lock().clear();
         self.levels.lock().clear();
+        self.live_sound_levels.lock().clear();
     }
 
-    pub(crate) fn set_levels(&self, levels: HashMap<Uuid, f32>) {
-        *self.levels.lock() = levels;
+    pub(crate) fn set_levels(&self, voices: HashMap<Uuid, f32>, lives: HashMap<Uuid, f32>) {
+        *self.levels.lock() = voices;
+        *self.live_sound_levels.lock() = lives;
     }
 
     pub(crate) fn gate_open(&self) -> bool {
@@ -1180,6 +1184,7 @@ impl Call {
         let call = Self {
             inner: Arc::new(Inner {
                 client: client.clone(),
+                picture_repaint: RwLock::new(None),
                 state: RwLock::new(CallState {
                     push_to_talk_open: true,
                     ..CallState::default()
@@ -1192,6 +1197,7 @@ impl Call {
                 sinks: Mutex::new(HashMap::new()),
                 programs: Mutex::new(program_volumes::Wanted::NOTHING),
                 levels: Mutex::new(HashMap::new()),
+                live_sound_levels: Mutex::new(HashMap::new()),
                 requests: Mutex::new(HashMap::new()),
                 released: Mutex::new(HashSet::new()),
                 notices: Mutex::new(Vec::new()),
@@ -1261,6 +1267,12 @@ impl Call {
         &self.inner.client
     }
 
+    /// Called in place of the client's repaint for a picture that only
+    /// replaces one of the same size and rotation.
+    pub fn set_picture_repaint(&self, repaint: Repaint) {
+        *self.inner.picture_repaint.write() = Some(repaint);
+    }
+
     pub fn state(&self) -> CallState {
         self.inner.state.read().clone()
     }
@@ -1275,12 +1287,12 @@ impl Call {
         *self.inner.state.write() = state;
     }
 
-    /// True while joining or a device change is in flight.
+    /// True while joining.
     pub fn busy(&self) -> bool {
         matches!(self.inner.state.read().status, CallStatus::Connecting)
     }
 
-    /// German messages for toasts since the last call (refused camera,
+    /// Messages for toasts since the last call (refused camera,
     /// lost connection, …).
     pub fn take_notices(&self) -> Vec<String> {
         let mut notices = std::mem::take(&mut *self.inner.notices.lock());
@@ -1378,7 +1390,7 @@ impl Call {
     }
 
     /// [`Self::join`], or with `mute` [`Self::join_muted`], that takes the
-    /// call from the account's other devices ("Hierher holen", GEL-304):
+    /// call from the account's other devices ("Auf dieses Gerät wechseln", GEL-304):
     /// the gateway drops their seats.
     pub fn move_here(&self, server: Uuid, channel: Uuid, mute: bool) {
         self.join_as(server, channel, mute, None, true, false);
@@ -1437,8 +1449,8 @@ impl Call {
         {
             let _ = (server, channel, mute, kept, take_over, ring);
             self.inner
-                .write(|s| s.status = CallStatus::Failed(logic::no_media_core().into()));
-            self.inner.notify(logic::no_media_core());
+                .write(|s| s.status = CallStatus::Failed(texts::no_media_core().into()));
+            self.inner.notify(texts::no_media_core());
         }
     }
 
@@ -1499,6 +1511,13 @@ impl Call {
     #[cfg(feature = "testing")]
     pub fn show_frame(&self, key: VideoKey, frame: Frame) {
         self.inner.frames.lock().insert(key, Arc::new(frame));
+    }
+
+    /// Tests: [`Self::show_frame`] that also wakes the interface, as a
+    /// picture from the network does.
+    #[cfg(feature = "testing")]
+    pub fn deliver_frame(&self, key: VideoKey, frame: Frame) {
+        self.inner.put_frame(key, &AtomicBool::new(true), frame);
     }
 
     /// Tests: from here on a join is counted ([`Self::join_attempts`],
@@ -1629,7 +1648,7 @@ impl Call {
         self.inner.set_mic_test(|t| *t = test);
     }
 
-    /// Starts the microphone test (`media_audio_monitor`): capture and
+    /// Starts the microphone test: capture and
     /// processing without a call, the meters polled until [`Self::stop_mic_test`].
     pub fn start_mic_test(&self, by: MicTestUse) {
         self.inner.voice_messages.release_microphone();
@@ -1649,7 +1668,7 @@ impl Call {
         {
             let _ = turn;
             self.inner.set_mic_test(|t| {
-                t.phase = MicTestPhase::Error(logic::mic_test_failed().into());
+                t.phase = MicTestPhase::Error(texts::mic_test_failed().into());
             });
         }
     }
@@ -1714,8 +1733,7 @@ impl Call {
         self.inner.mic_tape.lock().add(input, processed);
     }
 
-    /// Ends the microphone test and frees the microphone; `ended` says so
-    /// in its message (a closed dialog needs none).
+    /// Ends the microphone test and frees the microphone.
     pub fn stop_mic_test(&self) {
         self.inner.mic_test_turn.fetch_add(1, Ordering::AcqRel);
         #[cfg(feature = "media")]
@@ -1901,7 +1919,7 @@ impl Call {
         }
         self.inner.set_camera_preview(match on {
             true if cfg!(feature = "testing") => CameraPreview::Starting,
-            true => CameraPreview::Failed(logic::no_media_core().into()),
+            true => CameraPreview::Failed(texts::no_media_core().into()),
             false => CameraPreview::Off,
         });
     }
@@ -1912,18 +1930,19 @@ impl Call {
         self.inner.set_camera_preview(preview);
     }
 
-    /// Asks for the screen and goes live; on a seat without the right no
+    /// Asks for the screen with the system's picker (ScreenCast portal on
+    /// Linux, WGC on Windows) and goes live; on a seat without the right no
     /// picker opens (GEL-234).
-    pub fn start_live(&self, source: LiveSource) {
+    pub fn start_live(&self, with_audio: bool) {
         if self.with_state(|s| s.live_seat) != LiveSeat::Ready {
             return;
         }
         #[cfg(feature = "testing")]
         self.inner.live_starts.fetch_add(1, Ordering::AcqRel);
         #[cfg(feature = "media")]
-        media::start_live(&self.inner, source);
+        media::start_live(&self.inner, with_audio);
         #[cfg(not(feature = "media"))]
-        let _ = source;
+        let _ = with_audio;
     }
 
     /// Tests: how often [`Self::start_live`] asked for the screen.
@@ -2013,18 +2032,6 @@ impl Call {
     /// Mutes a person for this client only.
     pub fn set_user_muted(&self, user: Uuid, muted: bool) {
         self.inner.volumes.lock().entry(user).or_default().muted = muted;
-        self.volumes_changed();
-    }
-
-    /// Hides a person's camera on this client, or shows it again (GEL-180);
-    /// nobody hears of it.
-    pub fn set_camera_hidden(&self, user: Uuid, hidden: bool) {
-        self.inner
-            .volumes
-            .lock()
-            .entry(user)
-            .or_default()
-            .camera_hidden = hidden;
         self.volumes_changed();
     }
 
@@ -2226,6 +2233,17 @@ impl Call {
         self.inner.levels.lock().clone()
     }
 
+    /// The same for the sound of each watched Live, by who sends it.
+    pub fn live_sound_levels(&self) -> HashMap<Uuid, f32> {
+        self.inner.live_sound_levels.lock().clone()
+    }
+
+    /// Replaces the measured levels, of voices and of Lives (interface tests).
+    #[cfg(feature = "testing")]
+    pub fn set_levels(&self, voices: HashMap<Uuid, f32>, lives: HashMap<Uuid, f32>) {
+        self.inner.set_levels(voices, lives);
+    }
+
     /// The newest picture of `key`, if any arrived.
     pub fn frame(&self, key: VideoKey) -> Option<Arc<Frame>> {
         self.inner.frames.lock().get(&key).cloned()
@@ -2371,9 +2389,9 @@ mod tests {
         call.join(Uuid::new_v4(), Uuid::new_v4());
         assert_eq!(
             call.state().status,
-            CallStatus::Failed(logic::no_media_core().into())
+            CallStatus::Failed(texts::no_media_core().into())
         );
-        assert_eq!(call.take_notices(), vec![logic::no_media_core().to_owned()]);
+        assert_eq!(call.take_notices(), vec![texts::no_media_core().to_owned()]);
     }
 
     /// The last hold let go of on a frame's thread drops the call

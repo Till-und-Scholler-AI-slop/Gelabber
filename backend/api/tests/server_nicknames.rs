@@ -10,8 +10,9 @@ use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-use crate::common::{Client, Response};
-use crate::server_audit::{entries, join, server_with, user};
+use crate::common::{Client, Response, give_role, join, set_roles};
+use crate::roles::user;
+use crate::server_audit::{entries, server_with};
 
 async fn set(client: &mut Client, server_id: &str, nickname: Value) -> Response {
     client
@@ -49,40 +50,7 @@ async fn listed(client: &mut Client, server_id: &str, user_id: &str) -> Value {
     member["nickname"].clone()
 }
 
-/// A new role `name` with `permissions`, below the roles before it, given
-/// to `member`; its id.
-async fn give_role(
-    owner: &mut Client,
-    server_id: &str,
-    member: &str,
-    name: &str,
-    permissions: Value,
-) -> String {
-    let res = owner
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server_id}/roles"),
-            Some(json!({ "name": name, "color": "blue", "permissions": permissions })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let role = res.body["id"].as_str().unwrap().to_owned();
-    set_roles(owner, server_id, member, json!([role])).await;
-    role
-}
-
-async fn set_roles(owner: &mut Client, server_id: &str, member: &str, roles: Value) {
-    let res = owner
-        .send(
-            Method::PUT,
-            &format!("/api/servers/{server_id}/members/{member}/roles"),
-            Some(json!({ "role_ids": roles })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-}
-
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_member_sets_and_clears_their_nickname(pool: PgPool) {
     let mut ada = user(&pool, "ada@example.com", "Ada").await;
     let mut bob = user(&pool, "bob@example.com", "Bob").await;
@@ -108,7 +76,7 @@ async fn a_member_sets_and_clears_their_nickname(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_nickname_follows_the_account_name_rules(pool: PgPool) {
     let mut ada = user(&pool, "ada@example.com", "Ada").await;
     let mut bob = user(&pool, "bob@example.com", "Bob").await;
@@ -137,7 +105,7 @@ async fn a_nickname_follows_the_account_name_rules(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_member_in_a_timeout_keeps_their_nickname(pool: PgPool) {
     let mut ada = user(&pool, "ada@example.com", "Ada").await;
     let mut bob = user(&pool, "bob@example.com", "Bob").await;
@@ -161,7 +129,7 @@ async fn a_member_in_a_timeout_keeps_their_nickname(pool: PgPool) {
 /// GEL-154: the server's blocked name words hold for the nickname as for
 /// the account name at the join, and the moderators' list flags a member
 /// whose nickname holds one.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_nickname_cannot_carry_a_blocked_name_word(pool: PgPool) {
     let mut ada = user(&pool, "ada@example.com", "Ada").await;
     let mut bob = user(&pool, "bob@example.com", "Bob").await;
@@ -198,7 +166,7 @@ async fn a_nickname_cannot_carry_a_blocked_name_word(pool: PgPool) {
     assert_eq!(res.body["flagged_members"], json!([bob_id]), "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_nickname_ends_with_the_membership(pool: PgPool) {
     let mut ada = user(&pool, "ada@example.com", "Ada").await;
     let mut bob = user(&pool, "bob@example.com", "Bob").await;
@@ -227,7 +195,7 @@ async fn a_nickname_ends_with_the_membership(pool: PgPool) {
     assert_eq!(listed(&mut ada, &server_id, &bob_id).await, Value::Null);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_moderator_resets_a_nickname_and_the_log_keeps_it(pool: PgPool) {
     let mut ada = user(&pool, "ada@example.com", "Ada").await;
     let mut bob = user(&pool, "bob@example.com", "Bob").await;
@@ -256,7 +224,7 @@ async fn a_moderator_resets_a_nickname_and_the_log_keeps_it(pool: PgPool) {
 
 /// The timeout's rules: `moderate_members`, a member ranked below, never
 /// the owner, never oneself, only a member.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_reset_needs_moderate_members_and_a_higher_rank(pool: PgPool) {
     let mut ada = user(&pool, "ada@example.com", "Ada").await;
     let mut bob = user(&pool, "bob@example.com", "Bob").await;

@@ -30,20 +30,13 @@ import type { Permission, ServerDetail } from "../servers/types.ts";
 import { LiveHint } from "./LiveHint.tsx";
 import { useVoiceRoster } from "./roster.ts";
 import { IDLE_VOICE, useVoice } from "./voiceStore.ts";
+import { fakeMember } from "../servers/fixtures.testing.ts";
 
-const member = (user_id: string, name: string) => ({
-  user_id,
-  name,
-  username: user_id,
-  avatar_url: null,
-  nickname: null,
-  server_avatar_url: null,
-  joined_at: "2026-09-13T00:00:00Z",
-  deactivated: false,
-  bot: false,
-  role: "member",
-  role_ids: [],
-});
+const member = (user_id: string, name: string) =>
+  fakeMember(user_id, name, {
+    username: user_id,
+    joined_at: "2026-09-13T00:00:00Z",
+  });
 const server = (permissions: Permission[] = ["join_voice"]) =>
   ({
     id: "s1",
@@ -282,7 +275,7 @@ describe("the own Live in the header (GEL-234)", () => {
   it("leads from another page to the call", async () => {
     live("lena");
     callIn("sofa");
-    await wrap(<LiveHint server={server()} variant="pill" />);
+    await wrap(<LiveHint server={server()} />);
     await userEvent.click(toOwn());
     openedSofa();
     expect(joinVoice).not.toHaveBeenCalled();
@@ -293,17 +286,15 @@ describe("the own Live in the header (GEL-234)", () => {
     callIn("sofa");
     shown.channelId = "sofa";
     try {
-      const own = await wrap(<LiveHint server={server()} variant="pill" />);
-      await expect
-        .element(page.getByText("Live", { exact: true }))
-        .toBeVisible();
-      expect(toOwn().query()).toBeNull();
+      // The stage on the page shows it: no line says it again.
+      const own = await wrap(<LiveHint server={server()} />);
+      expect(own.container.textContent).toBe("");
       await own.unmount();
     } finally {
       shown.channelId = "plaudern";
     }
     live("jonas");
-    await wrap(<LiveHint server={server()} variant="pill" />);
+    await wrap(<LiveHint server={server()} />);
     await expect.element(page.getByText("Live", { exact: true })).toBeVisible();
     expect(toOwn().query()).toBeNull();
   });

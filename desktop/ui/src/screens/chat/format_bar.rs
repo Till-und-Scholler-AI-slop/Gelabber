@@ -4,11 +4,12 @@
 
 use egui::text::{CCursor, CCursorRange};
 use egui::text_edit::{TextEditOutput, TextEditState};
-use egui::{Context, Id, Key, Modifiers, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
-use gelabber_i18n::{chat as texts, shell};
+use egui::{Context, Id, Key, Modifiers, Rect, Sense, StrokeKind, Ui, pos2, vec2};
+use gelabber_i18n::chat as texts;
 
 use super::formatting::{Draft, Format};
 use crate::icons::{self, Icon};
+use crate::shortcuts::System;
 use crate::theme::{Theme, corner};
 use crate::widgets::tooltip::{Side, Tooltip};
 
@@ -182,12 +183,12 @@ fn buttons(ui: &mut Ui, bar: Id, draft: &Draft) -> Option<Format> {
         Sense::hover(),
     );
     ui.painter()
-        .add(theme.shadow_1.as_shape(rect, corner(theme.radius.md)));
+        .add(theme.shadow_1.as_shape(rect, corner(theme.radius.sm)));
     ui.painter().rect(
         rect,
-        corner(theme.radius.md),
+        corner(theme.radius.sm),
         c.elevated,
-        Stroke::new(1.0, c.border),
+        crate::widgets::line(ui.ctx(), c.border),
         StrokeKind::Inside,
     );
     let mut picked = None;
@@ -202,9 +203,9 @@ fn buttons(ui: &mut Ui, bar: Id, draft: &Draft) -> Option<Format> {
         let response = ui.interact(r, bar.with(format), Sense::click());
         response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, name));
         let color = if on {
-            let fill = c.accent.gamma_multiply(0.18);
+            let fill = c.selected;
             ui.painter().rect_filled(r, corner(theme.radius.sm), fill);
-            c.accent_text
+            c.text
         } else if response.hovered() {
             ui.painter()
                 .rect_filled(r, corner(theme.radius.sm), c.hover);
@@ -221,7 +222,11 @@ fn buttons(ui: &mut Ui, bar: Id, draft: &Draft) -> Option<Format> {
         }
         let key = KEYS.iter().find(|(_, f)| *f == format);
         let tip = match key {
-            Some((key, _)) => format!("{name} ({}+{})", shell::keys_ctrl(), key.name()),
+            Some((key, _)) => {
+                let system = System::current();
+                let held = system.mods(egui::Modifiers::COMMAND);
+                format!("{name} ({})", system.written(held, system.printed(*key)))
+            }
             None => name.to_owned(),
         };
         Tooltip::new(&tip).on_hover(&response, Side::Above);

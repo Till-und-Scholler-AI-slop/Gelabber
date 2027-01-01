@@ -6,26 +6,20 @@ import { useRef, useState, type FormEvent } from "react";
 import { useFormErrors } from "../auth/useFormErrors.ts";
 import { FormError } from "../components/FormError.tsx";
 import { ImageLightbox } from "../components/ImageLightbox.tsx";
-import { GhostButton } from "../components/Modal.tsx";
 import { SubmitButton } from "../components/SubmitButton.tsx";
 import { Badge } from "../components/ui/Badge.tsx";
-import { Button } from "../components/ui/Button.tsx";
+import { Button, GhostButton } from "../components/ui/Button.tsx";
 import { fieldDescription } from "../components/ui/fieldDescription.ts";
 import { FormField } from "../components/ui/FormField.tsx";
 import { Textarea } from "../components/ui/Textarea.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { feedback } from "../i18n/catalogs/feedback.ts";
-import { formatDate } from "../i18n/format.ts";
+import { formatDate, formatDateTime } from "../i18n/format.ts";
 import { useReplyFeedback } from "./queries.ts";
 import { TEXT_MAX, sendFieldErrors } from "./rules.ts";
 import { sentAlongLine } from "./thread.ts";
 import type { FeedbackEntry } from "./types.ts";
-
-const WHEN: Intl.DateTimeFormatOptions = {
-  dateStyle: "medium",
-  timeStyle: "short",
-};
 
 export function FeedbackThread({
   entry,
@@ -90,7 +84,7 @@ export function FeedbackThread({
                   )}
                 </strong>
                 <time dateTime={message.created_at}>
-                  {formatDate(message.created_at, WHEN)}
+                  {formatDateTime(message.created_at)}
                 </time>
                 {message.new || isNew(message.id) ? (
                   <Badge tone="accent">{t("thread.new")}</Badge>
@@ -128,8 +122,7 @@ function ReplyForm({ entryId }: { entryId: string }) {
     setOpen(false);
     clear();
     // Back on "Antworten" once the form is gone.
-    if (typeof requestAnimationFrame !== "undefined")
-      requestAnimationFrame(() => toggle.current?.focus());
+    requestAnimationFrame(() => toggle.current?.focus());
   };
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {

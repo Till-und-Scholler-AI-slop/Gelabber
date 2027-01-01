@@ -26,6 +26,17 @@ pub fn fields<Tz: TimeZone>(at: DateTime<Tz>) -> intl::DateTime {
     }
 }
 
+/// [`fields`] in this device's time zone.
+pub fn local_fields(at: DateTime<Utc>) -> intl::DateTime {
+    fields(local(at))
+}
+
+/// The calendar day before `now`, which a clock change makes 23 or 25 hours
+/// long.
+fn is_yesterday(at: DateTime<Local>, now: DateTime<Local>) -> bool {
+    Some(at.date_naive()) == now.date_naive().pred_opt()
+}
+
 /// A new local calendar day starts between `previous` and `at`.
 pub fn day_break(previous: Option<DateTime<Utc>>, at: DateTime<Utc>) -> bool {
     previous.is_none_or(|p| day_key(local(p)) != day_key(local(at)))
@@ -48,14 +59,7 @@ fn long_date(at: DateTime<Local>, year: bool) -> String {
 /// zone and is the same for every reader.
 pub fn page_day(day: &str) -> Option<String> {
     let day = chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").ok()?;
-    let fields = intl::DateTime {
-        year: day.year(),
-        month: day.month(),
-        day: day.day(),
-        weekday: day.weekday().num_days_from_monday(),
-        hour: 0,
-        minute: 0,
-    };
+    let fields = super::calendar::date_fields(day);
     Some(intl::format_date(&fields, intl::DateStyle::Long))
 }
 
@@ -65,8 +69,7 @@ pub fn day_label(at: DateTime<Utc>, now: DateTime<Utc>) -> String {
     if day_key(at) == day_key(now) {
         return texts::day_today().into();
     }
-    let yesterday = now - chrono::Duration::days(1);
-    if day_key(at) == day_key(yesterday) {
+    if is_yesterday(at, now) {
         return texts::day_yesterday().into();
     }
     long_date(at, at.year() != now.year())
@@ -98,7 +101,7 @@ pub fn format_list_time(at: DateTime<Utc>, now: DateTime<Utc>) -> String {
     if day_key(at) == day_key(now) {
         return format_clock_local(at);
     }
-    if day_key(at) == day_key(now - chrono::Duration::days(1)) {
+    if is_yesterday(at, now) {
         return texts::day_yesterday().into();
     }
     let (day, month, year) = (at.day(), at.month(), at.year() % 100);
@@ -147,6 +150,31 @@ pub fn format_full(at: DateTime<Utc>) -> String {
 pub fn format_from_now(at: DateTime<Utc>, now: DateTime<Utc>) -> String {
     let days = local(at).date_naive() - local(now).date_naive();
     intl::format_when((at - now).num_milliseconds(), days.num_days())
+}
+
+/// How long [`format_from_now`] stays as it is at `now`, leaving out its days,
+/// which change at midnight.
+fn from_now_holds(at: DateTime<Utc>, now: DateTime<Utc>) -> std::time::Duration {
+    const MINUTE: i64 = 60_000;
+    const HOUR: i64 = 60 * MINUTE;
+    let left = (at - now).num_milliseconds();
+    // Halves round up, so a count goes down half a unit below itself.
+    let unit = |unit: i64| (left + unit / 2).rem_euclid(unit) + 1;
+    let hours_end = left - (HOUR - MINUTE / 2) + 1;
+    let holds = if (left + MINUTE / 2).div_euclid(MINUTE).abs() < 60 {
+        unit(MINUTE)
+    } else if hours_end > 0 {
+        unit(HOUR).min(hours_end)
+    } else {
+        unit(HOUR)
+    };
+    std::time::Duration::from_millis(holds.unsigned_abs())
+}
+
+/// [`format_from_now`] on screen: asks for the frame in which it changes.
+pub fn show_from_now(ctx: &egui::Context, at: DateTime<Utc>, now: DateTime<Utc>) -> String {
+    ctx.request_repaint_after(from_now_holds(at, now));
+    format_from_now(at, now)
 }
 
 /// `formatMoment`: a time written into a message (GEL-338), `at` in Unix
@@ -236,6 +264,25 @@ mod tests {
         let _english = gelabber_i18n::on_this_thread(Locale::En);
         assert_eq!(read(soon, TimeStyle::Date), "Fri 20 Nov, 20:00");
         assert_eq!(read(soon, TimeStyle::Relative), "in 2 hours");
+    }
+
+    /// A time counted from now is drawn again when it reads differently, and
+    /// not before.
+    #[test]
+    fn a_time_from_now_holds_until_it_changes() {
+        let now = Local
+            .with_ymd_and_hms(2026, 10, 21, 12, 0, 0)
+            .unwrap()
+            .with_timezone(&Utc);
+        // Eleven hours and a bit each way: the day stays the same.
+        for step in -350..350 {
+            let at = now + chrono::Duration::milliseconds(step * 117_001);
+            let holds = chrono::Duration::from_std(from_now_holds(at, now)).unwrap();
+            let last = now + holds - chrono::Duration::milliseconds(1);
+            let read = format_from_now(at, now);
+            assert_eq!(format_from_now(at, last), read, "{at}");
+            assert_ne!(format_from_now(at, now + holds), read, "{at}");
+        }
     }
 
     #[test]
@@ -352,6 +399,49 @@ mod tests {
         let _english = gelabber_i18n::on_this_thread(Locale::En);
         assert_eq!(time(at(2025, 12, 31, 23, 59)), "Yesterday");
         assert_eq!(time(at(2025, 11, 12, 8, 0)), "12/11/25");
+    }
+
+    /// Runs itself again in a process with Berlin's clock, whatever the
+    /// machine's is. Windows takes no time zone from the environment.
+    #[cfg(unix)]
+    #[test]
+    fn yesterday_is_a_calendar_day_when_the_clock_changes() {
+        const CHILD: &str = "GELABBER_TEST_CLOCK_CHANGE";
+        if std::env::var_os(CHILD).is_none() {
+            let name = "yesterday_is_a_calendar_day_when_the_clock_changes";
+            let module = module_path!().split_once("::").unwrap().1;
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", &format!("{module}::{name}"), "--nocapture"])
+                .env(CHILD, "1")
+                .env("TZ", "CET-1CEST,M3.5.0,M10.5.0/3")
+                .output()
+                .expect("the test binary runs again");
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            assert!(
+                stdout.contains("test result: ok. 1 passed"),
+                "{stdout}{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            return;
+        }
+        let at = |m, d, h, min| {
+            Local
+                .with_ymd_and_hms(2026, m, d, h, min, 0)
+                .unwrap()
+                .with_timezone(&Utc)
+        };
+        // Sunday, 29 March had 23 hours, Sunday, 25 October 25.
+        assert_eq!((at(3, 30, 0, 30) - at(3, 29, 0, 30)).num_hours(), 23);
+        assert_eq!((at(10, 26, 0, 30) - at(10, 25, 0, 30)).num_hours(), 25);
+        for (now, yesterday, before) in [
+            (at(3, 30, 0, 30), at(3, 29, 12, 0), at(3, 28, 23, 45)),
+            (at(10, 25, 23, 30), at(10, 24, 12, 0), at(10, 23, 23, 45)),
+        ] {
+            assert_eq!(day_label(yesterday, now), "Gestern");
+            assert_eq!(format_list_time(yesterday, now), "Gestern");
+            assert_ne!(day_label(before, now), "Gestern");
+            assert_ne!(format_list_time(before, now), "Gestern");
+        }
     }
 
     #[test]

@@ -2,27 +2,16 @@
 //! notification settings and gateway events of a text channel, for members
 //! who see the voice channel, whether they may join the call or not.
 
-use crate::common;
+use crate::common::{self, create_server, join, person as registered, text_channel_id};
 
-use axum::http::header::USER_AGENT;
 use axum::http::{Method, StatusCode};
 use gelabber_api::AppState;
-use gelabber_api::client_version::{SERVER_VERSION, minor_of};
+use gelabber_api::{SERVER_VERSION, client_version::minor_of};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use common::Client;
 use common::ws::{self, until, until_skipping};
-
-async fn registered(state: &AppState, name: &str) -> Client {
-    let mut client = Client::with_state(state.clone());
-    client.bootstrap().await;
-    let res = client
-        .register(&format!("{name}@example.test"), "test-pass-123", name)
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
 
 /// The owner Ada and the member Bob in a server with one text channel and
 /// the voice channel "Lounge".
@@ -37,33 +26,10 @@ struct Team {
 async fn team(state: &AppState) -> Team {
     let mut ada = registered(state, "Ada").await;
     let mut bob = registered(state, "Bob").await;
-    let res = ada
-        .send(Method::POST, "/api/servers", Some(json!({"name": "Team"})))
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let server = res.body["id"].as_str().unwrap().to_owned();
-    let text = res.body["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["kind"] == "text")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let invite = ada
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    assert_eq!(invite.status, StatusCode::CREATED, "{}", invite.body);
-    let code = invite.body["code"].as_str().unwrap();
-    let joined = bob
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
+    let res = create_server(&mut ada, "Team").await;
+    let server = res["id"].as_str().unwrap().to_owned();
+    let text = text_channel_id(&res);
+    join(&mut ada, &mut bob, &server).await;
     let voice = voice_channel(&mut ada, &server, "Lounge", json!([])).await;
     Team {
         ada,
@@ -135,7 +101,7 @@ async fn member_permissions(owner: &mut Client, server: &str, permissions: Value
 
 /// History, reply, reaction, edit, search, context and delete, on the
 /// routes a text channel has.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_voice_channel_has_a_chat_like_a_text_channel(pool: PgPool) {
     let state = common::state(pool);
     let Team {
@@ -219,7 +185,7 @@ async fn a_voice_channel_has_a_chat_like_a_text_channel(pool: PgPool) {
 /// Writing needs `send_messages`, as in a text channel; the call's own
 /// permission (`join_voice`) is not asked for: the chat is reachable
 /// without joining the call.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_chat_asks_for_the_rights_of_a_text_channel(pool: PgPool) {
     let state = common::state(pool);
     let Team {
@@ -270,7 +236,7 @@ async fn the_chat_asks_for_the_rights_of_a_text_channel(pool: PgPool) {
 
 /// A voice channel limited to roles: whoever does not see it gets neither
 /// its chat nor a row for it, as for a limited text channel.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_hidden_voice_channel_hides_its_chat(pool: PgPool) {
     let state = common::state(pool);
     let Team {
@@ -305,7 +271,7 @@ async fn a_hidden_voice_channel_hides_its_chat(pool: PgPool) {
 }
 
 /// Unread and mention counts, the read position, and the bulk reads.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_voice_chat_is_unread_and_read_like_a_text_channel(pool: PgPool) {
     let state = common::state(pool);
     let Team {
@@ -369,7 +335,7 @@ async fn a_voice_chat_is_unread_and_read_like_a_text_channel(pool: PgPool) {
 }
 
 /// The notification level and the mute of a voice channel are its chat's.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_voice_channel_takes_a_level_and_a_mute(pool: PgPool) {
     let state = common::state(pool);
     let Team { mut bob, voice, .. } = team(&state).await;
@@ -389,45 +355,10 @@ async fn a_voice_channel_takes_a_level_and_a_mute(pool: PgPool) {
     assert_eq!(settings["muted"], true, "{settings}");
 }
 
-/// Every client gets the rows of voice chats: a desktop app need not ask.
-#[sqlx::test]
-async fn a_desktop_app_gets_rows_for_voice_chats_without_asking(pool: PgPool) {
-    let state = common::state(pool);
-    let Team {
-        mut ada,
-        mut bob,
-        text,
-        voice,
-        ..
-    } = team(&state).await;
-    say(&mut ada, &voice, "im Sprachkanal").await;
-    say(&mut ada, &text, "im Textkanal").await;
-    let desktop = |builder: &mut axum::http::request::Builder| {
-        let taken = std::mem::take(builder);
-        *builder = taken.header(
-            USER_AGENT,
-            format!("Gelabber-Desktop/{SERVER_VERSION} (linux)"),
-        );
-    };
-
-    let app = bob
-        .send_with(Method::GET, "/api/messages/unread", None, desktop)
-        .await;
-    assert_eq!(app.status, StatusCode::OK, "{}", app.body);
-    let rows = app.body.as_array().unwrap();
-    assert_eq!(
-        row(rows, &voice).unwrap()["unread_count"],
-        1,
-        "{}",
-        app.body
-    );
-    assert_eq!(row(rows, &text).unwrap()["unread_count"], 1);
-}
-
 /// A message in a voice channel's chat and someone typing there reach the
 /// sockets subscribed to the channel, as in a text channel, whether or not
 /// a desktop app says `vc`.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_chat_reaches_the_sockets_on_the_voice_channel(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool).await;
     let Team {

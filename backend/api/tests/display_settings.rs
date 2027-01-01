@@ -15,11 +15,7 @@ use common::ws::{self, connect, registered, until};
 const PATH: &str = "/api/me/display-settings";
 
 async fn account(pool: &PgPool, email: &str) -> Client {
-    let mut client = Client::new(pool.clone());
-    client.bootstrap().await;
-    let res = client.register(email, "test-pass-123", "Ada").await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
+    common::registered(&common::state(pool.clone()), email, "Ada").await
 }
 
 async fn get(client: &mut Client) -> Value {
@@ -34,7 +30,7 @@ async fn put(client: &mut Client, body: Value) -> Value {
     res.body
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_change_keeps_the_switches_it_does_not_name(pool: PgPool) {
     let mut ada = account(&pool, "ada@example.com").await;
     let mut bob = account(&pool, "bob@example.com").await;
@@ -59,7 +55,7 @@ async fn a_change_keeps_the_switches_it_does_not_name(pool: PgPool) {
     assert_eq!(get(&mut bob).await, all_on);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn signed_out_or_malformed_requests_change_nothing(pool: PgPool) {
     let mut ada = account(&pool, "ada@example.com").await;
     let res = ada
@@ -79,7 +75,7 @@ async fn signed_out_or_malformed_requests_change_nothing(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_change_reaches_the_own_sockets_only(pool: PgPool) {
     let mut ada = account(&pool, "ada@example.com").await;
     let bob = account(&pool, "bob@example.com").await;

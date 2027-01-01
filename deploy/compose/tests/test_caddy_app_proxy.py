@@ -73,6 +73,16 @@ def _forwarded_for_values(proxy: dict[str, Any]) -> list[str]:
     )
 
 
+def _routes(node: Any) -> list[dict[str, Any]]:
+    """Every route in `node`, subroutes included."""
+    if isinstance(node, list):
+        return [route for item in node for route in _routes(item)]
+    if not isinstance(node, dict):
+        return []
+    found = [route for value in node.values() for route in _routes(value)]
+    return found + [route for route in node.get("routes", []) if isinstance(route, dict)]
+
+
 def _encode_handlers(node: Any) -> list[dict[str, Any]]:
     found: list[dict[str, Any]] = []
     if isinstance(node, dict):
@@ -150,6 +160,19 @@ class CaddyfileEffectiveConfigTest(unittest.TestCase):
                         self.assertEqual(_forwarded_for_values(proxy), [], sorted(dials))
                 self.assertEqual(api, 4)
                 self.assertEqual(media, 1)
+
+    def test_probes_sockets_and_requests_reach_the_api(self) -> None:
+        for name, adapted in self.adapted.items():
+            with self.subTest(name):
+                paths = set()
+                for server in _servers(adapted).values():
+                    for route in _routes(server):
+                        dials = {u.get("dial") for proxy in _iter_handlers(route.get("handle"))
+                                 for u in proxy.get("upstreams", [])}
+                        if dials == {API_UPSTREAMS[name]}:
+                            for matcher in route.get("match", []):
+                                paths.update(matcher.get("path", []))
+                self.assertEqual(paths, {"/health", "/ready", "/ws", "/api", "/api/*"})
 
     def test_bundled_caddy_trusts_only_the_configured_proxies(self) -> None:
         source = (COMPOSE / "Caddyfile").read_text(encoding="utf-8")

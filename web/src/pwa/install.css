@@ -8,6 +8,13 @@
   line-height: 1.6;
   overflow-wrap: anywhere;
 }
+/* In the settings, inside a fold. */
+.pwa-install--plain {
+  margin-top: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+}
 .pwa-install-heading {
   display: flex;
   align-items: center;

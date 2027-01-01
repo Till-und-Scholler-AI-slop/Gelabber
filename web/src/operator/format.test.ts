@@ -4,7 +4,6 @@ import { formatFromNow } from "../i18n/format.ts";
 import { setLocale } from "../i18n/locale.ts";
 import {
   formatBytes as bytesWithNbsp,
-  formatCount,
   formatLanguage,
   placePath,
   reportedServerPath,
@@ -31,15 +30,12 @@ describe("operator formats", () => {
     expect(formatBytes(0)).toBe("0 Byte");
   });
 
-  it("writes sizes and counts in British English after a switch", () => {
+  it("writes sizes in British English after a switch", () => {
     setLocale("en", { persist: false });
     expect(formatBytes(6_800_000_000)).toBe("6.8 GB");
     expect(formatBytes(340_000_000)).toBe("340 MB");
     expect(formatBytes(0)).toBe("0 bytes");
     expect(formatBytes(512)).toBe("512 bytes");
-    expect(formatCount(12345)).toBe("12,345");
-    setLocale("de", { persist: false });
-    expect(formatCount(12345)).toBe("12.345");
   });
 
   it("says when, relative to now, in both languages", () => {

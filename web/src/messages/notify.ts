@@ -7,11 +7,6 @@ import { chat } from "../i18n/catalogs/chat.ts";
 import type { Message } from "./types.ts";
 import { voiceExcerpt } from "./voiceMessage.ts";
 
-export type ToastDecision = {
-  show: boolean;
-  dm: boolean;
-};
-
 export function isDmTopic(serverId: string, channelId: string): boolean {
   return serverId === channelId;
 }
@@ -223,14 +218,15 @@ export function conversationPath(
 /**
  * A notification tap comes back through the service worker as a message.
  * Only an address `conversationPath` or `joinRequestsPath` could have
- * produced, or a ring's, is navigated to.
+ * produced, a ring's, or the page of the own requests is navigated to.
  */
 export function isConversationPath(value: unknown): value is string {
   return (
-    typeof value === "string" &&
-    /^\/(?:d\/[^/?#]+(?:\?m=[\w-]+|#ring)?|s\/[^/?#]+\/c\/[^/?#]+(?:\?m=[\w-]+)?(?:#chat|#ring)?|s\/[^/?#]+\/settings#server-settings-beitrittsanfragen)$/.test(
-      value,
-    )
+    value === OWN_REQUESTS_PATH ||
+    (typeof value === "string" &&
+      /^\/(?:d\/[^/?#]+(?:\?m=[\w-]+|#ring)?|s\/[^/?#]+\/c\/[^/?#]+(?:\?m=[\w-]+)?(?:#chat|#ring)?|s\/[^/?#]+\/settings#server-settings-beitrittsanfragen)$/.test(
+        value,
+      ))
   );
 }
 
@@ -322,7 +318,9 @@ export function previewText(
 ): string {
   const trimmed = content.trim().replace(/\s+/g, " ");
   if (trimmed) {
-    return trimmed.length > 140 ? `${trimmed.slice(0, 137)}…` : trimmed;
+    if (trimmed.length <= 140) return trimmed;
+    // Not between the two halves of an emoji.
+    return `${trimmed.slice(0, 137).replace(/[\uD800-\uDBFF]$/, "")}…`;
   }
   if (isGif) return "GIF";
   return translate(chat, hasAttachment ? "notify.file" : "notify.newMessage");
@@ -360,10 +358,9 @@ export function stackOnto(
   open: StackableToast[],
   channelId: string,
   now: number,
-  windowMs = TOAST_STACK_MS,
 ): StackableToast | null {
   const current = open.find((row) => row.channelId === channelId);
   if (!current) return null;
-  if (now - current.at > windowMs) return null;
+  if (now - current.at > TOAST_STACK_MS) return null;
   return current;
 }

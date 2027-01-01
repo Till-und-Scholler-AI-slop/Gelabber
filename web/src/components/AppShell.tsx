@@ -14,7 +14,7 @@ import { useSession } from "../auth/session.ts";
 import { useAccountLocaleBridge } from "../i18n/account.ts";
 import { useJoinNoticeBridge } from "../discover/joinNotices.ts";
 import { useDirectoryBridge } from "../discover/queries.ts";
-import { BookmarkDialogs } from "../bookmarks/BookmarkDialogs.tsx";
+import { ReminderDialog } from "../bookmarks/ReminderDialog.tsx";
 import { useBookmarksBridge } from "../bookmarks/queries.ts";
 import { useReminderNoticeBridge } from "../bookmarks/reminderNotices.ts";
 import { useEventNoticeBridge } from "../events/notices.ts";
@@ -61,6 +61,7 @@ import { VersionGate, VersionNotice } from "./VersionNotice.tsx";
 import "./topNotices.css";
 import { InvitePromptHost } from "./InviteDialog.tsx";
 import { isChromeLongPress } from "./longPress.ts";
+import { JoinDialogHost } from "./JoinServerForm.tsx";
 import { ListingCardHost } from "./ListingCardHost.tsx";
 import { MessageToasts } from "./MessageToasts.tsx";
 import { NotificationSettingsHost } from "./NotificationSettingsDialog.tsx";
@@ -79,7 +80,6 @@ import { ReportHost } from "../reports/ReportDialog.tsx";
 import { useReportBridge } from "../reports/queries.ts";
 import { useScheduledBridge } from "../scheduled/queries.ts";
 import { useRailBridge } from "../servers/rail.ts";
-import { ScheduledDialog } from "../scheduled/ScheduledDialog.tsx";
 
 function AuthenticatedRealtime() {
   useAuthenticatedSubscriptions();
@@ -113,7 +113,12 @@ export function AppShell() {
   const user = useSession((state) => state.user);
   const workspace = useRouterState({
     select: (state) =>
-      state.matches.some((match) => match.routeId === "/workspace"),
+      state.matches.some(
+        (match) =>
+          match.routeId === "/workspace" ||
+          // An unknown address keeps the frame for whoever is signed in.
+          (match.routeId === "/$" && user !== null),
+      ),
   });
   const pathname = useRouterState({
     select: (state) => state.location.pathname,
@@ -204,6 +209,7 @@ export function AppShell() {
         <NotificationSettingsHost key={`notifications-${user.id}`} />
       ) : null}
       {user ? <InvitePromptHost /> : null}
+      {user ? <JoinDialogHost key={`join-${user.id}`} /> : null}
       {user ? <ReportHost key={`report-${user.id}`} /> : null}
       {user ? <ProfileHost key={`profile-${user.id}`} /> : null}
       {user ? <ListingCardHost key={`listing-${user.id}`} /> : null}
@@ -211,8 +217,7 @@ export function AppShell() {
       {user ? <ModerationHost key={`moderation-${user.id}`} /> : null}
       {user ? <ForwardHost key={`forward-${user.id}`} /> : null}
       {user ? <FeedbackDialog key={`feedback-${user.id}`} /> : null}
-      {user ? <ScheduledDialog key={`scheduled-${user.id}`} /> : null}
-      {user ? <BookmarkDialogs key={`bookmarks-${user.id}`} /> : null}
+      {user ? <ReminderDialog key={`reminder-${user.id}`} /> : null}
       {user && workspace ? (
         <UsernamePrompt key={`username-${user.id}`} user={user} />
       ) : null}

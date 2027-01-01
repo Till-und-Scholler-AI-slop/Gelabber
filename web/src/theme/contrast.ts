@@ -2,48 +2,24 @@
 // hint in the Themes area and never switches by itself. "Not now" keeps the
 // hint away in this browser until the system stops asking and asks again.
 
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect } from "react";
 import { create } from "zustand";
 
+import { useMediaQuery } from "../components/useMediaQuery.ts";
+import { readStored, writeStored } from "../lib/storage.ts";
 import { isHighContrast, type ThemeDefinition } from "./model.ts";
 import { builtinTheme } from "./presets.ts";
 
 export const CONTRAST_HINT_KEY = "gelabber.contrastHint.dismissed";
 const QUERY = "(prefers-contrast: more)";
 
-function subscribe(onChange: () => void): () => void {
-  const media = window.matchMedia(QUERY);
-  media.addEventListener("change", onChange);
-  return () => media.removeEventListener("change", onChange);
-}
-
-function useMoreContrast(): boolean {
-  return useSyncExternalStore(
-    subscribe,
-    () => window.matchMedia(QUERY).matches,
-  );
-}
-
-function load(): boolean {
-  try {
-    return localStorage.getItem(CONTRAST_HINT_KEY) !== null;
-  } catch {
-    return false;
-  }
-}
-
 const useDismissed = create<{ dismissed: boolean }>(() => ({
-  dismissed: load(),
+  dismissed: readStored(CONTRAST_HINT_KEY) !== null,
 }));
 
 export function dismissContrastHint(dismissed = true): void {
   useDismissed.setState({ dismissed });
-  try {
-    if (dismissed) localStorage.setItem(CONTRAST_HINT_KEY, "1");
-    else localStorage.removeItem(CONTRAST_HINT_KEY);
-  } catch {
-    /* Lasts as long as the page then. */
-  }
+  writeStored(CONTRAST_HINT_KEY, dismissed ? "1" : null);
 }
 
 /** Runs with the app, not with the hint: the system's setting can go off
@@ -65,7 +41,7 @@ export function useContrastHintReset(): void {
 export function useContrastOffer(
   theme: ThemeDefinition,
 ): ThemeDefinition | null {
-  const more = useMoreContrast();
+  const more = useMediaQuery(QUERY);
   const dismissed = useDismissed((s) => s.dismissed);
   return more && !dismissed && !isHighContrast(theme)
     ? builtinTheme(`high-contrast-${theme.mode}`)

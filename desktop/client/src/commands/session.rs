@@ -1,26 +1,18 @@
 use crate::Client;
+use crate::SessionRetry;
 use crate::http::ApiError;
 use crate::models::User;
 use crate::store::{AccountClosed, OpState, Session, SessionEnd, State};
-use std::time::Duration;
-
-/// Session check retries while the server is unreachable (`session.ts`).
-const SESSION_RETRY: [Duration; 4] = [
-    Duration::from_millis(2_000),
-    Duration::from_millis(5_000),
-    Duration::from_millis(15_000),
-    Duration::from_millis(30_000),
-];
 
 impl Client {
     /// App start: `GET /api/auth/session`, then the workspace when signed
-    /// in. While the server is unreachable it retries like the web
-    /// (2, 5, 15, 30 s). Op key `session`.
+    /// in. While the server is unreachable it retries as
+    /// [`SessionRetry`] says. Op key `session`.
     pub fn restore_session(&self) {
-        self.restore_session_attempt(0);
+        self.restore_session_attempt(SessionRetry::default());
     }
 
-    fn restore_session_attempt(&self, failures: usize) {
+    fn restore_session_attempt(&self, mut retry: SessionRetry) {
         let this = self.clone();
         self.spawn(async move {
             this.write(|s| s.ops.insert("session".into(), OpState::Pending));
@@ -33,13 +25,12 @@ impl Client {
                     this.adopt_session(session.user).await;
                 }
                 Err(error) => {
-                    let failures = failures + 1;
+                    let delay = retry.after(&error);
                     this.write(|s| {
                         s.ops
                             .insert("session".into(), OpState::Failed(error.clone()));
                         s.session_error = Some(error);
                     });
-                    let delay = SESSION_RETRY[failures.min(4) - 1];
                     let weak = this.weak();
                     let timer = this.timer();
                     this.runtime().spawn(async move {
@@ -48,7 +39,7 @@ impl Client {
                         if let Some(client) = Client::from_weak(&weak)
                             && client.with_state(|s| s.session == Session::Unknown)
                         {
-                            client.restore_session_attempt(failures);
+                            client.restore_session_attempt(retry);
                         }
                     });
                 }
@@ -124,6 +115,7 @@ impl Client {
     pub fn logout(&self) {
         let this = self.clone();
         self.spawn(async move {
+            this.send_deletes().await;
             this.stop_typing();
             this.stop_gateway();
             this.write(|s| {
@@ -143,6 +135,7 @@ impl Client {
     /// switch back. Its typing and gateway end, its data goes, and the jar
     /// holds `cookie` from now on; the session is unknown until checked.
     pub fn use_session(&self, cookie: Option<&str>) {
+        self.finish_deletes();
         self.stop_typing();
         self.stop_gateway();
         self.http().clear_session_cookie();
@@ -239,14 +232,6 @@ impl Client {
             if s.me().is_some_and(|me| me.id == user.id) {
                 s.session = Session::Authenticated(Box::new(user));
             }
-        });
-    }
-
-    /// `GET /api/auth/mail` for the login page into `State::mail`.
-    pub fn load_mail_status(&self) {
-        let http = self.http().clone();
-        self.run("mail", async move { http.mail_status().await }, |s, m| {
-            s.mail = Some(m)
         });
     }
 

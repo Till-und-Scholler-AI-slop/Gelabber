@@ -6,7 +6,7 @@ use egui::{Rect, pos2, vec2};
 use egui_kittest::kittest::{By, NodeT, Queryable};
 use gelabber_i18n::{chat, members, settings, shell, voice, voice_settings};
 
-use crate::app::testkit::{ALLGEMEIN, FakeApi, HOME, launcher, wait_until_idle, workspace};
+use crate::app::testkit::{ALLGEMEIN, FakeApi, HOME, click, launcher, wait_until_idle, workspace};
 use crate::platform::paths::testing::TempConfig;
 use crate::screens::layout;
 use crate::setup::Launcher;
@@ -22,7 +22,7 @@ fn chat_route() -> String {
 /// The app at `route` with the text size `scale` stored, in a window `w`
 /// × `h` pixels.
 fn app(route: &str, scale: &str, w: f32, h: f32) -> (FakeApi, H) {
-    let path = crate::screens::settings::prefs::config_file("settings.json").expect("config");
+    let path = crate::platform::paths::file("settings.json").expect("config");
     std::fs::create_dir_all(path.parent().expect("folder")).expect("folder");
     std::fs::write(path, format!(r#"{{"uiScale": "{scale}"}}"#)).expect("settings");
     let api = FakeApi::start(true, |m, p, _| workspace(m, p));
@@ -95,7 +95,8 @@ fn close(a: f32, b: f32) -> bool {
 /// At 200 % a window 1280 pixels wide is drawn 640 points wide: the
 /// channel list folds to the rail (up to 800) and the member list leaves
 /// the page its room (up to 1130). Their buttons open them for now, one at
-/// a time; a wider window brings back what the user chose.
+/// a time, the member list in the page's place with the way back; a wider
+/// window brings back what the user chose.
 #[test]
 fn a_narrow_window_gives_the_page_the_side_columns_room() {
     let _config = TempConfig::new("narrow-columns");
@@ -114,18 +115,22 @@ fn a_narrow_window_gives_the_page_the_side_columns_room() {
     assert!(!shown(&h, "musik"));
     assert!(!shown(&h, &owner));
 
-    // The member list shows over the page, which keeps its width.
     h.get_by_label(chat::header_members_show()).click();
-    h.run_steps(4);
+    wait_until_idle(&mut h);
     assert!(shown(&h, &owner));
-    assert!(close(
-        rect(&h, chat::header_members_hide()).right(),
-        640.0 - 12.0
-    ));
-
-    // The channel list takes its place.
-    h.get_by_label(shell::channel_list_toggle()).click();
+    assert!(!shown(&h, chat::header_members_hide()));
+    let back = rect(&h, "Zurück");
+    let texts = crate::app::testkit::painted_texts(&h);
+    let mut titles = texts.iter().filter(|(t, _)| t == members::panel_title());
+    let title = titles.next().expect("the list's title").1;
+    assert!(back.right() < title.left(), "{back:?} {title:?}");
+    click(&mut h, "Zurück");
     h.run_steps(4);
+    wait_until_idle(&mut h);
+    assert!(!shown(&h, &owner));
+
+    h.get_by_label(shell::channel_list_toggle()).click();
+    wait_until_idle(&mut h);
     assert!(shown(&h, "musik"));
     assert!(!shown(&h, &owner));
 
@@ -155,8 +160,15 @@ fn the_smallest_window_keeps_the_chat_controls_whole() {
         .iter()
         .filter(|(_, r)| r.top() < layout::HEADER_HEIGHT)
         .collect();
-    // The channel list's button, search, pins, details, bell, members.
-    assert!(header.len() >= 6, "{header:?}");
+    let named = |name: &str| header.iter().any(|(label, _)| label == name);
+    for name in [
+        shell::channel_list_toggle(),
+        "allgemein",
+        "Suche",
+        chat::header_members_show(),
+    ] {
+        assert!(named(name), "{name}: {header:?}");
+    }
     for (i, (a, ra)) in header.iter().enumerate() {
         for (b, rb) in &header[i + 1..] {
             let overlap = ra.intersect(*rb);
@@ -172,7 +184,7 @@ fn the_smallest_window_keeps_the_chat_controls_whole() {
     assert!(shown(&h, "Leute einladen"));
 }
 
-/// Settings at 320 points: the cards stack, every control stays in the
+/// Settings at 320 points: every control stays in the
 /// window.
 #[test]
 fn the_smallest_window_keeps_the_settings_controls_whole() {
@@ -184,55 +196,55 @@ fn the_smallest_window_keeps_the_settings_controls_whole() {
     for (label, r) in &all {
         assert!(r.right() <= 320.0 + 0.5, "{label} {r:?} is cut off");
     }
-    // The density's chips take a second line, and the next row starts under
-    // it (GEL-236).
+    // The three steps of the density do not fit side by side: a list, under
+    // its name, and the next row starts under it (GEL-236).
     let control = |name: &str| {
         let found = all.iter().find(|(label, _)| label.starts_with(name));
         found.unwrap_or_else(|| panic!("{name} in {all:?}")).1
     };
-    let first = control(settings::appearance_density_compact());
-    let last = control(settings::appearance_density_spacious());
+    let list = control(settings::appearance_density());
     let next = control(settings::appearance_participant_names());
-    assert!(first.bottom() < last.top(), "{first:?} {last:?}");
-    assert!(last.bottom() < next.top(), "{last:?} {next:?}");
+    assert!(list.width() > 180.0, "{list:?}");
+    assert!(list.bottom() < next.top(), "{list:?} {next:?}");
 }
 
-/// A voice channel at 320 points: the buttons beside "Beitreten" go under
-/// it.
+/// A voice channel at 320 points: "Beitreten" and the buttons beside it fit
+/// in the window, apart from each other.
 #[test]
 fn the_smallest_window_keeps_the_voice_buttons_whole() {
     let _config = TempConfig::new("narrow-voice");
     let route = format!("/s/{HOME}/c/{WOHNZIMMER}");
     let (_api, h) = app(&route, "200", 480.0, 1200.0);
     assert!(close(width(&h), 320.0));
+    let mut left = 0.0;
     for label in [
-        voice::room_test_microphone(),
+        voice::room_join(),
+        voice::controls_mute(),
         voice_settings::quick_call_settings(),
     ] {
         let r = rect(&h, label);
+        assert!(r.left() >= left, "{label} {r:?} overlaps the one before");
         assert!(r.right() <= 320.0, "{label} {r:?} is cut off");
+        left = r.right();
     }
 }
 
-/// Server settings at 640 points: the anchor row scrolls to the link the
-/// keyboard reaches.
+/// Server settings at 640 × 400 points: the list of pages is higher than the
+/// window and scrolls to the link the keyboard reaches.
 #[test]
-fn the_anchor_row_brings_a_link_into_view() {
-    let _config = TempConfig::new("narrow-anchors");
+fn the_page_list_brings_a_link_into_view() {
+    let _config = TempConfig::new("narrow-page-list");
     let (_api, mut h) = app(&format!("/s/{HOME}/settings"), "200", 1280.0, 800.0);
-    let last = h
-        .query_all(By::new().role(Role::Link))
-        .map(|n| {
-            (
-                n.accesskit_node().label().unwrap_or_default(),
-                bounds(&h, &n),
-            )
-        })
-        .max_by(|a, b| a.1.right().total_cmp(&b.1.right()))
-        .expect("anchors");
-    assert!(last.1.right() > 640.0, "the row fits: {last:?}");
-    h.get_by_label(&last.0).focus();
+    let height = h.ctx.content_rect().height();
+    let last = gelabber_i18n::server_settings::page_handover();
+    let link = |h: &H| bounds(h, &h.get_by_role_and_label(Role::Link, last));
+    assert!(link(&h).bottom() > height, "the list fits: {:?}", link(&h));
+    h.get_by_role_and_label(Role::Link, last).focus();
     h.run_steps(4);
-    let r = rect(&h, &last.0);
-    assert!(r.right() <= 640.0, "{} {r:?} is out of view", last.0);
+    wait_until_idle(&mut h);
+    let r = link(&h);
+    assert!(
+        r.top() > 0.0 && r.bottom() <= height,
+        "{r:?} is out of view"
+    );
 }

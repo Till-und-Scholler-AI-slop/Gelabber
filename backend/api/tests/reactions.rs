@@ -1,5 +1,5 @@
 //! Idempotency, permission loss and reaction/edit/delete serialization.
-use crate::common;
+use crate::common::{self, create_server, post_message as said, registered, text_channel_id};
 use axum::http::{Method, StatusCode};
 use common::Client;
 use gelabber_api::{AppState, Config};
@@ -46,24 +46,9 @@ async fn users(pool: &PgPool, offline: bool) -> (Client, Client) {
     (a, b)
 }
 async fn channel(a: &mut Client, b: &mut Client) -> (String, String) {
-    let server = a
-        .send(
-            Method::POST,
-            "/api/servers",
-            Some(json!({"name":"Reactions"})),
-        )
-        .await;
-    assert_eq!(server.status, StatusCode::CREATED);
-    let id = server.body["id"].as_str().unwrap().to_owned();
-    let text = server.body["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|v| v["kind"] == "text")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let server = create_server(a, "Reactions").await;
+    let id = server["id"].as_str().unwrap().to_owned();
+    let text = text_channel_id(&server);
     let invite = a
         .send(
             Method::POST,
@@ -86,17 +71,6 @@ async fn channel(a: &mut Client, b: &mut Client) -> (String, String) {
     );
     (id, text)
 }
-async fn message(a: &mut Client, channel: &str) -> Value {
-    let res = a
-        .send(
-            Method::POST,
-            &format!("/api/channels/{channel}/messages"),
-            Some(json!({"content":"original"})),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED);
-    res.body
-}
 fn path(m: &Value, emoji: &str) -> String {
     // Percent-encode UTF-8, including selectors and ZWJ, as the web client does.
     let encoded = emoji
@@ -117,11 +91,11 @@ fn same_session(pool: &PgPool, original: &Client) -> Client {
     client
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn idempotent_canonical_votes_preserve_content_and_edit_time(pool: PgPool) {
     let (mut a, mut b) = users(&pool, true).await;
     let (_, ch) = channel(&mut a, &mut b).await;
-    let m = message(&mut a, &ch).await;
+    let m = said(&mut a, &ch, "original").await;
     let read = b
         .send(
             Method::PUT,
@@ -198,11 +172,11 @@ async fn idempotent_canonical_votes_preserve_content_and_edit_time(pool: PgPool)
     assert_eq!(changes.last().unwrap().1, removed.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn removal_requires_read_but_does_not_require_write(pool: PgPool) {
     let (mut a, mut b) = users(&pool, false).await;
     let (server, ch) = channel(&mut a, &mut b).await;
-    let m = message(&mut a, &ch).await;
+    let m = said(&mut a, &ch, "original").await;
     assert_eq!(
         b.send(Method::PUT, &path(&m, "😀"), None).await.status,
         StatusCode::OK
@@ -242,11 +216,11 @@ async fn removal_requires_read_but_does_not_require_write(pool: PgPool) {
 
 /// GEL-329: reacting follows `add_reactions`, not `send_messages`, so a
 /// member who may not write still reacts.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn reacting_needs_add_reactions_and_not_send_messages(pool: PgPool) {
     let (mut a, mut b) = users(&pool, false).await;
     let (server, ch) = channel(&mut a, &mut b).await;
-    let m = message(&mut a, &ch).await;
+    let m = said(&mut a, &ch, "original").await;
     let base = async |a: &mut Client, flags: Value| {
         let res = a
             .send(
@@ -294,7 +268,7 @@ async fn reacting_needs_add_reactions_and_not_send_messages(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn dm_votes_are_private_and_invalid_sequences_are_rejected(pool: PgPool) {
     let (mut a, mut b) = users(&pool, false).await;
     a.befriend(b.user_id()).await;
@@ -307,7 +281,7 @@ async fn dm_votes_are_private_and_invalid_sequences_are_rejected(pool: PgPool) {
         .await;
     assert_eq!(dm.status, StatusCode::CREATED);
     let ch = dm.body["id"].as_str().unwrap();
-    let m = message(&mut a, ch).await;
+    let m = said(&mut a, ch, "original").await;
     let reacted = b.send(Method::PUT, &path(&m, "👩‍💻"), None).await;
     assert_eq!(reacted.status, StatusCode::OK);
     let mut other = offline_client(pool.clone());
@@ -352,11 +326,11 @@ async fn dm_votes_are_private_and_invalid_sequences_are_rejected(pool: PgPool) {
     assert_eq!(count, 0);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn simultaneous_votes_edits_and_delete_keep_canonical_revisions(pool: PgPool) {
     let (mut a, mut b) = users(&pool, false).await;
     let (_, ch) = channel(&mut a, &mut b).await;
-    let m = message(&mut a, &ch).await;
+    let m = said(&mut a, &ch, "original").await;
     let mut duplicate = same_session(&pool, &b);
     let heart = path(&m, "❤️");
     let thumb = path(&m, "👍");
@@ -417,11 +391,11 @@ async fn simultaneous_votes_edits_and_delete_keep_canonical_revisions(pool: PgPo
     assert_eq!(count, 0);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn in_flight_reaction_rechecks_membership_after_the_writer_lock(pool: PgPool) {
     let (mut a, mut b) = users(&pool, false).await;
     let (server, ch) = channel(&mut a, &mut b).await;
-    let m = message(&mut a, &ch).await;
+    let m = said(&mut a, &ch, "original").await;
     let server: Uuid = server.parse().unwrap();
     let member: Uuid = b.user_id().parse().unwrap();
     let mut removal = pool.begin().await.unwrap();
@@ -457,11 +431,11 @@ async fn in_flight_reaction_rechecks_membership_after_the_writer_lock(pool: PgPo
     assert_eq!(count, 0);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn concurrent_new_emojis_cannot_exceed_twenty_and_existing_votes_still_work(pool: PgPool) {
     let (mut a, mut b) = users(&pool, true).await;
     let (_, ch) = channel(&mut a, &mut b).await;
-    let m = message(&mut a, &ch).await;
+    let m = said(&mut a, &ch, "original").await;
     let emojis = [
         "😀", "😃", "😄", "😁", "😆", "😅", "😂", "🤣", "😊", "😇", "🙂", "🙃", "😉", "😌", "🥰",
         "😗", "😙", "😚", "😋",
@@ -501,11 +475,11 @@ async fn concurrent_new_emojis_cannot_exceed_twenty_and_existing_votes_still_wor
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_vote_that_changes_nothing_still_returns_the_previews(pool: PgPool) {
     let (mut a, mut b) = users(&pool, true).await;
     let (_, ch) = channel(&mut a, &mut b).await;
-    let m = message(&mut a, &ch).await;
+    let m = said(&mut a, &ch, "original").await;
     sqlx::query(
         "WITH p AS (INSERT INTO link_previews (url_hash, url, status, title) \
          VALUES (sha256('https://example.org/'), 'https://example.org/', 'ok', 'Beispiel') RETURNING id) \
@@ -545,7 +519,7 @@ fn of(m: &Value, emoji: &str, user: &str) -> String {
 /// GEL-149: `manage_messages` takes one member's reaction or every reaction
 /// of one emoji off a message; everyone else gets `403`. Each removal goes
 /// out as an edit event and into the audit log.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn moderators_remove_one_members_reaction_or_all_of_one_emoji(pool: PgPool) {
     // Offline: no gateway drains the outbox before it is read below.
     let (mut a, mut b) = users(&pool, true).await;
@@ -554,8 +528,8 @@ async fn moderators_remove_one_members_reaction_or_all_of_one_emoji(pool: PgPool
     c.bootstrap().await;
     let registered = c.register("c@test.invalid", "test-pass-123", "Cleo").await;
     assert_eq!(registered.status, StatusCode::CREATED);
-    crate::server_audit::join(&mut a, &mut c, &server).await;
-    let m = message(&mut a, &ch).await;
+    common::join(&mut a, &mut c, &server).await;
+    let m = said(&mut a, &ch, "original").await;
     for (client, emoji) in [(&mut b, "😀"), (&mut c, "😀")] {
         let res = client.send(Method::PUT, &path(&m, emoji), None).await;
         assert_eq!(res.status, StatusCode::OK, "{}", res.body);
@@ -629,7 +603,7 @@ async fn moderators_remove_one_members_reaction_or_all_of_one_emoji(pool: PgPool
 }
 
 /// GEL-149: in a DM nobody takes away someone else's reaction.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn nobody_removes_someone_elses_reaction_in_a_dm(pool: PgPool) {
     let (mut a, mut b) = users(&pool, false).await;
     a.befriend(b.user_id()).await;
@@ -641,7 +615,7 @@ async fn nobody_removes_someone_elses_reaction_in_a_dm(pool: PgPool) {
         )
         .await;
     assert_eq!(dm.status, StatusCode::CREATED);
-    let m = message(&mut a, dm.body["id"].as_str().unwrap()).await;
+    let m = said(&mut a, dm.body["id"].as_str().unwrap(), "original").await;
     let reacted = b.send(Method::PUT, &path(&m, "😀"), None).await;
     assert_eq!(reacted.status, StatusCode::OK);
     let bob = b.user_id().to_owned();
@@ -682,15 +656,11 @@ async fn notices(pool: PgPool) -> Notices {
         ("b@test.invalid", "Bob"),
         ("c@test.invalid", "Cara"),
     ] {
-        let mut client = Client::from_state(state.clone());
-        client.bootstrap().await;
-        let res = client.register(email, "test-pass-123", name).await;
-        assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-        clients.push(client);
+        clients.push(registered(&state, email, name).await);
     }
     let [mut ada, mut bob, mut cara] = clients.try_into().ok().unwrap();
     let (server, channel) = channel(&mut ada, &mut bob).await;
-    crate::server_audit::join(&mut ada, &mut cara, &server).await;
+    common::join(&mut ada, &mut cara, &server).await;
     ada.befriend(bob.user_id()).await;
     let dm = ada
         .send(
@@ -712,18 +682,6 @@ async fn notices(pool: PgPool) -> Notices {
         dm: dm.body["id"].as_str().unwrap().to_owned(),
         ws,
     }
-}
-
-async fn said(client: &mut Client, channel: &str, text: &str) -> Value {
-    let res = client
-        .send(
-            Method::POST,
-            &format!("/api/channels/{channel}/messages"),
-            Some(json!({"content": text})),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    res.body
 }
 
 async fn react(client: &mut Client, m: &Value, emoji: &str) {
@@ -774,7 +732,7 @@ fn timeless(mut notice: Value) -> Value {
 /// By default a reaction in a DM reaches its author, once it is added by
 /// someone else; taking it back or reacting to one's own message says
 /// nothing.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_reaction_in_a_dm_reaches_its_author(pool: PgPool) {
     let mut n = notices(pool).await;
     let dm = n.dm.clone();
@@ -808,7 +766,7 @@ async fn a_reaction_in_a_dm_reaches_its_author(pool: PgPool) {
 
 /// In a server channel only "all" reaches the author, and "off" silences a
 /// DM too.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_authors_setting_decides_where_reactions_reach_them(pool: PgPool) {
     let mut n = notices(pool).await;
     let (server, channel, dm) = (n.server.clone(), n.channel.clone(), n.dm.clone());
@@ -834,7 +792,7 @@ async fn the_authors_setting_decides_where_reactions_reach_them(pool: PgPool) {
 
 /// Nothing from someone Ada blocks, and they do not count among the
 /// others; nothing where she muted the channel.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_blocked_reactor_or_a_muted_channel_tells_nothing(pool: PgPool) {
     let mut n = notices(pool).await;
     let channel = n.channel.clone();
@@ -872,7 +830,7 @@ async fn a_blocked_reactor_or_a_muted_channel_tells_nothing(pool: PgPool) {
 
 /// A message's author hears of its reactions at most once per window; the
 /// next notice counts everyone who reacted in between, but not the author.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn reactions_within_the_window_are_told_together(pool: PgPool) {
     let mut n = notices(pool).await;
     let channel = n.channel.clone();
@@ -898,7 +856,7 @@ async fn reactions_within_the_window_are_told_together(pool: PgPool) {
 
 /// `reactions` is "dms" until changed; a `PUT` without it, as the web client
 /// sends to change another switch, keeps it.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_reaction_setting_outlives_a_put_without_it(pool: PgPool) {
     let (mut a, _) = users(&pool, true).await;
     let read = a.send(Method::GET, "/api/notification-privacy", None).await;

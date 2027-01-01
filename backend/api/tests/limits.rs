@@ -1,63 +1,29 @@
 //! Server-side rate limits and upload quotas (issue #16).
 
-use crate::common;
+use crate::common::{self, text_channel_id};
 
-use std::collections::HashMap;
+use std::time::Duration;
 
 use axum::http::header::RETRY_AFTER;
 use axum::http::{Method, StatusCode};
-use gelabber_api::{AppState, Config};
+use gelabber_api::AppState;
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use uuid::Uuid;
 
 use common::Client;
 
+/// A state without a Redis server to reach.
 fn state_with(pool: PgPool, extra: &[(&str, &str)]) -> AppState {
-    let extra: HashMap<String, String> = extra
-        .iter()
-        .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-        .collect();
-    let config = Config::from_source(|key| {
-        if let Some(value) = extra.get(key) {
-            return Some(value.clone());
-        }
-        match key {
-            "API_ALLOW_MEMORY_STORE" => Some("true".to_owned()),
-            "DATABASE_URL" => Some("postgres://unused:unused@127.0.0.1:1/unused".to_owned()),
-            "REDIS_URL" => Some("redis://127.0.0.1:1".to_owned()),
-            "API_SESSION_TTL_HOURS" => Some("2".to_owned()),
-            _ => None,
-        }
-    })
-    .expect("test config");
-    AppState::with_pool(&config, pool).expect("state")
+    let redis = ("REDIS_URL", "redis://127.0.0.1:1");
+    common::state_with(pool, &[&[redis], extra].concat())
 }
 
 async fn create_server(client: &mut Client) -> Value {
-    let res = client
-        .send(
-            Method::POST,
-            "/api/servers",
-            Some(json!({ "name": "Team" })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    res.body
+    common::create_server(client, "Team").await
 }
 
-fn text_channel_id(server: &Value) -> String {
-    server["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|ch| ch["kind"] == "text")
-        .expect("text channel")["id"]
-        .as_str()
-        .unwrap()
-        .to_owned()
-}
-
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn auth_rate_limit_returns_429_with_code_and_retry_after(pool: PgPool) {
     let mut client = Client::from_state(state_with(pool, &[("API_RATE_AUTH_PER_MIN", "2")]));
     client.bootstrap().await;
@@ -94,7 +60,7 @@ async fn auth_rate_limit_returns_429_with_code_and_retry_after(pool: PgPool) {
 
 /// Another site can make a visitor's browser post to the API, but the CSRF
 /// check refuses it; it must not use up the visitor's sign-in window first.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn cross_site_posts_do_not_count_against_the_auth_window(pool: PgPool) {
     let state = state_with(pool, &[("API_RATE_AUTH_PER_MIN", "2")]);
     let mut stranger = Client::from_state(state.clone());
@@ -124,7 +90,7 @@ async fn cross_site_posts_do_not_count_against_the_auth_window(pool: PgPool) {
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn message_rate_limit_clears_without_a_hang(pool: PgPool) {
     let mut client = Client::from_state(state_with(pool, &[("API_RATE_MSG_PER_MIN", "1")]));
     client.bootstrap().await;
@@ -162,7 +128,7 @@ async fn message_rate_limit_clears_without_a_hang(pool: PgPool) {
     assert!(denied.body.get("scope").is_none(), "{}", denied.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn daily_upload_quota_is_server_side(pool: PgPool) {
     let mut client = Client::from_state(state_with(
         pool,
@@ -209,7 +175,7 @@ async fn daily_upload_quota_is_server_side(pool: PgPool) {
     assert_eq!(denied.body["error"], "quota_exceeded");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn avatar_uploads_count_against_the_upload_rate(pool: PgPool) {
     let mut client = Client::from_state(state_with(pool, &[("API_RATE_UPLOAD_PER_HOUR", "2")]));
     client.bootstrap().await;
@@ -238,7 +204,7 @@ async fn avatar_uploads_count_against_the_upload_rate(pool: PgPool) {
 
 /// A member's picture and banner in a server (GEL-94) share the window of
 /// the account's.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn server_profile_uploads_count_against_the_upload_rate(pool: PgPool) {
     let mut client = Client::from_state(state_with(pool, &[("API_RATE_UPLOAD_PER_HOUR", "2")]));
     client.bootstrap().await;
@@ -267,7 +233,7 @@ async fn server_profile_uploads_count_against_the_upload_rate(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn attachment_uploads_name_the_upload_limit(pool: PgPool) {
     let mut client = Client::from_state(state_with(pool, &[("API_RATE_UPLOAD_PER_HOUR", "1")]));
     client.bootstrap().await;
@@ -312,7 +278,7 @@ async fn upload_quota(client: &mut Client) -> Value {
     res.body
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn upload_quota_counts_todays_bytes_until_utc_midnight(pool: PgPool) {
     let mut client = Client::from_state(state_with(
         pool,
@@ -352,7 +318,7 @@ async fn upload_quota_counts_todays_bytes_until_utc_midnight(pool: PgPool) {
     assert_eq!(after["limit"], 100, "{after}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn upload_quota_without_a_daily_limit_has_none(pool: PgPool) {
     let mut client =
         Client::from_state(state_with(pool, &[("API_UPLOAD_QUOTA_BYTES_PER_DAY", "0")]));
@@ -367,7 +333,7 @@ async fn upload_quota_without_a_daily_limit_has_none(pool: PgPool) {
     assert!(quota["limit"].is_null(), "{quota}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn avatar_and_banner_bytes_count_against_the_daily_quota(pool: PgPool) {
     let png = gelabber_api::image_size::fixtures::png(64, 64);
     let size = png.len() as i64;
@@ -438,7 +404,7 @@ fn made_up_session() -> String {
     gelabber_api::token::generate()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_account_shares_its_windows_across_sessions(pool: PgPool) {
     let state = state_with(pool, &[("API_RATE_MSG_PER_MIN", "1")]);
     let mut first = Client::from_state(state.clone());
@@ -477,7 +443,7 @@ async fn an_account_shares_its_windows_across_sessions(pool: PgPool) {
     assert_eq!(denied.body["error"], "rate_limited");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn made_up_session_cookies_share_the_address_window(pool: PgPool) {
     let state = state_with(pool, &[("API_RATE_API_PER_MIN", "2")]);
     let mut anon = Client::from_state(state.clone());
@@ -513,7 +479,7 @@ async fn made_up_session_cookies_share_the_address_window(pool: PgPool) {
     create_server(&mut ada).await;
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_revoked_session_counts_against_the_address(pool: PgPool) {
     let state = state_with(pool, &[("API_RATE_API_PER_MIN", "2")]);
     let mut ada = Client::from_state(state.clone());
@@ -548,7 +514,7 @@ async fn a_revoked_session_counts_against_the_address(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_refused_request_costs_no_session_lookup(pool: PgPool) {
     let state = state_with(pool.clone(), &[("API_RATE_API_PER_MIN", "1")]);
     let mut ada = Client::from_state(state);
@@ -575,4 +541,49 @@ async fn a_refused_request_costs_no_session_lookup(pool: PgPool) {
         "{}",
         denied.body
     );
+}
+
+/// New groups and bulk reads each have a limit of their own per account: the
+/// last one allowed passes, the next is refused until the window ends, and
+/// nobody else's allowance shrinks.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn group_changes_and_bulk_reads_are_limited_per_account(pool: PgPool) {
+    let state = state_with(pool, &[]);
+    let mut ada = Client::from_state(state.clone());
+    let mut bob = Client::from_state(state.clone());
+    for (client, email) in [(&mut ada, "ada@example.com"), (&mut bob, "bob@example.com")] {
+        client.bootstrap().await;
+        let res = client.register(email, "test-pass-123", "Someone").await;
+        assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    }
+    let group = json!({ "user_ids": [Uuid::new_v4(), Uuid::new_v4()] });
+    for (bucket, max, window, method, path, body) in [
+        ("group", 20, 3600, Method::POST, "/api/dms/groups", group),
+        (
+            "read_bulk",
+            20,
+            60,
+            Method::PUT,
+            "/api/messages/read-all",
+            json!({}),
+        ),
+    ] {
+        for _ in 1..max {
+            state
+                .limiter
+                .hit(bucket, ada.user_id(), max, Duration::from_secs(window))
+                .unwrap();
+        }
+        let res = ada.send(method.clone(), path, Some(body.clone())).await;
+        assert_ne!(res.status, StatusCode::TOO_MANY_REQUESTS, "{bucket}");
+        let res = ada.send(method.clone(), path, Some(body.clone())).await;
+        assert_eq!(res.status, StatusCode::TOO_MANY_REQUESTS, "{bucket}");
+        assert_eq!(res.body["error"], "rate_limited");
+        let left = res.body["retry_after"].as_u64().unwrap();
+        assert!((window - 30..=window).contains(&left), "{bucket}: {left}");
+        let res = bob.send(method, path, Some(body)).await;
+        assert_ne!(res.status, StatusCode::TOO_MANY_REQUESTS, "{bucket}");
+        let counted = format!("gelabber_rate_limited_total{{bucket=\"{bucket}\"}} 1");
+        assert!(state.metrics.render().contains(&counted), "{counted}");
+    }
 }

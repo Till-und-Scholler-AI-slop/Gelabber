@@ -1,6 +1,14 @@
 // Polls and the line at their end in the message list (GEL-90).
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
@@ -13,7 +21,6 @@ vi.mock("../api/client.ts", async (importOriginal) => ({
 }));
 
 import { ApiError } from "../api/client.ts";
-import { useSession } from "../auth/store.ts";
 import { useMessages } from "../messages/queries.ts";
 import type { Message, Poll } from "../messages/types.ts";
 import { useConfirm } from "./confirm.ts";
@@ -21,6 +28,7 @@ import { JumpTo } from "./messagePaneContext.ts";
 import { MessageRow } from "./MessageRow.tsx";
 import { clearToasts, useToasts } from "./toasts.ts";
 import "./chat.css";
+import { signIn } from "../auth/session.testing.ts";
 
 const HOUR = 3_600_000;
 const QUESTION = "**Pizza** oder <@u1> :pizza: https://a.example?";
@@ -134,19 +142,7 @@ beforeEach(() => {
       ? { messages: [stored], has_more: false }
       : answer(path, init?.method ?? "GET"),
   );
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "u1",
-      email: "ada@example.com",
-      name: "Ada",
-      username: "ada",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("u1", "Ada");
 });
 afterEach(() => useConfirm.setState({ pending: null }));
 
@@ -164,9 +160,8 @@ describe("a poll", () => {
       "[x] Nein, 3 Stimmen, 75 %",
       "*Egal*, 0 Stimmen, 0 %",
     ]);
-    expect(shownText()).toContain("Wähle eine Antwort");
     expect(shownText()).toContain(
-      "4 Personen haben abgestimmt · Noch 3 Stunden",
+      "Noch 3 Stunden, 4 Personen haben abgestimmt",
     );
     // It is mine, but nothing of it can be edited.
     await userEvent.click(row, { button: "right", position: { x: 4, y: 4 } });
@@ -179,6 +174,18 @@ describe("a poll", () => {
     ).toBeNull();
   });
 
+  it("draws only the bar of the own vote in the accent", async () => {
+    document.documentElement.style.setProperty("--lr-accent", "rgb(255 0 0)");
+    document.documentElement.style.setProperty("--lr-text", "rgb(255 255 255)");
+    onTestFinished(() => document.documentElement.removeAttribute("style"));
+    await show(message({ poll: poll([1, 3, 0], 4, { mine: [0] }) }));
+    const [own, other] = [...document.querySelectorAll(".lr-poll-bar")].map(
+      (bar) => getComputedStyle(bar).backgroundColor,
+    );
+    expect(own).toBe("color(srgb 1 0 0 / 0.3)");
+    expect(other).toBe("color(srgb 1 1 1 / 0.12)");
+  });
+
   it("shows once it ended who won, all of a tie, or that nobody voted", async () => {
     const ended = { ended_at: "2026-11-28T18:00:00Z" };
     const won = await show(message({ poll: poll([1, 3, 0], 4, ended) }));
@@ -187,8 +194,7 @@ describe("a poll", () => {
       "Nein, 3 Stimmen, 75 %, Gewonnen",
       "*Egal*, 0 Stimmen, 0 %",
     ]);
-    expect(shownText()).toContain("4 Personen haben abgestimmt · Beendet");
-    expect(shownText()).not.toContain("Wähle eine Antwort");
+    expect(shownText()).toContain("Beendet, 4 Personen haben abgestimmt");
     (answerButton(/^Ja/).element() as HTMLElement).click();
     expect(calls()).toEqual([]);
     await won.unmount();
@@ -242,7 +248,7 @@ describe("a poll", () => {
     await answerButton(/^Nein/).click();
     await vi.waitFor(() =>
       expect(useToasts.getState().toasts.map((toast) => toast.message)).toEqual(
-        ["Deine Stimme wurde nicht gespeichert. Diese Umfrage ist beendet."],
+        ["Stimme nicht gespeichert. Diese Umfrage ist beendet."],
       ),
     );
     expect(calls().at(-1)).toBe("DELETE /messages/m1/poll/votes/1");
@@ -296,6 +302,16 @@ describe("a poll", () => {
     await expect.element(dialog.getByText("Cara")).toBeVisible();
     await userEvent.keyboard("{Escape}");
     await expect.element(count).toHaveFocus();
+  });
+
+  it("says that a broken list of voters could not be loaded, not that nobody voted", async () => {
+    answer = (path) => (path === "/users/me/blocks" ? [] : {});
+    await show(message({ poll: poll([2, 0], 2) }));
+    await page.getByRole("button", { name: /Stimmen für „Ja“$/ }).click();
+    const dialog = page.getByRole("dialog", { name: "Stimmen für „Ja“" });
+    await expect
+      .element(dialog.getByRole("button", { name: "Erneut versuchen" }))
+      .toBeVisible();
   });
 
   it("is ended by its author or a moderator, who is asked first, and leaves the keyboard on the message", async () => {

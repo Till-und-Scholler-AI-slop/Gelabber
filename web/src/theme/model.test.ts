@@ -345,6 +345,38 @@ describe("derived interface colours", () => {
     },
   );
 
+  it.each(BUILTIN_THEMES.map((theme) => [theme.name, theme] as const))(
+    "%s: what floats has an edge of its own, a band that shows and text that reads",
+    (_, theme) => {
+      const high = isHighContrast(theme);
+      for (const { key } of SATURATIONS) {
+        const of = themeVariables(fadeTheme(theme, key), key);
+        const float = of["--lr-float"],
+          band = of["--lr-float-band"],
+          edge = of["--lr-float-edge"];
+        expect(contrast(band, float)).toBeGreaterThanOrEqual(1.12);
+        expect(contrast(edge, float)).toBeGreaterThanOrEqual(high ? 4.5 : 1.7);
+        expect(contrast(edge, float)).toBeGreaterThanOrEqual(
+          contrast(of["--lr-border"], float),
+        );
+        for (const name of [
+          "--lr-text",
+          "--lr-float-muted",
+          "--lr-float-subtle",
+          "--lr-float-accent-text",
+          "--lr-float-danger",
+          "--lr-float-online-text",
+          "--lr-float-warning",
+        ])
+          for (const on of [float, band])
+            expect(
+              contrast(of[name], on),
+              `${name} on ${on}`,
+            ).toBeGreaterThanOrEqual(high ? 7 : 4.5);
+      }
+    },
+  );
+
   it.each(["high-contrast-light", "high-contrast-dark"])(
     "%s has text at 7:1 and borders at 4.5:1 on every surface",
     (id) => {
@@ -506,17 +538,6 @@ describe("derived interface colours", () => {
     expect(variables["--lr-focus"]).toBe(variables["--lr-accent-text"]);
     for (const theme of BUILTIN_THEMES)
       expect(fixContrast(theme).colors.accent).toBe(theme.colors.accent);
-  });
-
-  it("emits one radius scale per style and maps Tailwind onto it", () => {
-    const radius = (style: "clear" | "soft" | "terminal") =>
-      themeVariables({ ...BUILTIN_THEMES[0], style });
-    expect(radius("clear")["--lr-radius-md"]).toBe("7px");
-    expect(radius("soft")["--lr-radius-xl"]).toBe("20px");
-    expect(radius("terminal")["--lr-radius-lg"]).toBe("2px");
-    expect(radius("clear")["--radius-2xl"]).toBe("var(--lr-radius-xl)");
-    expect(radius("clear")["--radius-xl"]).toBe("var(--lr-radius-md)");
-    expect(radius("clear")["--radius-lg"]).toBe("var(--lr-radius-sm)");
   });
 
   it("gives every tile token and the backdrop per mode", () => {

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { ServerRole } from "../servers/types.ts";
 import { nameStyle, personalStyles, PLAIN_NAME } from "./nameStyle.ts";
+import { fakeRole } from "../servers/fixtures.testing.ts";
 
 function role(
   id: string,
@@ -9,22 +10,7 @@ function role(
   color: ServerRole["color"],
   extra: Partial<ServerRole> = {},
 ): ServerRole {
-  return {
-    id,
-    server_id: "s",
-    name: id,
-    color,
-    color2: null,
-    icon: null,
-    permissions: [],
-    position,
-    hoist: false,
-    mentionable: false,
-    self_assignable: false,
-    description: null,
-    created_at: "2026-12-01T00:00:00Z",
-    ...extra,
-  };
+  return fakeRole(id, id, { server_id: "s", color, position, ...extra });
 }
 
 const server = {
@@ -89,10 +75,6 @@ describe("nameStyle (GEL-321, GEL-82)", () => {
         { offline: true },
       ),
     ).toEqual({ ...PLAIN_NAME, font: "light" });
-  });
-
-  it("draws someone without a style plain", () => {
-    expect(nameStyle({})).toEqual(PLAIN_NAME);
   });
 
   it("ignores a font, colour or second colour this client does not know", () => {

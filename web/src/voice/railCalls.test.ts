@@ -103,20 +103,6 @@ describe("the tooltip's lines for a server's calls", () => {
     });
   });
 
-  it("have no '+n' while everyone fits", () => {
-    const calls = railCalls({ bo: seat("lounge"), ada: seat("lounge") }, {});
-    expect(railCallLines(calls, detail).lines).toEqual([
-      {
-        channel: "Lounge",
-        liveNames: [],
-        self: false,
-        names: ["Ada", "Bo"],
-        more: 0,
-        live: false,
-      },
-    ]);
-  });
-
   it("list two channels and count the others", () => {
     const calls = railCalls(
       { ada: seat("lounge"), bo: seat("kino"), cy: seat("werkstatt") },

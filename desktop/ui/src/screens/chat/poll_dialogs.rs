@@ -4,7 +4,7 @@
 
 use egui::{Context, Rect, Sense, Ui, pos2, vec2};
 use gelabber_client::{ApiError, Author, Client, NewPoll, OpState, PollVoters};
-use gelabber_i18n::{chat, common, polls as texts};
+use gelabber_i18n::{Text, chat, common, polls as texts};
 use uuid::Uuid;
 
 use super::ChatState;
@@ -14,11 +14,12 @@ use crate::rules::{self, Failure};
 use crate::screens::settings::controls;
 use crate::screens::shell::overlays;
 use crate::task::{self, Pending};
-use crate::text::{self, Block, TextStyle};
+use crate::text::{self, Block};
 use crate::theme::{Theme, space};
 use crate::widgets::avatar::AvatarSize;
-use crate::widgets::field::field_id;
-use crate::widgets::{Avatar, Button, FormError, IconButton, Link, Modal, TextField};
+use crate::widgets::field::{self, field_id};
+use crate::widgets::tooltip::{self, Tooltip};
+use crate::widgets::{Avatar, Button, FormError, IconButton, Link, Modal, TextField, float};
 
 /// The server's limits, in characters and answers.
 const QUESTION_MAX: usize = 300;
@@ -27,7 +28,13 @@ const ANSWERS_MIN: usize = 2;
 const ANSWERS_MAX: usize = 10;
 /// The op key of `Client::create_poll`.
 const OP: &str = "poll_create";
-const DURATION: &str = "poll-duration";
+/// How long a poll may run, in hours.
+const DURATIONS: [(u32, Text); 4] = [
+    (1, texts::duration_hour),
+    (24, texts::duration_day),
+    (72, texts::duration_three_days),
+    (168, texts::duration_week),
+];
 const GAP: f32 = 12.0;
 
 /// The open dialogs of a conversation's polls.
@@ -40,6 +47,11 @@ pub(super) fn show(
 ) {
     create(ctx, client, chat, channel);
     let pane = chat.panes.entry(channel).or_default();
+    if let Some(peek) = pane.poll_peek.as_mut()
+        && !peek.show(ctx, client)
+    {
+        pane.poll_peek = None;
+    }
     if let Some(voters) = pane.poll_voters.as_mut()
         && !voters.show(ctx, client, images, channel)
     {
@@ -53,14 +65,7 @@ pub(super) fn show(
                 .is_some_and(|p| !p.ended(now))
         });
         let answer = if running {
-            overlays::confirm::dialog(
-                ctx,
-                texts::end_title(),
-                Some(texts::end_message()),
-                texts::end(),
-                false,
-                false,
-            )
+            overlays::confirm::dialog(ctx, texts::end_title(), None, texts::end(), false, false)
         } else {
             Some(false)
         };
@@ -88,13 +93,7 @@ fn create(ctx: &Context, client: &Client, chat: &mut ChatState, channel: Uuid) {
                 client.clear_op(OP);
                 open = false;
                 chat.panes.entry(channel).or_default().go_latest();
-                if chat
-                    .contexts
-                    .get(&channel)
-                    .is_some_and(|x| x.query.is_none())
-                {
-                    chat.contexts.remove(&channel);
-                }
+                chat.contexts.remove(&channel);
             }
             Some(OpState::Failed(error)) => {
                 client.clear_op(OP);
@@ -114,7 +113,7 @@ pub struct CreatePoll {
     question: String,
     answers: Vec<String>,
     multiple: bool,
-    hours: String,
+    hours: u32,
     /// What was sent last, and its nonce: sent again as it was, it is the
     /// same poll, for the answer may only have been lost.
     sent: Option<(NewPoll, Uuid)>,
@@ -130,7 +129,7 @@ impl CreatePoll {
             question: question.split_whitespace().collect::<Vec<_>>().join(" "),
             answers: vec![String::new(); ANSWERS_MIN],
             multiple: false,
-            hours: "24".into(),
+            hours: 24,
             sent: None,
             sending: false,
             error: None,
@@ -148,7 +147,7 @@ impl CreatePoll {
                 .filter(|a| !a.is_empty())
                 .collect(),
             multiple: self.multiple,
-            duration_hours: self.hours.parse().unwrap_or(24),
+            duration_hours: self.hours,
         }
     }
 
@@ -161,9 +160,9 @@ impl CreatePoll {
             && poll.answers.iter().all(|a| length(a) <= ANSWER_MAX);
         let dirty = !poll.question.is_empty() || !poll.answers.is_empty();
         let sending = self.sending;
-        controls::select_takes_escape(ctx, DURATION);
         let (mut cancel, mut send) = (false, false);
         let output = Modal::new("create-poll", texts::create_title())
+            .width(crate::widgets::ModalWidth::Wide)
             .dirty(dirty)
             .show(
                 ctx,
@@ -171,7 +170,7 @@ impl CreatePoll {
                 Some(&mut |ui: &mut Ui| {
                     let create = Button::new(texts::create())
                         .primary()
-                        .disabled(!ready)
+                        .needs(ready)
                         .pending(sending.then_some(texts::create()));
                     send |= ui.add(create).clicked() && !sending;
                     cancel |= ui.add(Button::new(common::cancel()).ghost()).clicked();
@@ -225,7 +224,7 @@ impl CreatePoll {
         let mut remove = None;
         let count = self.answers.len();
         for (i, answer) in self.answers.iter_mut().enumerate() {
-            ui.add_space(GAP);
+            ui.add_space(if i == 0 { GAP } else { space::S2 });
             let width = ui.available_width();
             let right = ui.max_rect().right();
             let removable = i >= ANSWERS_MIN;
@@ -235,7 +234,7 @@ impl CreatePoll {
                 .scope(|ui| {
                     ui.set_max_width(width - if removable { 34.0 + 6.0 } else { 0.0 });
                     TextField::new(("poll-answer", i), answer)
-                        .label(&label)
+                        .placeholder(&label)
                         .error(error.as_deref())
                         .show(ui)
                 })
@@ -277,30 +276,21 @@ impl CreatePoll {
         }
 
         // Its 64 px hold the gaps around it.
-        controls::switch_row_open(
+        controls::switch_row(
             ui,
             "poll-multiple",
             texts::allow_multiple(),
-            None,
             &mut self.multiple,
             false,
         );
         let c = Theme::of(ui.ctx()).c;
-        text::label(ui, texts::duration(), text::UI, c.text);
+        field::label(ui, texts::duration());
         ui.add_space(space::S1_5);
-        let options = [
-            ("1", texts::duration_hour()),
-            ("24", texts::duration_day()),
-            ("72", texts::duration_three_days()),
-            ("168", texts::duration_week()),
-        ]
-        .map(|(hours, label)| (hours.to_owned(), label.to_owned()));
-        // The select's own response is not handed out; its id is the next
-        // automatic one.
-        let select = ui.next_auto_id();
-        controls::select(ui, DURATION, &options, &mut self.hours);
-        ui.ctx()
-            .accesskit_node_builder(select, |node| node.set_label(texts::duration()));
+        let names = DURATIONS.map(|(_, name)| name());
+        let at = DURATIONS.iter().position(|(hours, _)| *hours == self.hours);
+        if let Some(i) = float::strip(ui, "poll-duration", &names, at) {
+            self.hours = DURATIONS[i].0;
+        }
 
         let Some(refused) = refused else { return };
         let message = match refused
@@ -329,28 +319,31 @@ fn length(text: &str) -> usize {
 
 /// "Stimmen für …": who voted for an answer.
 pub struct Voters {
+    votes: Votes,
+    text: String,
+    /// The people the reader blocks are shown too.
+    unfolded: bool,
+}
+
+/// Who voted for an answer, asked for again as votes come and go.
+struct Votes {
     message: Uuid,
     answer: usize,
-    text: String,
     /// The message's revision the list was asked for at: every vote is one.
     asked: Option<Option<i64>>,
     request: Option<Pending<Result<PollVoters, ApiError>>>,
     /// The last list that came, or why there is none.
     list: Option<Result<Vec<Author>, String>>,
-    /// The people the reader blocks are shown too.
-    unfolded: bool,
 }
 
-impl Voters {
-    pub fn new(message: Uuid, answer: usize, text: String) -> Self {
+impl Votes {
+    fn new(message: Uuid, answer: usize) -> Self {
         Self {
             message,
             answer,
-            text,
             asked: None,
             request: None,
             list: None,
-            unfolded: false,
         }
     }
 
@@ -361,18 +354,8 @@ impl Voters {
         }));
     }
 
-    /// False once it is closed, or the message was deleted.
-    fn show(&mut self, ctx: &Context, client: &Client, images: &Images, channel: Uuid) -> bool {
-        let (revision, deleted) = client.with_state(|s| {
-            (
-                s.find_message(self.message).map(|m| m.revision),
-                s.messages(channel)
-                    .is_some_and(|h| h.was_deleted(self.message)),
-            )
-        });
-        if deleted {
-            return false;
-        }
+    fn refresh(&mut self, client: &Client) {
+        let revision = client.with_state(|s| s.find_message(self.message).map(|m| m.revision));
         if self.asked != Some(revision) {
             self.asked = Some(revision);
             self.ask(client);
@@ -386,19 +369,102 @@ impl Voters {
             }
             Some(Err(_)) | None => {}
         }
+    }
+}
+
+/// The tooltip of an answer: how many voted for it, and who once that is
+/// known.
+pub struct Peek {
+    votes: Votes,
+    /// The answer's share, and the frame the pointer was last on it.
+    at: Rect,
+    seen: u64,
+}
+
+impl Peek {
+    /// The pointer rests on `answer` of `message`, whose share is `at`.
+    pub fn at(open: &mut Option<Self>, message: Uuid, answer: usize, at: Rect, ctx: &Context) {
+        let seen = ctx.cumulative_frame_nr();
+        match open {
+            Some(peek) if (peek.votes.message, peek.votes.answer) == (message, answer) => {
+                (peek.at, peek.seen) = (at, seen);
+            }
+            _ => {
+                *open = Some(Self {
+                    votes: Votes::new(message, answer),
+                    at,
+                    seen,
+                });
+            }
+        }
+    }
+
+    /// False once the pointer left, or the answer has no votes.
+    fn show(&mut self, ctx: &Context, client: &Client) -> bool {
+        if self.seen != ctx.cumulative_frame_nr() {
+            return false;
+        }
+        let (message, answer) = (self.votes.message, self.votes.answer);
+        let count = client.with_state(|s| {
+            let poll = s.find_message(message)?.poll.as_ref()?;
+            u64::try_from(poll.answers.get(answer)?.votes).ok()
+        });
+        let Some(count) = count.filter(|count| *count > 0) else {
+            return false;
+        };
+        self.votes.refresh(client);
+        let names = match &self.votes.list {
+            Some(Ok(voters)) => client.with_state(|s| {
+                let ids: Vec<Uuid> = voters.iter().map(|v| v.id).collect();
+                // Someone blocked is one of the "weitere".
+                let name = |id: Uuid| {
+                    let voter = voters.iter().find(|v| v.id == id)?;
+                    (!s.blocks_user(id)).then(|| voter.shown_name().to_owned())
+                };
+                let me = s.me().map_or(Uuid::nil(), |me| me.id);
+                super::reactions::reactor_names(&ids, name, me)
+            }),
+            _ => String::new(),
+        };
+        Tooltip::new(&texts::votes(count))
+            .detail((!names.is_empty()).then_some(names.as_str()))
+            .show(ctx, self.at, tooltip::Side::Above);
+        true
+    }
+}
+
+impl Voters {
+    pub fn new(message: Uuid, answer: usize, text: String) -> Self {
+        Self {
+            votes: Votes::new(message, answer),
+            text,
+            unfolded: false,
+        }
+    }
+
+    /// False once it is closed, or the message was deleted.
+    fn show(&mut self, ctx: &Context, client: &Client, images: &Images, channel: Uuid) -> bool {
+        let message = self.votes.message;
+        let deleted =
+            client.with_state(|s| s.messages(channel).is_some_and(|h| h.was_deleted(message)));
+        if deleted {
+            return false;
+        }
+        self.votes.refresh(client);
         let mut retry = false;
-        let title = texts::votes_for(&self.text);
-        let output = Modal::new(("poll-voters", self.message, self.answer), &title).show(
+        let id = ("poll-voters", message, self.votes.answer);
+        let modal = Modal::new(id, texts::voters_title()).about(&self.text);
+        let output = modal.show(
             ctx,
             |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 let c = Theme::of(ui.ctx()).c;
-                match &self.list {
+                match &self.votes.list {
                     None => {
                         text::label(ui, common::loading(), text::BODY, c.muted);
                     }
                     Some(Err(message)) => {
-                        let pending = self.request.is_some();
+                        let pending = self.votes.request.is_some();
                         retry = crate::widgets::load_error(ui, message.trim(), pending);
                     }
                     Some(Ok(voters)) => {
@@ -420,7 +486,7 @@ impl Voters {
             None,
         );
         if retry {
-            self.ask(client);
+            self.votes.ask(client);
         }
         !output.close_requested
     }
@@ -457,20 +523,20 @@ fn person(ui: &mut Ui, client: &Client, images: &Images, channel: Uuid, voter: &
     name.paint(ui.painter(), at);
 }
 
-/// "2 blockierte Personen · Anzeigen"; true when they are to be shown.
+/// "2 blockierte Personen  Anzeigen"; true when they are to be shown.
 fn fold(ui: &mut Ui, count: u64) -> bool {
     let c = Theme::of(ui.ctx()).c;
-    let style = TextStyle::new(13.0, 400.0, 1.5);
-    let said = format!("{} · ", texts::folded(count));
+    let style = text::UI.weight(400.0);
+    let said = format!("{}  ", texts::folded(count));
     let note = Block::single(ui, &said, style, c.muted);
     let label = gelabber_i18n::blocks::folded_show();
-    let show = Block::single(ui, label, style, c.accent_text);
+    let show = Block::single(ui, label, style, c.text);
     let size = vec2(ui.available_width(), note.height() + 10.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-    crate::widgets::announce(&response, egui::Role::Label, said.trim_end_matches(" · "));
+    crate::widgets::announce(&response, egui::Role::Label, said.trim_end());
     let at = rect.min + vec2(0.0, 5.0);
     note.paint(ui.painter(), at);
     let link = Rect::from_min_size(at + vec2(note.width(), 0.0), show.size());
-    let link_style = Link::new(label).style(style).color(c.accent_text);
+    let link_style = Link::new(label).style(style).color(c.text);
     ui.put(link, link_style).clicked()
 }

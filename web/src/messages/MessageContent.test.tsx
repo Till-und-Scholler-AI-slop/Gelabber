@@ -129,12 +129,6 @@ describe("message content", () => {
       '<strong><mark class="lr-search-mark">Snacks</mark></strong>',
     );
   });
-
-  it("hides spoilers until they are clicked", () => {
-    expect(html("||secret||")).toContain(
-      '<span class="lr-md-spoiler" role="button" tabindex="0" aria-label="Spoiler anzeigen"><span aria-hidden="true" inert="">secret</span></span>',
-    );
-  });
 });
 
 describe("headings, lists and links with their own text (GEL-333)", () => {
@@ -219,13 +213,5 @@ describe("emoji in message content (GEL-177)", () => {
     await loadEmojiTitles("en");
     expect(html("👍")).toContain('title=":thumbs_up:"');
     expect(html("👨‍👩‍👧‍👦")).toContain('title=":family_man_woman_girl_boy:"');
-  });
-
-  it("keeps emoji in a hidden spoiler unnamed", async () => {
-    await loadEmojiTitles("de");
-    expect(html("||👍||")).toContain(
-      'inert=""><span class="lr-emoji">👍</span></span>',
-    );
-    expect(html("||👍||")).not.toContain("title=");
   });
 });

@@ -1,5 +1,5 @@
 //! The tray icon with "Gelabber öffnen" and "Beenden" and a dot for unread
-//! messages (the Tauri app's shell.rs): a StatusNotifierItem on Linux
+//! messages: a StatusNotifierItem on Linux
 //! (`sni.rs`), the notification area on Windows (`win.rs`). In a call its
 //! menu mutes, deafens and leaves, and the icon and tooltip say how the call
 //! stands (GEL-245). Without a tray the app runs as before and closing ends
@@ -144,7 +144,7 @@ impl Shown {
         } else {
             texts::tray_in_call()
         };
-        vec![format!("{} · {state}", call.channel), unread]
+        vec![format!("{}, {state}", call.channel), unread]
     }
 
     pub fn mark(&self) -> Option<CallMark> {
@@ -557,17 +557,17 @@ mod tests {
         };
         assert_eq!(
             tip(Control::On, Control::On),
-            ["Plauderecke · Im Anruf", "Gelabber: 2 neue Nachrichten"]
+            ["Plauderecke, Im Anruf", "Gelabber: 2 neue Nachrichten"]
         );
-        assert_eq!(tip(Control::Off, Control::On)[0], "Plauderecke · Stumm");
+        assert_eq!(tip(Control::Off, Control::On)[0], "Plauderecke, Stumm");
         assert_eq!(
             tip(Control::Locked(Lock::NoSpeak), Control::On)[0],
-            "Plauderecke · Stumm"
+            "Plauderecke, Stumm"
         );
-        assert_eq!(tip(Control::Off, Control::Off)[0], "Plauderecke · Taub");
+        assert_eq!(tip(Control::Off, Control::Off)[0], "Plauderecke, Taub");
         assert_eq!(
             tip(Control::On, Control::Locked(Lock::Moderator))[0],
-            "Plauderecke · Taub"
+            "Plauderecke, Taub"
         );
     }
 

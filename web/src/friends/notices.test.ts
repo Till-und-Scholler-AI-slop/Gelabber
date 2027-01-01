@@ -1,12 +1,10 @@
 // GEL-242: `fr` and `mr` say, in `n`, that a request came in or one of the
 // account's own was accepted. Without `n` they only reload, as before.
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { setLocale } from "../i18n/locale.ts";
-import type { AccountFrame } from "../ws/protocol.ts";
 import {
-  attachRequestNotices,
   requestNotice,
   requestPath,
   requestText,
@@ -68,7 +66,7 @@ describe("the notice of a request frame", () => {
     });
     expect(requestPath(friend("incoming"))).toBe("/d/friends");
     expect(requestPath(friend("accepted"))).toBe("/d/friends");
-    expect(requestPath(message("incoming"))).toBe("/d/requests");
+    expect(requestPath(message("incoming"))).toBe("/d/friends");
     expect(requestPath(message("accepted"))).toBe("/d/dm-1");
     expect(requestText(friend("incoming"))).toBe(
       "Ada hat dir eine Freundschaftsanfrage geschickt",
@@ -83,26 +81,5 @@ describe("the notice of a request frame", () => {
     expect(requestText(message("incoming"))).toBe(
       "Ada sent you a message request",
     );
-  });
-
-  it("is announced only when the frame carries it", () => {
-    let deliver: (frame: AccountFrame) => void = () => {};
-    const gateway = {
-      onAccount: (listener: (frame: AccountFrame) => void) => {
-        deliver = listener;
-        return () => {};
-      },
-    };
-    const announce = vi.fn();
-    attachRequestNotices(gateway, announce);
-    deliver({ op: "fr" });
-    deliver({ op: "mr" });
-    expect(announce).not.toHaveBeenCalled();
-    deliver({ op: "fr", n: { k: "incoming", u: ada } });
-    expect(announce).toHaveBeenCalledWith({
-      kind: "friend",
-      event: "incoming",
-      user: ada,
-    });
   });
 });

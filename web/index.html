@@ -142,13 +142,64 @@
       } catch {
         setInitialTheme(true);
       }
+      // What the app reads first, asked for while its script still loads:
+      // src/api/earlyReads.ts hands the answers over. The cookies cannot be
+      // read here; what the tabs share about them (COOKIE_STATE_KEY in
+      // src/api/client.ts) says whether anybody is signed in.
+      try {
+        const shared = JSON.parse(
+          localStorage.getItem("gelabber:auth-generation") ?? "null",
+        );
+        if (shared?.phase === "settled" && shared.userId) {
+          const id = "([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})";
+          const channel = new RegExp(`^/s/${id}/c/${id}$`, "i").exec(
+            location.pathname,
+          );
+          const paths = ["/auth/session"];
+          if (channel)
+            paths.push(
+              `/servers/${channel[1]}?people_of=${channel[2]}`,
+              `/channels/${channel[2]}/messages?limit=50`,
+            );
+          const read = async (path) => {
+            const answer = await fetch(`/api${path}`, {
+              headers: { Accept: "application/json" },
+              signal: AbortSignal.timeout(10_000),
+            });
+            // Read here: the limit would also end an answer that is there
+            // and waits for a slow script.
+            return new Response(await answer.arrayBuffer(), answer);
+          };
+          const answers = {};
+          for (const path of paths) {
+            // The session under the lock of every request that may change
+            // the cookies (withSessionCookieLock in src/api/client.ts).
+            answers[path] =
+              path === "/auth/session" && navigator.locks
+                ? navigator.locks.request("gelabber:auth-cookies", () =>
+                    read(path),
+                  )
+                : read(path);
+            // Not an unhandled rejection: the app asks again.
+            answers[path].catch(() => {});
+          }
+          window.earlyReads = { generation: shared.generation, answers };
+        }
+      } catch {
+        // Blocked storage or an old browser: the app reads for itself.
+      }
     </script>
     <style>
       html {
         background: var(--lr-bg, %theme.dark.background%);
         color: var(--lr-text, %theme.dark.text%);
       }
-      /* Shown until React's first render replaces it. */
+      body {
+        margin: 0;
+      }
+      /* Shown until React's first render replaces it, first without the app's
+         stylesheet and then with it (src/appStylesheet.ts): what that one
+         would change here is set here already, or the splash would move. */
       .boot-splash {
         display: grid;
         place-content: center;
@@ -163,6 +214,12 @@
           BlinkMacSystemFont,
           "Segoe UI",
           sans-serif;
+        font-synthesis: none;
+        line-height: 1.5;
+        text-rendering: optimizeLegibility;
+        -webkit-font-smoothing: antialiased;
+        -webkit-text-size-adjust: 100%;
+        text-size-adjust: 100%;
       }
       .boot-splash-icon {
         width: 48px;
@@ -201,6 +258,7 @@
       .boot-splash a {
         color: inherit;
         font-weight: 600;
+        text-decoration: none;
       }
       .boot-splash[data-failed] .boot-splash-status {
         display: none;
@@ -226,16 +284,16 @@
         <span class="boot-splash-icon"></span>
         <strong>Gelabber</strong>
         <span class="boot-splash-status">
-          <span lang="de">Verbinde…</span>
+          <span lang="de">Verbinde …</span>
           <span lang="en">Connecting…</span>
         </span>
         <p role="alert">
           <span lang="de">
-            Gelabber konnte nicht geladen werden.
+            Gelabber nicht geladen.
             <a href="">Seite neu laden</a>
           </span>
           <span lang="en">
-            Gelabber could not be loaded.
+            Gelabber not loaded.
             <a href="">Reload page</a>
           </span>
         </p>

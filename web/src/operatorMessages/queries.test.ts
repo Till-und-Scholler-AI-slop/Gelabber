@@ -1,34 +1,9 @@
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { Gateway, type SocketLike } from "../ws/client.ts";
+import { fakeGateway } from "../ws/socket.testing.ts";
 import type { OperatorInbox } from "./inbox.ts";
 import { attachOperatorInboxRefresh, operatorInboxKey } from "./queries.ts";
-
-class Socket implements SocketLike {
-  listeners = new Map<string, Set<(event: { data?: string }) => void>>();
-  send() {}
-  close() {
-    this.emit("close");
-  }
-  addEventListener(type: string, handler: (event: { data?: string }) => void) {
-    const listeners = this.listeners.get(type) ?? new Set();
-    listeners.add(handler);
-    this.listeners.set(type, listeners);
-  }
-  removeEventListener(
-    type: string,
-    handler: (event: { data?: string }) => void,
-  ) {
-    this.listeners.get(type)?.delete(handler);
-  }
-  emit(type: string, data?: string) {
-    for (const handler of this.listeners.get(type) ?? []) handler({ data });
-  }
-  frame(data: unknown) {
-    this.emit("message", JSON.stringify(data));
-  }
-}
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
@@ -63,14 +38,7 @@ async function setup() {
     () => client.clear(),
   );
   await vi.waitFor(() => expect(reads).toBe(1));
-  const sockets: Socket[] = [];
-  const gateway = new Gateway({
-    open: () => {
-      const socket = new Socket();
-      sockets.push(socket);
-      return socket;
-    },
-  });
+  const { gateway, sockets } = fakeGateway();
   cleanups.push(() => gateway.stop());
   const arrived = vi.fn();
   cleanups.push(attachOperatorInboxRefresh(client, stamp, gateway, arrived));

@@ -1,24 +1,28 @@
 import {
+  useEffectEvent,
+  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent,
   type MouseEvent,
   type PointerEvent,
+  type RefObject,
 } from "react";
-import { createPortal } from "react-dom";
 import { useDisplaySettings } from "../messages/displaySettings.ts";
+import { unnamed } from "../messages/mentions.ts";
 import { reactorNames } from "../messages/reactions.ts";
 import { useMentions } from "./mentionContext.ts";
 import type { Reacting, ShownReaction } from "./useReaction.ts";
 import type { Message } from "../messages/types.ts";
-import { SmileIcon } from "./Icons.tsx";
-import { Modal } from "./Modal.tsx";
+import { PlusIcon, SmileIcon } from "./Icons.tsx";
 import { ReactionsDialog } from "./ReactionsDialog.tsx";
 import { RowMenu } from "./RowMenu.tsx";
 import type { MenuEntry } from "./rowMenuEntries.ts";
 import { isMenuKey } from "./rowMenuTrigger.ts";
 import { useHoldMenu } from "./useHoldMenu.ts";
 import { EmojiPickerPart } from "./emojiPickerPart.ts";
+import { Popover } from "./ui/Popover.tsx";
+import { QUICK_REACTIONS } from "../messages/quickReactions.ts";
 import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { emoji as emojiCatalog } from "../i18n/catalogs/emoji.ts";
@@ -42,13 +46,38 @@ export function EmojiPickerLoader({
   );
 }
 
+/** Opens the message's emoji picker, from the row's hover toolbar. */
+export function AddReactionButton({
+  buttonRef,
+  reaction: { picking, setPicking },
+}: {
+  buttonRef: RefObject<HTMLButtonElement | null>;
+  reaction: Reacting;
+}) {
+  const t = useT(chat);
+  return (
+    <button
+      ref={buttonRef}
+      type="button"
+      aria-label={t("reactions.add")}
+      title={t("reactions.add")}
+      aria-haspopup="dialog"
+      aria-expanded={picking !== null}
+      onClick={() => setPicking(picking === null ? "row" : null)}
+      className="lr-message-action"
+    >
+      <SmileIcon size={16} />
+    </button>
+  );
+}
+
 export function ReactionBar({
   message,
   canReact,
   readOnly = false,
   canModerate = false,
   reaction,
-  addSlot,
+  addButton,
 }: {
   message: Message;
   /** May add reactions; taking one's own back needs nothing. */
@@ -59,8 +88,9 @@ export function ReactionBar({
   /** A role preview (GEL-110): the chips only show, one's own as well. */
   readOnly?: boolean;
   reaction: Reacting;
-  /** The row's hover toolbar; the add button renders there when given. */
-  addSlot?: HTMLElement | null;
+  /** The `AddReactionButton`, which the row draws in its toolbar: the picker
+   *  opens at it. */
+  addButton: RefObject<HTMLButtonElement | null>;
 }) {
   const {
     userId,
@@ -71,6 +101,7 @@ export function ReactionBar({
     toggle,
     picking,
     setPicking,
+    returnFocus,
     setViewing,
     popped,
     popDone,
@@ -81,7 +112,10 @@ export function ReactionBar({
   // still open from the message's menu and toolbar.
   const chips = useDisplaySettings((state) => state.reactions) ? reactions : [];
   const bar = useRef<HTMLDivElement>(null);
-  const addButton = useRef<HTMLButtonElement>(null);
+  const closed = useEffectEvent(() => returnFocus(addButton.current));
+  useLayoutEffect(() => {
+    if (picking === null) closed();
+  }, [picking]);
   // The moderation menu of one chip, opened by a right click, a held
   // finger or the menu keys; the chip names its emoji. For everyone else a
   // held finger shows who reacted (GEL-100); a moderator's menu leads there.
@@ -148,7 +182,7 @@ export function ReactionBar({
     ...userIds.map((id): MenuEntry => ({
       kind: "item",
       label:
-        nameOf(id) ?? t(id === userId ? "reactions.you" : "mention.unknown"),
+        nameOf(id) ?? (id === userId ? t("reactions.you") : unnamed(members)),
       action: t("reactions.remove"),
       onSelect: () => remove(emoji, id),
     })),
@@ -215,23 +249,6 @@ export function ReactionBar({
           </button>
         );
       })}
-      {canReact
-        ? (() => {
-            const button = (
-              <button
-                ref={addButton}
-                type="button"
-                aria-label={t("reactions.add")}
-                title={t("reactions.add")}
-                onClick={() => setPicking(true)}
-                className={addSlot ? "lr-message-action" : "lr-reaction"}
-              >
-                <SmileIcon size={addSlot ? 16 : 15} />
-              </button>
-            );
-            return addSlot ? createPortal(button, addSlot) : button;
-          })()
-        : null}
       {canModerate && shown ? (
         <RowMenu
           open
@@ -241,13 +258,17 @@ export function ReactionBar({
           entries={menuEntries(shown)}
         />
       ) : null}
-      <Modal
-        open={picking}
-        onClose={() => setPicking(false)}
-        title={t("reactions.pick")}
-        wide
+      <Popover
+        // The larger one finds its own place.
+        key={picking === "all" ? "all" : "row"}
+        open={picking !== null}
+        onClose={() => setPicking(null)}
+        anchor={addButton}
+        label={t("reactions.pick")}
+        placement="bottom-end"
+        className={picking === "all" ? "lr-reaction-more" : undefined}
       >
-        {picking && (
+        {picking === "all" ? (
           <EmojiPickerLoader
             marked={
               new Set(
@@ -256,11 +277,44 @@ export function ReactionBar({
             }
             onSelect={(emoji, keepOpen) => {
               toggle(emoji);
-              if (!keepOpen) setPicking(false);
+              if (!keepOpen) setPicking(null);
             }}
           />
+        ) : (
+          <div className="lr-reaction-row">
+            {QUICK_REACTIONS.map((emoji) => {
+              const given = reactions.some(
+                (reaction) => reaction.mine && reaction.token === emoji,
+              );
+              return (
+                <button
+                  key={emoji}
+                  type="button"
+                  aria-pressed={given}
+                  aria-label={t(
+                    given ? "menu.removeReaction" : "menu.reactWith",
+                    { emoji },
+                  )}
+                  onClick={() => {
+                    setPicking(null);
+                    toggle(emoji);
+                  }}
+                >
+                  <span aria-hidden="true">{emoji}</span>
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              aria-label={t("menu.otherReaction")}
+              title={t("menu.otherReaction")}
+              onClick={() => setPicking("all")}
+            >
+              <PlusIcon size={18} />
+            </button>
+          </div>
         )}
-      </Modal>
+      </Popover>
       <ReactionsDialog
         reaction={reaction}
         readOnly={readOnly}

@@ -19,14 +19,14 @@ import {
 import { encodeCursor, flattenPages } from "../messages/pages.ts";
 import { readKey } from "../messages/readState.ts";
 import type { Message, MessagePage } from "../messages/types.ts";
-import { Gateway, type SocketLike } from "./client.ts";
+import { CATCH_UP_LIMIT_MS, Gateway } from "./client.ts";
 import {
   applyProfileChanged,
   applyProfileFrame,
   parseProfileChange,
 } from "../profile/changes.ts";
 import { getServer } from "../servers/api.ts";
-import { serverKeys } from "../servers/queries.ts";
+import { refetchOnAccessChange, serverKeys } from "../servers/queries.ts";
 import { directoryKeys } from "../discover/queries.ts";
 import { dmKeys } from "../dms/queries.ts";
 import type { DirectMessage } from "../dms/types.ts";
@@ -42,7 +42,6 @@ import { followSession } from "./useGateway.ts";
 import {
   ACCESS_CHANGE_QUIET_MS,
   READY_SPREAD_MS,
-  applyAccessChange,
   applyAccountDeleted,
   applyGatewayEvent,
   attachRealtimeRecovery,
@@ -55,46 +54,12 @@ import {
   leftMember,
   removalNotice,
 } from "./useRealtime.ts";
+import { fakeUser } from "../auth/user.testing.ts";
+import { fakeMember } from "../servers/fixtures.testing.ts";
+import { fakeGateway } from "./socket.testing.ts";
 
-class Socket implements SocketLike {
-  sent: string[] = [];
-  listeners = new Map<string, Set<(event: { data?: string }) => void>>();
-  send(data: string) {
-    this.sent.push(data);
-  }
-  close() {
-    this.emit("close");
-  }
-  addEventListener(type: string, handler: (event: { data?: string }) => void) {
-    const listeners = this.listeners.get(type) ?? new Set();
-    listeners.add(handler);
-    this.listeners.set(type, listeners);
-  }
-  removeEventListener(
-    type: string,
-    handler: (event: { data?: string }) => void,
-  ) {
-    this.listeners.get(type)?.delete(handler);
-  }
-  emit(type: string, data?: string) {
-    for (const handler of this.listeners.get(type) ?? []) handler({ data });
-  }
-  frame(data: unknown) {
-    this.emit("message", JSON.stringify(data));
-  }
-}
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
 function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
+  return Response.json(body, { status });
 }
 function rows(count: number, start = 1): Message[] {
   return Array.from({ length: count }, (_, index) => ({
@@ -113,16 +78,7 @@ function rows(count: number, start = 1): Message[] {
     attachments: [],
   }));
 }
-const ada = {
-  id: "user-a",
-  email: "a@example.com",
-  locale: "de",
-  name: "A",
-  username: "a",
-  username_chosen: true,
-  avatar_url: null,
-  created_at: "2026-09-28T09:00:00Z",
-};
+const ada = fakeUser("user-a", "A", { created_at: "2026-09-28T09:00:00Z" });
 const clients: QueryClient[] = [];
 const gateways: Gateway[] = [];
 const cleanups: (() => void)[] = [];
@@ -134,14 +90,7 @@ function client() {
   return result;
 }
 function gateway() {
-  const sockets: Socket[] = [];
-  const result = new Gateway({
-    open: () => {
-      const socket = new Socket();
-      sockets.push(socket);
-      return socket;
-    },
-  });
+  const { gateway: result, sockets } = fakeGateway();
   gateways.push(result);
   result.start();
   sockets[0]!.emit("open");
@@ -210,8 +159,8 @@ describe("gap recovery on the existing gateway protocol", () => {
     let history = rows(100);
     let changed = false;
     let hold = false;
-    const newestResponse = deferred<Response>();
-    const newestStarted = deferred<MessagePage>();
+    const newestResponse = Promise.withResolvers<Response>();
+    const newestStarted = Promise.withResolvers<MessagePage>();
     install((url) => {
       if (url.pathname === "/api/servers")
         return json(
@@ -253,22 +202,13 @@ describe("gap recovery on the existing gateway protocol", () => {
       observer.destroy();
     });
     await observer.fetchNextPage();
-    const serverKey = [
-      "user",
+    const serverKey = serverKeys.list(stamp.userId, stamp.generation);
+    const detailKey = serverKeys.detail(
       stamp.userId,
       stamp.generation,
-      "servers",
-      "list",
-    ];
-    const detailKey = [
-      "user",
-      stamp.userId,
-      stamp.generation,
-      "servers",
-      "detail",
       "server",
-    ];
-    const dmKey = ["user", stamp.userId, stamp.generation, "dms", "list"];
+    );
+    const dmKey = dmKeys.list(stamp.userId, stamp.generation);
     await Promise.all([
       queryClient.fetchQuery({
         queryKey: serverKey,
@@ -368,7 +308,7 @@ describe("gap recovery on the existing gateway protocol", () => {
   it("replaces a pending initial GET from before the gap and discards its late body", async () => {
     const queryClient = client();
     const { gateway: ws, socket } = gateway();
-    const staleResponse = deferred<Response>();
+    const staleResponse = Promise.withResolvers<Response>();
     let reads = 0;
     let oldSignal: AbortSignal | undefined;
     install((_url, init) => {
@@ -532,8 +472,8 @@ describe("gap recovery on the existing gateway protocol", () => {
   it("a newer gap during held recovery requires a second snapshot before acknowledgement", async () => {
     const queryClient = client();
     const { gateway: ws, socket } = gateway();
-    const response = deferred<Response>(),
-      started = deferred<void>();
+    const response = Promise.withResolvers<Response>(),
+      started = Promise.withResolvers<void>();
     let reads = 0;
     install(() => {
       reads++;
@@ -567,8 +507,8 @@ describe("gap recovery on the existing gateway protocol", () => {
   it("does not acknowledge a held recovery after the same account starts a new session", async () => {
     const queryClient = client();
     const { gateway: ws, socket } = gateway();
-    const response = deferred<Response>(),
-      started = deferred<void>();
+    const response = Promise.withResolvers<Response>(),
+      started = Promise.withResolvers<void>();
     let reads = 0;
     install(() => {
       if (++reads === 2) {
@@ -617,16 +557,368 @@ describe("gap recovery on the existing gateway protocol", () => {
     const off = attachRealtimeRecovery(queryClient, stamp, ws, {
       readySpreadMs: 0,
     });
+    // A second client whose bridge stays: once its round has read, one that
+    // outlived the cleanup, first in the queue, would have read as well.
+    const live = client();
+    await observe(live);
+    const offLive = attachRealtimeRecovery(live, stamp, ws, {
+      readySpreadMs: 0,
+    });
+    expect(reads).toBe(2);
     socket.frame({ op: "gap", s: "server", c: "channel" });
     off();
-    await Promise.resolve();
-    expect(reads).toBe(1);
+    await vi.waitFor(() =>
+      expect(live.getQueryState(options(live).queryKey)?.dataUpdateCount).toBe(
+        2,
+      ),
+    );
+    expect(reads).toBe(3);
+    offLive();
     cleanups.push(
       attachRealtimeRecovery(queryClient, stamp, ws, { readySpreadMs: 0 }),
     );
     socket.frame({ op: "gap", s: "server", c: "channel" });
     await logout();
-    expect(reads).toBe(1);
+    expect(reads).toBe(3);
+  });
+});
+
+describe("a read under way when the page first connects (GEL-1011)", () => {
+  /** An open channel whose first read is held; later reads bring one more. */
+  async function opening() {
+    const queryClient = client();
+    const { gateway: ws, sockets } = fakeGateway();
+    gateways.push(ws);
+    const held = Promise.withResolvers<Response>();
+    const signals: (AbortSignal | undefined)[] = [];
+    install((_url, init) => {
+      signals.push(init.signal ?? undefined);
+      return signals.length === 1
+        ? held.promise
+        : json({ messages: rows(2), has_more: false });
+    });
+    await login(ada.email, "password123");
+    const shown: string[][] = [];
+    const observer = new InfiniteQueryObserver(
+      queryClient,
+      options(queryClient),
+    );
+    const show = ({ data }: { data?: InfiniteData<MessagePage> }) => {
+      const ids = flattenPages(data?.pages ?? []).map(({ id }) => id);
+      if (ids.length !== (shown.at(-1)?.length ?? 0)) shown.push(ids);
+    };
+    const off = observer.subscribe(show);
+    cleanups.push(() => {
+      off();
+      observer.destroy();
+    });
+    const attach = (readySpreadMs = 0) => {
+      const detach = attachRealtimeRecovery(queryClient, takeStamp()!, ws, {
+        readySpreadMs,
+      });
+      cleanups.push(detach);
+      return detach;
+    };
+    const land = () =>
+      held.resolve(json({ messages: rows(1), has_more: false }));
+    const fail = () => held.resolve(json({}, 503));
+    return { ws, sockets, signals, shown, attach, land, fail };
+  }
+  const settled = () => new Promise((done) => setTimeout(done));
+
+  it("shows it, then reads once more for what the read missed", async () => {
+    const { ws, sockets, signals, shown, attach, land } = await opening();
+    attach();
+    ws.start();
+    sockets[0]!.emit("open");
+    sockets[0]!.frame({ op: "ok", s: "server", c: "channel", n: 2 });
+    await settled();
+    expect(signals).toHaveLength(1);
+    expect(signals[0]?.aborted).toBe(false);
+    land();
+    await vi.waitFor(() => expect(shown).toEqual([["m001"], ["m001", "m002"]]));
+    await settled();
+    expect(signals).toHaveLength(2);
+  });
+
+  it("reads once more even when navigation replaced the bridge meanwhile", async () => {
+    const { ws, sockets, shown, attach, land } = await opening();
+    const detach = attach();
+    ws.start();
+    sockets[0]!.emit("open");
+    sockets[0]!.frame({ op: "ok", s: "server", c: "channel", n: 2 });
+    detach();
+    attach();
+    land();
+    await vi.waitFor(() => expect(shown).toEqual([["m001"], ["m001", "m002"]]));
+  });
+
+  it("sends one that failed once more, for the round and the subscribe together", async () => {
+    const { ws, sockets, signals, shown, attach, fail } = await opening();
+    attach();
+    ws.start();
+    sockets[0]!.emit("open");
+    sockets[0]!.frame({ op: "ok", s: "server", c: "channel", n: 2 });
+    await settled();
+    fail();
+    await vi.waitFor(() => expect(shown).toEqual([["m001", "m002"]]));
+    await settled();
+    expect(signals).toHaveLength(2);
+  });
+
+  it("sends one that failed before once, in the round, though a subscribe comes first", async () => {
+    const { ws, sockets, signals, shown, attach, fail } = await opening();
+    fail();
+    await settled();
+    vi.useFakeTimers();
+    cleanups.push(() => vi.useRealTimers());
+    attach(READY_SPREAD_MS);
+    ws.start();
+    sockets[0]!.emit("open");
+    await vi.advanceTimersByTimeAsync(0);
+    sockets[0]!.frame({ op: "ok", s: "server", c: "channel", n: 2 });
+    await vi.advanceTimersByTimeAsync(READY_SPREAD_MS);
+    expect(shown).toEqual([["m001", "m002"]]);
+    expect(signals).toHaveLength(2);
+  });
+
+  it("does not send one again for a later subscribe alone", async () => {
+    const { ws, sockets, signals, attach, fail } = await opening();
+    ws.start();
+    sockets[0]!.emit("open");
+    // After the round of the connection.
+    attach();
+    sockets[0]!.frame({ op: "ok", s: "server", c: "channel", n: 2 });
+    fail();
+    await settled();
+    await settled();
+    expect(signals).toHaveLength(1);
+  });
+
+  describe("of a server that tries again by itself (GEL-1015)", () => {
+    /** The detail, read up to three times, which the test answers. */
+    async function reading() {
+      const queryClient = client();
+      const { gateway: ws, sockets } = fakeGateway();
+      gateways.push(ws);
+      const answers: ((ok: boolean) => void)[] = [];
+      install(
+        () =>
+          new Promise((resolve) =>
+            answers.push((ok) =>
+              resolve(ok ? json({ id: "server" }) : json({}, 503)),
+            ),
+          ),
+      );
+      await login(ada.email, "password123");
+      vi.useFakeTimers();
+      cleanups.push(() => vi.useRealTimers());
+      const observer = new QueryObserver(queryClient, {
+        queryKey: serverKeys.detail(ada.id, takeStamp()!.generation, "server"),
+        queryFn: ({ signal }) => api("/servers/server", { signal }),
+        retry: 2,
+      });
+      cleanups.push(observer.subscribe(() => {}));
+      cleanups.push(
+        attachRealtimeRecovery(queryClient, takeStamp()!, ws, {
+          readySpreadMs: 0,
+        }),
+      );
+      const answer = async (ok = false) => {
+        answers.at(-1)!(ok);
+        await vi.advanceTimersByTimeAsync(0);
+      };
+      const connect = async () => {
+        ws.start();
+        sockets[0]!.emit("open");
+        await vi.advanceTimersByTimeAsync(0);
+      };
+      return { observer, answers, answer, connect };
+    }
+
+    it("leaves it at its own tries when it fails after the connection", async () => {
+      const { observer, answers, answer, connect } = await reading();
+      await connect();
+      for (const wait of [1_000, 2_000, 60_000]) {
+        await answer();
+        await vi.advanceTimersByTimeAsync(wait);
+      }
+      expect(answers).toHaveLength(3);
+      expect(observer.getCurrentResult().status).toBe("error");
+    });
+
+    it("starts over at once when the connection comes between two tries", async () => {
+      const { observer, answers, answer, connect } = await reading();
+      await answer();
+      await connect();
+      expect(answers).toHaveLength(2);
+      await answer(true);
+      expect(observer.getCurrentResult().status).toBe("success");
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(answers).toHaveLength(2);
+    });
+  });
+
+  it("gives it up after a reconnect, whose lost socket may have hidden events", async () => {
+    const { ws, sockets, signals, shown, attach } = await opening();
+    ws.start();
+    sockets[0]!.emit("open");
+    vi.useFakeTimers();
+    cleanups.push(() => vi.useRealTimers());
+    attach();
+    sockets[0]!.close();
+    await vi.advanceTimersByTimeAsync(0);
+    sockets[1]!.emit("open");
+    await vi.waitFor(() => expect(shown).toEqual([["m001", "m002"]]));
+    expect(signals[0]?.aborted).toBe(true);
+  });
+});
+
+describe("reading a history with older pages again after a reconnect (GEL-888)", () => {
+  /** A channel with `count` messages, five pages of it loaded and on screen,
+   * whose socket then drops. `reconnect` opens the next one. */
+  async function scrolledBack(count: number) {
+    const queryClient = client();
+    const { gateway: ws, socket, sockets } = gateway();
+    const server = {
+      history: Array.from({ length: count }, (_, n) => rows(1, n + 1)[0]!),
+      reads: 0,
+      answer: (page: MessagePage): Response | Promise<Response> => json(page),
+    };
+    install((url) => {
+      if (!url.pathname.endsWith("/messages")) return json([]);
+      server.reads++;
+      const before = url.searchParams.get("before");
+      const limit = Number(url.searchParams.get("limit"));
+      const eligible = server.history.filter(
+        (row) => !before || encodeCursor(row) < before,
+      );
+      return server.answer({
+        messages: eligible.slice(-limit),
+        has_more: eligible.length > limit,
+      });
+    });
+    await login(ada.email, "password123");
+    const stamp = takeStamp()!;
+    socket.frame({ op: "ok", s: "server", c: "channel", n: 1 });
+    const observer = new InfiniteQueryObserver(
+      queryClient,
+      options(queryClient),
+    );
+    const off = observer.subscribe(() => undefined);
+    cleanups.push(() => {
+      off();
+      observer.destroy();
+    });
+    await vi.waitFor(() =>
+      expect(observer.getCurrentResult().data).toBeTruthy(),
+    );
+    for (let page = 1; page < 5; page++) await observer.fetchNextPage();
+    cleanups.push(
+      attachRealtimeRecovery(queryClient, stamp, ws, { readySpreadMs: 0 }),
+    );
+    server.reads = 0;
+    socket.close();
+    await vi.waitFor(() => expect(sockets).toHaveLength(2));
+    return {
+      queryClient,
+      observer,
+      server,
+      reconnect: () => sockets[1]!.emit("open"),
+    };
+  }
+
+  it("asks for all loaded pages at once, each one time", async () => {
+    const { observer, server, reconnect } = await scrolledBack(400);
+    // No page is answered before every one of them is asked for.
+    const all = Promise.withResolvers<undefined>();
+    server.answer = async (page) => {
+      if (server.reads === 5) all.resolve(undefined);
+      await all.promise;
+      return json(page);
+    };
+    reconnect();
+    await vi.waitFor(() => expect(server.reads).toBe(5));
+    await vi.waitFor(() =>
+      expect(observer.getCurrentResult().isFetching).toBe(false),
+    );
+    expect(server.reads).toBe(5);
+  });
+
+  it("shows what changed in old pages, though no event told of it", async () => {
+    const { queryClient, observer, server, reconnect } =
+      await scrolledBack(400);
+    const loaded = flattenPages(cache(queryClient).pages);
+    expect(loaded).toEqual(server.history.slice(-250));
+    const [edited, deleted, boundary, reacted] = [170, 180, 250, 330].map(
+      (n) => server.history[n]!,
+    );
+    // The first row of a page, whose cursor the next read begins at.
+    expect(cache(queryClient).pages[2]!.messages[0]).toEqual(boundary);
+    server.history = [
+      ...server.history
+        .filter((row) => row !== deleted && row !== boundary)
+        .map((row) =>
+          row === edited
+            ? { ...row, content: "edited meanwhile", revision: 2 }
+            : row === reacted
+              ? {
+                  ...row,
+                  reactions: [{ emoji: "👍", user_ids: ["user-b"] }],
+                  revision: 2,
+                }
+              : row,
+        ),
+      ...Array.from({ length: 3 }, (_, n) => rows(1, 401 + n)[0]!),
+    ];
+    reconnect();
+    // All of it, and still down to the row the reader had reached.
+    await vi.waitFor(() =>
+      expect(flattenPages(cache(queryClient).pages)).toEqual(
+        server.history.slice(150),
+      ),
+    );
+    while (observer.getCurrentResult().hasNextPage)
+      await observer.fetchNextPage();
+    expect(flattenPages(cache(queryClient).pages)).toEqual(server.history);
+  });
+
+  it("leaves no hole when more was missed than one read holds", async () => {
+    const { queryClient, server, reconnect } = await scrolledBack(400);
+    server.history = [
+      ...server.history,
+      ...Array.from({ length: 300 }, (_, n) => rows(1, 401 + n)[0]!),
+    ];
+    reconnect();
+    await vi.waitFor(() =>
+      expect(flattenPages(cache(queryClient).pages)).toEqual(
+        server.history.slice(150),
+      ),
+    );
+  });
+
+  it("ends where the history now ends when the older messages are gone", async () => {
+    const { queryClient, observer, server, reconnect } =
+      await scrolledBack(400);
+    server.history = server.history.slice(-70);
+    reconnect();
+    await vi.waitFor(() =>
+      expect(flattenPages(cache(queryClient).pages)).toEqual(server.history),
+    );
+    expect(observer.getCurrentResult().hasNextPage).toBe(false);
+  });
+
+  it("keeps what is shown when one of the pages fails", async () => {
+    const { queryClient, observer, server, reconnect } =
+      await scrolledBack(400);
+    const shown = flattenPages(cache(queryClient).pages);
+    server.answer = (page) =>
+      server.reads === 3 ? json({ error: "internal" }, 503) : json(page);
+    reconnect();
+    await vi.waitFor(() =>
+      expect(observer.getCurrentResult().isRefetchError).toBe(true),
+    );
+    expect(flattenPages(cache(queryClient).pages)).toEqual(shown);
   });
 });
 
@@ -667,13 +959,7 @@ describe("private DM discovery and topicless resync", () => {
       c: "first-dm",
     });
     expect(
-      queryClient.getQueryData([
-        "user",
-        stamp.userId,
-        stamp.generation,
-        "dms",
-        "list",
-      ]),
+      queryClient.getQueryData(dmKeys.list(stamp.userId, stamp.generation)),
     ).toEqual([{ id: "first-dm" }]);
   });
   it("coalesces duplicate discovery and cannot subscribe unconfirmed foreign IDs", async () => {
@@ -732,7 +1018,7 @@ describe("private DM discovery and topicless resync", () => {
   it("preserves first-message deltas arriving while the discovered REST history is held", async () => {
     const queryClient = client();
     const { gateway: ws, socket } = gateway();
-    const held = deferred<Response>();
+    const held = Promise.withResolvers<Response>();
     const calls = install((url) => {
       if (url.pathname === "/api/dms") return json([{ id: "first-dm" }]);
       if (url.pathname === "/api/servers") return json([]);
@@ -812,7 +1098,7 @@ describe("private DM discovery and topicless resync", () => {
   it("a held discovery after same-account session replacement cannot subscribe or fetch history", async () => {
     const queryClient = client();
     const { gateway: ws, socket } = gateway();
-    const held = deferred<Response>();
+    const held = Promise.withResolvers<Response>();
     const calls = install((url) =>
       url.pathname === "/api/dms" ? held.promise : json([]),
     );
@@ -844,10 +1130,10 @@ describe("private DM discovery and topicless resync", () => {
     });
     await login(ada.email, "password123");
     const stamp = takeStamp()!;
-    queryClient.setQueryData(
-      ["user", stamp.userId, stamp.generation, "dms", "list"],
-      [{ id: "dm-a" }, { id: "dm-b" }],
-    );
+    queryClient.setQueryData(dmKeys.list(stamp.userId, stamp.generation), [
+      { id: "dm-a" },
+      { id: "dm-b" },
+    ]);
     ws.setTopics([
       { s: "dm-a", c: "dm-a" },
       { s: "dm-b", c: "dm-b" },
@@ -894,10 +1180,9 @@ describe("private DM discovery and topicless resync", () => {
     });
     await login(ada.email, "password123");
     const stamp = takeStamp()!;
-    queryClient.setQueryData(
-      ["user", stamp.userId, stamp.generation, "dms", "list"],
-      [{ id: "dm-a" }],
-    );
+    queryClient.setQueryData(dmKeys.list(stamp.userId, stamp.generation), [
+      { id: "dm-a" },
+    ]);
     await queryClient.fetchInfiniteQuery(
       messageQueryOptions(queryClient, stamp.userId, stamp.generation, "dm-a"),
     );
@@ -925,10 +1210,10 @@ describe("private DM discovery and topicless resync", () => {
     });
     await login(ada.email, "password123");
     const stamp = takeStamp()!;
-    queryClient.setQueryData(
-      ["user", stamp.userId, stamp.generation, "dms", "list"],
-      [{ id: "dm-a" }, { id: "dm-x" }],
-    );
+    queryClient.setQueryData(dmKeys.list(stamp.userId, stamp.generation), [
+      { id: "dm-a" },
+      { id: "dm-x" },
+    ]);
     ws.setTopics([
       { s: "dm-a", c: "dm-a" },
       { s: "dm-x", c: "dm-x" },
@@ -951,7 +1236,7 @@ describe("private DM discovery and topicless resync", () => {
 it("a second private DM announcement during a held list gets another authoritative discovery read", async () => {
   const queryClient = client();
   const { gateway: ws, socket } = gateway();
-  const firstList = deferred<Response>();
+  const firstList = Promise.withResolvers<Response>();
   let reads = 0;
   install((url) => {
     if (url.pathname === "/api/dms")
@@ -978,13 +1263,7 @@ it("a second private DM announcement during a held list gets another authoritati
     }),
   );
   expect(
-    queryClient.getQueryData([
-      "user",
-      stamp.userId,
-      stamp.generation,
-      "dms",
-      "list",
-    ]),
+    queryClient.getQueryData(dmKeys.list(stamp.userId, stamp.generation)),
   ).toEqual([{ id: "first" }, { id: "second" }]);
 });
 
@@ -1137,14 +1416,7 @@ it("an off-screen history is only invalidated and reads its canonical snapshot w
 
 it("says on the window when the history rereads it started have landed", async () => {
   const queryClient = client();
-  const sockets: Socket[] = [];
-  const ws = new Gateway({
-    open: () => {
-      const socket = new Socket();
-      sockets.push(socket);
-      return socket;
-    },
-  });
+  const { gateway: ws, sockets } = fakeGateway();
   gateways.push(ws);
   let reads = 0;
   install(() => json({ messages: rows(1, ++reads), has_more: false }));
@@ -1203,6 +1475,93 @@ it("spreads the refetch after a reconnect and folds the resume gaps into it", as
   // One refetch covers the reconnect and the gap it reported.
   expect(reads).toBe(2);
   expect(ws.cursorsSnapshot.get("c:channel")).toBe(6);
+});
+
+describe("the reads after a reconnect wait for the subscribes (GEL-1026)", () => {
+  /** An open channel, subscribed, whose socket was lost and is back. The
+   * server's history grows with `write`. */
+  async function back() {
+    vi.useFakeTimers();
+    cleanups.push(() => vi.useRealTimers());
+    const queryClient = client();
+    const { gateway: ws, socket, sockets } = gateway();
+    let written = 1;
+    let reads = 0;
+    install(() => {
+      reads++;
+      return json({ messages: rows(written), has_more: false });
+    });
+    await login(ada.email, "password123");
+    ws.setTopics([{ s: "server" }, { s: "server", c: "channel" }]);
+    socket.frame({ op: "ok", s: "server", n: 1 });
+    socket.frame({ op: "ok", s: "server", c: "channel", n: 1 });
+    await observe(queryClient);
+    cleanups.push(
+      attachRealtimeRecovery(queryClient, takeStamp()!, ws, {
+        readySpreadMs: 0,
+      }),
+    );
+    // What the first acknowledgement asked for has landed.
+    await vi.advanceTimersByTimeAsync(10);
+    reads = 0;
+    socket.close();
+    await vi.advanceTimersByTimeAsync(0);
+    sockets[1]!.emit("open");
+    await vi.advanceTimersByTimeAsync(10);
+    return {
+      ws,
+      server: sockets[1]!,
+      next: () => sockets[2]!,
+      write: () => void written++,
+      reads: () => reads,
+      shown: () => cache(queryClient).pages[0]!.messages.length,
+    };
+  }
+
+  it("reads once, and has what was written until the last answer", async () => {
+    const { ws, server, write, reads, shown } = await back();
+    // A gap known early does not start a round of its own.
+    server.frame({ op: "gap", s: "server", c: "channel" });
+    write();
+    server.frame({ op: "ok", s: "server", c: "channel", n: 2 });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(reads()).toBe(0);
+    write();
+    server.frame({ op: "ok", s: "server", n: 1 });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(reads()).toBe(1);
+    expect(shown()).toBe(3);
+    expect(ws.gapRecoveries()).toEqual([]);
+    expect(ws.cursorsSnapshot.get("c:channel")).toBe(2);
+  });
+
+  it("reads anyway when a subscribe is never answered", async () => {
+    const { server, write, reads, shown } = await back();
+    server.frame({ op: "ok", s: "server", n: 1 });
+    write();
+    await vi.advanceTimersByTimeAsync(CATCH_UP_LIMIT_MS - 20);
+    expect(reads()).toBe(0);
+    await vi.advanceTimersByTimeAsync(20);
+    expect(reads()).toBe(1);
+    expect(shown()).toBe(2);
+  });
+
+  it("a socket lost while it waits hands the round to the next one", async () => {
+    const { ws, server, next, write, reads, shown } = await back();
+    server.frame({ op: "gap", s: "server", c: "channel" });
+    server.close();
+    await vi.advanceTimersByTimeAsync(300);
+    next().emit("open");
+    write();
+    next().frame({ op: "ok", s: "server", n: 1 });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(reads()).toBe(0);
+    next().frame({ op: "ok", s: "server", c: "channel", n: 2 });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(reads()).toBe(1);
+    expect(shown()).toBe(2);
+    expect(ws.gapRecoveries()).toEqual([]);
+  });
 });
 
 it("a second reconnect during the spread joins the waiting round", async () => {
@@ -1319,7 +1678,7 @@ it("DM and topicless resync received before bridge attachment remain recoverable
 it("navigation replacing a bridge while discovery is held retains its pending DM intent", async () => {
   const queryClient = client();
   const { gateway: ws, socket } = gateway();
-  const oldResponse = deferred<Response>();
+  const oldResponse = Promise.withResolvers<Response>();
   let reads = 0;
   install((url) =>
     url.pathname === "/api/dms"
@@ -1345,13 +1704,7 @@ it("navigation replacing a bridge while discovery is held retains its pending DM
   oldResponse.resolve(json([]));
   await new Promise((r) => setTimeout(r, 20));
   expect(
-    queryClient.getQueryData([
-      "user",
-      stamp.userId,
-      stamp.generation,
-      "dms",
-      "list",
-    ]),
+    queryClient.getQueryData(dmKeys.list(stamp.userId, stamp.generation)),
   ).toEqual([{ id: "first-dm" }]);
   expect(socket.sent.map((s) => JSON.parse(s))).toContainEqual({
     op: "s",
@@ -1388,7 +1741,7 @@ describe("server access changes", () => {
     for (const key of [detail, other, list, history])
       queryClient.setQueryData(key, {});
 
-    applyAccessChange(queryClient, "user-a", 1, "s1");
+    refetchOnAccessChange(queryClient, "user-a", 1, "s1");
 
     const stale = (key: readonly unknown[]) =>
       queryClient.getQueryState(key)?.isInvalidated;
@@ -1588,25 +1941,26 @@ describe("a member's account deleted, and ownership moved (#519)", () => {
   });
 });
 
+const memberRow = (user_id: string, extra: Record<string, unknown> = {}) => ({
+  user_id,
+  name: `Name ${user_id}`,
+  username: user_id,
+  avatar_url: null,
+  joined_at: "2026-11-17T10:00:00Z",
+  deactivated: false,
+  bot: false,
+  status_text: null,
+  accent_color: null,
+  avatar_decoration: null,
+  role_ids: [],
+  role: "member",
+  ...extra,
+});
+
 describe("member joined (#621)", () => {
-  const row = (user_id: string, extra: Record<string, unknown> = {}) => ({
-    user_id,
-    name: `Name ${user_id}`,
-    username: user_id,
-    avatar_url: null,
-    joined_at: "2026-11-17T10:00:00Z",
-    deactivated: false,
-    bot: false,
-    status_text: null,
-    accent_color: null,
-    avatar_decoration: null,
-    role_ids: [],
-    role: "member",
-    ...extra,
-  });
   const joined = (
     user_id: string,
-    member: unknown = row(user_id),
+    member: unknown = memberRow(user_id),
     overrides: Partial<ChatEvent> = {},
   ): ChatEvent => ({
     op: "e",
@@ -1633,25 +1987,25 @@ describe("member joined (#621)", () => {
       avatar_decoration: null,
     });
     // A member row that is not the event's entity, or half of one.
-    expect(joinedMember(joined("user-b", row("user-c")))).toBeNull();
+    expect(joinedMember(joined("user-b", memberRow("user-c")))).toBeNull();
     expect(joinedMember(joined("user-b", { user_id: "user-b" }))).toBeNull();
     expect(joinedMember(joined("user-b", null))).toBeNull();
     // Other server events, and channel events.
     expect(
-      joinedMember(joined("user-b", row("user-b"), { t: "d" })),
+      joinedMember(joined("user-b", memberRow("user-b"), { t: "d" })),
     ).toBeNull();
     expect(
-      joinedMember(joined("user-b", row("user-b"), { c: "channel" })),
+      joinedMember(joined("user-b", memberRow("user-b"), { c: "channel" })),
     ).toBeNull();
     expect(
-      joinedMember(joined("user-b", row("user-b"), { d: { k: "a" } })),
+      joinedMember(joined("user-b", memberRow("user-b"), { d: { k: "a" } })),
     ).toBeNull();
     // An owner role or an unknown decoration is not taken from the wire.
     expect(
       joinedMember(
         joined(
           "user-b",
-          row("user-b", { role: "owner", avatar_decoration: "sparkles" }),
+          memberRow("user-b", { role: "owner", avatar_decoration: "sparkles" }),
         ),
       ),
     ).toMatchObject({ role: "member", avatar_decoration: null });
@@ -1662,7 +2016,7 @@ describe("member joined (#621)", () => {
     queryClient.setQueryData(serverKeys.detail("user-a", 1, "s1"), {
       id: "s1",
       channels: [],
-      members: [row("user-a")],
+      members: [memberRow("user-a")],
     });
 
     expect(
@@ -1678,7 +2032,7 @@ describe("member joined (#621)", () => {
       queryClient,
       "user-a",
       1,
-      joined("user-b", row("user-b", { name: "Renamed" })),
+      joined("user-b", memberRow("user-b", { name: "Renamed" })),
     );
     expect(listed(queryClient)).toEqual([
       "user-a:Name user-a",
@@ -1691,7 +2045,7 @@ describe("member joined (#621)", () => {
     queryClient.setQueryData(serverKeys.detail("user-a", 1, "s1"), {
       id: "s1",
       channels: [],
-      members: [row("user-a")],
+      members: [memberRow("user-a")],
     });
     queryClient.setQueryData(serverKeys.memberJoins("user-a", 1, "s1"), []);
     queryClient.setQueryData(serverKeys.memberJoins("user-a", 1, "s2"), []);
@@ -1715,7 +2069,7 @@ describe("member joined (#621)", () => {
     queryClient.setQueryData(serverKeys.detail("user-a", 1, "s1"), {
       id: "s1",
       channels: [],
-      members: [row("user-b")],
+      members: [memberRow("user-b")],
     });
     applyGatewayEvent(queryClient, "user-a", 1, joined("user-a"));
     expect(listed(queryClient)).toEqual(["user-b:Name user-b"]);
@@ -1723,20 +2077,6 @@ describe("member joined (#621)", () => {
 });
 
 describe("member left on their own (GEL-22)", () => {
-  const row = (user_id: string) => ({
-    user_id,
-    name: `Name ${user_id}`,
-    username: user_id,
-    avatar_url: null,
-    joined_at: "2026-11-17T10:00:00Z",
-    deactivated: false,
-    bot: false,
-    status_text: null,
-    accent_color: null,
-    avatar_decoration: null,
-    role_ids: [],
-    role: "member",
-  });
   const left = (
     user_id: string,
     overrides: Partial<ChatEvent> = {},
@@ -1755,7 +2095,7 @@ describe("member left on their own (GEL-22)", () => {
     queryClient.setQueryData(serverKeys.detail("user-a", 1, "s1"), {
       id: "s1",
       channels: [],
-      members: [row("user-a"), row("user-b"), row("user-c")],
+      members: [memberRow("user-a"), memberRow("user-b"), memberRow("user-c")],
     });
     return queryClient;
   };
@@ -1912,22 +2252,15 @@ describe("live profile changes (GEL-278)", () => {
     d: { k: "m", profile: raw },
     ...overrides,
   });
-  const member = (user_id: string, name: string) => ({
-    user_id,
-    name,
-    username: name.toLowerCase(),
-    avatar_url: null,
-    joined_at: "2026-11-17T10:00:00Z",
-    deactivated: false,
-    bot: false,
-    status_text: null,
-    accent_color: null,
-    avatar_decoration: null,
-    role_ids: ["r1"],
-    role: "owner",
-    nickname: null,
-    server_avatar_url: null,
-  });
+  const member = (user_id: string, name: string) =>
+    fakeMember(user_id, name, {
+      joined_at: "2026-11-17T10:00:00Z",
+      status_text: null,
+      accent_color: null,
+      avatar_decoration: null,
+      role_ids: ["r1"],
+      role: "owner",
+    });
   const message = (id: string, author: string, name: string): Message => ({
     ...rows(1)[0]!,
     id,

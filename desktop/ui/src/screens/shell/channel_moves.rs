@@ -3,6 +3,8 @@
 //! web's `components/useChannelMoves.ts`): by dragging a row, with
 //! Strg/⌘+Umschalt+↑/↓ on a focused one, and from its menu.
 
+use std::ops::Range;
+
 use egui::{Context, Id, Rect, Response, Ui, Vec2, pos2};
 use gelabber_client::rank::Direction;
 use gelabber_client::{ListMove, ListRow, ListSlot, ServerDetail, SlotKind};
@@ -14,7 +16,7 @@ use super::channel_sidebar::{Listed, listed};
 use super::collapsed;
 use super::personal_list::{self, Personal, PinMove};
 use crate::app::AppCtx;
-use crate::theme::{Theme, corner};
+use crate::theme::Theme;
 
 /// The list's name for [`arranging`].
 const LIST: &str = "channels";
@@ -33,6 +35,10 @@ pub(super) struct Drag {
     held: Option<(Uuid, f64)>,
     /// The categories that opened on the way.
     opened: Vec<Uuid>,
+    /// Where it would go, over the list only.
+    drop: Option<Drop>,
+    /// The slot the others make room before; `None` in its own place.
+    gap: Option<usize>,
 }
 
 /// The list as it is drawn.
@@ -42,6 +48,10 @@ pub(super) struct View<'a> {
     pub slots: Vec<ListSlot>,
     /// How many of the `slots` at the top belong to the pinned channels.
     pub pins: usize,
+    /// Where each row stands, with room for the carried one.
+    pub tops: Vec<f32>,
+    /// The carried row, with the people in it or the channels of it.
+    pub block: Range<usize>,
 }
 
 /// A move in the order for everyone, or among the pinned channels.
@@ -51,13 +61,63 @@ pub(super) enum Made {
     Pin(PinMove),
 }
 
-/// The height of the line that marks a drop, and its move.
+/// How far down the list the row goes, and its move.
+#[derive(Clone, Copy, Debug)]
 pub(super) struct Drop {
     top: f32,
     pub made: Made,
 }
 
-impl View<'_> {
+impl<'a> View<'a> {
+    pub fn new(
+        server: &'a ServerDetail,
+        personal: &'a Personal,
+        slots: Vec<ListSlot>,
+        pins: usize,
+        carried: Option<&Drag>,
+    ) -> Self {
+        let own = |slot: &ListSlot| matches!((slot.kind, carried), (SlotKind::Row(row), Some(drag)) if row == drag.row);
+        let block = slots.iter().position(own).map_or(0..0, |at| {
+            let whole = matches!(slots[at].kind, SlotKind::Row(ListRow::Category(_)));
+            let inside = slots[at + 1..].iter().take_while(|slot| match slot.kind {
+                SlotKind::People => true,
+                SlotKind::Row(ListRow::Channel(_)) | SlotKind::Empty => whole,
+                SlotKind::Row(ListRow::Category(_)) | SlotKind::Heading => false,
+            });
+            at..at + 1 + inside.count()
+        });
+        let gap = carried.and_then(|drag| drag.gap).unwrap_or(block.start);
+        let heights = heights(&slots);
+        let tops = arranging::tops(&heights, block.clone(), gap.min(slots.len()));
+        Self {
+            server,
+            personal,
+            slots,
+            pins,
+            tops,
+            block,
+        }
+    }
+
+    /// `y` as if no row was carried; `None` in the room for the carried one.
+    fn under(&self, y: f32) -> Option<f32> {
+        let heights = heights(&self.slots);
+        let (row, within) = arranging::row_at(&heights, &self.tops, self.block.clone(), y)?;
+        let end = self.slots.last().map_or(0.0, |slot| slot.end);
+        Some(self.slots.get(row).map_or(end, |slot| slot.start) + within)
+    }
+
+    /// The folded category at `y`, for a channel held over it.
+    fn folded_at(&self, ctx: &Context, row: ListRow, y: f32) -> Option<Uuid> {
+        let slot = self.slots.iter().find(|s| y >= s.start && y < s.end)?;
+        let (ListRow::Channel(channel), SlotKind::Row(ListRow::Category(id))) = (row, slot.kind)
+        else {
+            return None;
+        };
+        let folded = collapsed::of(ctx, self.personal.account, self.server.server.id);
+        (!self.personal.pinned.contains(&channel) && folded.contains(&id)).then_some(id)
+    }
+
     /// The nearest place to `y` for `row`; `None` where that is its own. The
     /// pinned channels keep to themselves: they go nowhere else, and nothing
     /// else goes there.
@@ -77,6 +137,10 @@ impl View<'_> {
             _ => None,
         }
     }
+}
+
+fn heights(slots: &[ListSlot]) -> Vec<f32> {
+    slots.iter().map(|slot| slot.end - slot.start).collect()
 }
 
 /// [`View::drop_at`] in the gaps between the pinned channels.
@@ -113,6 +177,23 @@ fn drag_id() -> Id {
     Id::unique("channel-drag")
 }
 
+/// The row let go in this frame, and its move: the others have closed up by
+/// the time the row is asked.
+fn dropped_id() -> Id {
+    Id::unique("channel-dropped")
+}
+
+/// People came into a room of the list or left it: see
+/// [`arranging::came_or_went`].
+pub(super) fn came_or_went(ctx: &Context, rows: u64) {
+    arranging::came_or_went(ctx, LIST, rows);
+}
+
+/// How long a row takes to its place: see [`arranging::glide`].
+pub(super) fn glide(ctx: &Context, carried: bool) -> f32 {
+    arranging::glide(ctx, LIST, carried)
+}
+
 /// Folds or opens the category in the account's list.
 fn fold(ctx: &Context, account: Uuid, server: &ServerDetail, category: Uuid, folded: bool) {
     let id = server.server.id;
@@ -126,11 +207,17 @@ fn fold(ctx: &Context, account: Uuid, server: &ServerDetail, category: Uuid, fol
 /// back, the categories that opened on the way fold again; the one it goes
 /// into opens with the move.
 pub(super) fn carried(ui: &Ui, account: Uuid, server: &ServerDetail) -> Option<Drag> {
+    ui.data_mut(|d| d.remove::<(ListRow, Made)>(dropped_id()));
     let drag: Drag = ui.data(|d| d.get_temp(drag_id()))?;
-    if !arranging::carry_over(ui) {
+    let Some(end) = arranging::carry_over(ui) else {
         return Some(drag);
-    }
-    ui.data_mut(|d| d.remove::<Drag>(drag_id()));
+    };
+    ui.data_mut(|d| {
+        d.remove::<Drag>(drag_id());
+        if let (arranging::End::LetGo, Some(drop)) = (end, drag.drop) {
+            d.insert_temp(dropped_id(), (drag.row, drop.made));
+        }
+    });
     for category in drag.opened {
         fold(ui.ctx(), account, server, category, true);
     }
@@ -138,7 +225,9 @@ pub(super) fn carried(ui: &Ui, account: Uuid, server: &ServerDetail) -> Option<D
 }
 
 /// Lets the mouse carry `row` over the list, whose visible part is `list`
-/// and whose content starts at `top`. The answer is where it was let go.
+/// and whose content starts at `top`. The answer is the move once it was let
+/// go. A folded category opens while a channel is held over it, and the list
+/// scrolls while the row is held at its edge.
 pub(super) fn drag(
     ui: &Ui,
     response: &Response,
@@ -146,84 +235,67 @@ pub(super) fn drag(
     view: &View,
     list: Rect,
     top: f32,
-) -> Option<Drop> {
+) -> Option<Made> {
+    if !response.dragged_by(egui::PointerButton::Primary) {
+        let let_go: Option<(ListRow, Made)> = ui.data(|d| d.get_temp(dropped_id()));
+        return let_go.filter(|(of, _)| *of == row).map(|(_, made)| made);
+    }
     let pointer = ui.ctx().pointer_latest_pos()?;
-    if response.dragged_by(egui::PointerButton::Primary) {
-        let last: Option<Drag> = ui.data(|d| d.get_temp(drag_id()));
-        if last.is_none_or(|last| last.row != row) {
-            let origin = ui.input(|i| i.pointer.press_origin()).unwrap_or(pointer);
-            let drag = Drag {
-                row,
-                grab: response.rect.min - origin,
-                held: None,
-                opened: Vec::new(),
+    let last: Option<Drag> = ui.data(|d| d.get_temp(drag_id()));
+    let mut drag = last.filter(|last| last.row == row).unwrap_or_else(|| {
+        let origin = ui.input(|i| i.pointer.press_origin()).unwrap_or(pointer);
+        Drag {
+            row,
+            grab: response.rect.min - origin,
+            held: None,
+            opened: Vec::new(),
+            drop: None,
+            gap: None,
+        }
+    });
+    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+    let inside = list.contains(pointer);
+    if !inside {
+        (drag.drop, drag.gap, drag.held) = (None, None, None);
+    } else if let Some(y) = view.under(pointer.y - top) {
+        // In the room it has it still goes there.
+        drag.drop = view.drop_at(row, y);
+        let over = view.folded_at(ui.ctx(), row, y);
+        // Over a folded category the room stays where it was: the category
+        // would slip away under the pointer.
+        if over.is_none() {
+            let at = |drop: Drop| {
+                let from = |slot: &ListSlot| slot.start >= drop.top - 0.5;
+                view.slots.iter().position(from).unwrap_or(view.slots.len())
             };
-            ui.data_mut(|d| d.insert_temp(drag_id(), drag));
+            drag.gap = drag.drop.map(at);
         }
-        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-        return None;
-    }
-    // After Esc the button is still down.
-    let let_go = response.drag_stopped_by(egui::PointerButton::Primary);
-    (let_go && list.contains(pointer))
-        .then(|| view.drop_at(row, pointer.y - top))
-        .flatten()
-}
-
-/// Where the carried row would go, as a line between two rows. A folded
-/// category opens while a channel is held over it, and the list scrolls
-/// while the row is held at its edge.
-pub(super) fn mark(ui: &Ui, theme: &Theme, view: &View, list: Rect, area: Rect) {
-    let Some(mut drag): Option<Drag> = ui.data(|d| d.get_temp(drag_id())) else {
-        return;
-    };
-    let pointer = ui.ctx().pointer_latest_pos();
-    let Some(at) = pointer.filter(|at| list.contains(*at)) else {
-        return;
-    };
-    let y = at.y - area.top();
-    if let Some(drop) = view.drop_at(drag.row, y) {
-        let line = Rect::from_x_y_ranges(
-            area.left() + 10.0..=area.right() - 10.0,
-            area.top() + drop.top - 2.0..=area.top() + drop.top + 1.0,
-        );
-        // Over the carried copy, which is as wide as the list.
-        let painter = ui
-            .painter()
-            .clone()
-            .with_layer_id(arranging::carried_layer());
-        painter.rect_filled(line, corner(2.0), theme.c.accent);
-    }
-    let (account, server) = (view.personal.account, view.server);
-    let folded = collapsed::of(ui.ctx(), account, server.server.id);
-    let over = view
-        .slots
-        .iter()
-        .find(|slot| y >= slot.start && y < slot.end);
-    let over = over.and_then(|slot| match (drag.row, slot.kind) {
-        (ListRow::Channel(channel), SlotKind::Row(ListRow::Category(id))) => {
-            (!view.personal.pinned.contains(&channel)).then_some(id)
-        }
-        _ => None,
-    });
-    let now = ui.input(|i| i.time);
-    drag.held = over.filter(|id| folded.contains(id)).map(|id| {
-        let since = drag.held.filter(|(held, _)| *held == id);
-        since.unwrap_or((id, now))
-    });
-    if let Some((id, since)) = drag.held {
-        let left = since + OPEN_AFTER - now;
-        if left <= 0.0 {
-            fold(ui.ctx(), account, server, id, false);
-            drag.opened.push(id);
-            drag.held = None;
-        } else {
-            let left = std::time::Duration::from_secs_f64(left);
-            ui.ctx().request_repaint_after(left);
-        }
+        let now = ui.input(|i| i.time);
+        drag.held = over.map(|id| {
+            let since = drag.held.filter(|(held, _)| *held == id);
+            since.unwrap_or((id, now))
+        });
+        open_held(ui, &mut drag, view, now);
     }
     ui.data_mut(|d| d.insert_temp(drag_id(), drag));
-    arranging::scroll_at_edge(ui, list);
+    if inside {
+        arranging::scroll_at_edge(ui, list);
+    }
+    None
+}
+
+/// Opens the folded category the row is held over, once it is time.
+fn open_held(ui: &Ui, drag: &mut Drag, view: &View, now: f64) {
+    let Some((id, since)) = drag.held else { return };
+    let left = since + OPEN_AFTER - now;
+    if left > 0.0 {
+        let left = std::time::Duration::from_secs_f64(left);
+        ui.ctx().request_repaint_after(left);
+        return;
+    }
+    fold(ui.ctx(), view.personal.account, view.server, id, false);
+    drag.opened.push(id);
+    drag.held = None;
 }
 
 /// Where the list shows `row`: its place, of how many, and under which
@@ -246,7 +318,7 @@ fn standing(
                 ids.push(channel.id);
                 continue;
             }
-            Listed::Empty => continue,
+            Listed::Empty(_) => continue,
             Listed::Section => servers::voice_heading().to_owned(),
             Listed::Category(category) => category.name().to_owned(),
         };
@@ -328,16 +400,12 @@ fn go_for_everyone(
     let Some((position, count, heading)) = standing(&after, row, &personal.unseen) else {
         return;
     };
-    let mut text = match (row, &heading) {
+    let text = match (row, &heading) {
         (ListRow::Category(_), _) => shell::rail_position(position, count),
         (_, Some(heading)) => shell::channels_position_in(position, count, heading),
         (_, None) => shell::channels_position_loose(position, count),
     };
     if let ListMove::Channel { id, to } = made {
-        let limited = |c: &&gelabber_client::Category| Some(c.id) == to.category && c.limited;
-        if from != to.category && after.categories.iter().any(|c| limited(&c)) {
-            text = format!("{text}. {}", shell::channels_access_stays());
-        }
         let kind = after.channels.iter().find(|c| c.id == id).map(|c| c.kind);
         if let Some(into) = kind.and_then(|kind| after.category_showing(kind, to)) {
             fold(ctx, personal.account, &after, into, false);
@@ -369,12 +437,10 @@ pub(super) fn announce(ui: &Ui, list: Rect) {
     arranging::announce(ui, LIST, list);
 }
 
-/// The rows' heights, for the drops: `slot` gives each row's part and
-/// height.
-pub(super) fn slots<T>(rows: &[T], slot: impl Fn(&T) -> (SlotKind, f32)) -> Vec<ListSlot> {
+/// The rows' places without a carried one, from each row's part and height.
+pub(super) fn slots(rows: impl Iterator<Item = (SlotKind, f32)>) -> Vec<ListSlot> {
     let mut start = 0.0;
-    let place = rows.iter().map(|row| {
-        let (kind, height) = slot(row);
+    let place = rows.map(|(kind, height)| {
         let slot = ListSlot {
             kind,
             start,
@@ -394,7 +460,7 @@ pub(super) fn carried_copy(ui: &mut Ui, theme: &Theme, drag: &Drag, size: Vec2, 
     };
     let painter = over.painter();
     for color in [theme.c.panel, theme.c.selected] {
-        super::common::fill(painter, place, theme.radius.md, color);
+        super::common::fill(painter, place, theme.radius.sm, color);
     }
     let max = place.width() - 20.0;
     let label = super::common::line(&over, name, crate::text::BODY, theme.c.text, max);

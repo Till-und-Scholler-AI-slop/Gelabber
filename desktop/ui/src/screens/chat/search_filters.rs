@@ -1,18 +1,18 @@
-//! The filters typed into the search field (GEL-141;
-//! web/src/messages/searchFilters.ts): `from:anna has:image Snacks`. The
-//! field's text is the only place they are kept: the filter row and the
-//! suggestions write into it. Held to the web client's cases,
-//! searchFilters.cases.json.
+//! What a search looks for: its words, and the filters set as marks in its
+//! field. Filters can also be typed, `from:anna has:image Snacks` (GEL-141;
+//! web/src/messages/searchFilters.ts): they become marks. Held to the web
+//! client's cases, searchFilters.cases.json.
 
 use std::cmp::{max, min};
 
 use chrono::{Days, NaiveDate};
-use gelabber_client::SearchQuery;
-use gelabber_i18n::chat as texts;
+use gelabber_client::{Message, SearchQuery};
+use gelabber_i18n::{chat as texts, intl};
 use uuid::Uuid;
 
 use super::calendar;
 use super::mentions::{Kind, Member};
+use crate::screens::server_settings::roles::fold;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
@@ -36,7 +36,7 @@ impl Key {
     pub const DATES: [Self; 3] = [Self::Before, Self::During, Self::After];
 
     /// As it is typed, before its colon.
-    pub fn word(self) -> &'static str {
+    fn word(self) -> &'static str {
         match self {
             Self::From => "from",
             Self::Mentions => "mentions",
@@ -92,6 +92,21 @@ impl Has {
             Self::Link => texts::search_has_link(),
         }
     }
+
+    pub fn is_in(self, message: &Message) -> bool {
+        let typed = |kind: &str| {
+            let mut files = message.attachments.iter();
+            files.any(|file| file.content_type.starts_with(kind))
+        };
+        match self {
+            Self::File => !message.attachments.is_empty(),
+            Self::Image => typed("image/"),
+            Self::Video => typed("video/"),
+            Self::Link => {
+                message.content.contains("https://") || message.content.contains("http://")
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -101,6 +116,90 @@ pub enum Filter {
     Has(Has),
     /// [`Key::is_date`] and a day of the reader's calendar.
     Date(Key, NaiveDate),
+}
+
+impl Filter {
+    fn key(&self) -> Key {
+        match self {
+            Self::From(_) => Key::From,
+            Self::Mentions(_) => Key::Mentions,
+            Self::Has(_) => Key::Has,
+            Self::Date(key, _) => *key,
+        }
+    }
+
+    /// As its mark says it: "Von Jonas", "Nach 28.03.2026".
+    pub fn label(&self) -> String {
+        let value = match self {
+            Self::From(person) | Self::Mentions(person) => person.name.clone(),
+            Self::Has(has) => has.label().to_owned(),
+            Self::Date(_, day) => {
+                intl::format_date(&calendar::date_fields(*day), intl::DateStyle::Medium)
+            }
+        };
+        format!("{} {value}", self.key().label())
+    }
+
+    /// Whether this one takes the place of `old`.
+    fn replaces(&self, old: &Self) -> bool {
+        match (self.key(), old.key()) {
+            (Key::Has, _) => self == old,
+            (Key::During, old) => old.is_date(),
+            (new, old) => new == old || (new.is_date() && old == Key::During),
+        }
+    }
+}
+
+/// Sets `filter` among `marks`, at their end.
+pub fn set(marks: &mut Vec<Filter>, filter: Filter) {
+    marks.retain(|old| !filter.replaces(old));
+    marks.push(filter);
+}
+
+/// What `key` says with `value` typed for it.
+pub fn value_of(key: Key, value: &str, people: &[Member]) -> Option<Filter> {
+    let value = value.trim().trim_matches('"').to_owned();
+    let typed = Some(Typed { key, value });
+    let piece = Piece {
+        start: 0,
+        text: "",
+        typed,
+    };
+    piece.filter(people)
+}
+
+/// Takes the filters typed into `text` out of it: they become marks. One
+/// still being typed at its end is returned, with what is there of it.
+pub fn take(
+    text: &mut String,
+    marks: &mut Vec<Filter>,
+    people: &[Member],
+) -> Option<(Key, String)> {
+    let mut words = Vec::new();
+    let mut asked = None;
+    let mut took = false;
+    for piece in pieces(text) {
+        let at_end = piece.end() == text.len();
+        match (piece.filter(people), &piece.typed) {
+            (Some(filter), _) if !at_end => {
+                set(marks, filter);
+                took = true;
+            }
+            (_, Some(typed)) if at_end => {
+                asked = Some((typed.key, typed.value.clone()));
+                took = true;
+            }
+            _ => words.push(piece.text),
+        }
+    }
+    if took {
+        let mut left = words.join(" ");
+        if !left.is_empty() {
+            left.push(' ');
+        }
+        *text = left;
+    }
+    asked
 }
 
 /// `key:value` as typed, whatever the value says.
@@ -202,22 +301,6 @@ fn person_called<'a>(value: &str, people: &'a [Member]) -> Option<&'a Member> {
         .or(only)
 }
 
-/// What names `person` in the field: the shortest that reads as them.
-pub fn person_value(person: &Member, people: &[Member]) -> String {
-    if let Some(username) = username(person) {
-        return username.to_owned();
-    }
-    let name = &person.name;
-    let reads = !name.contains('"') && person_called(name, people).map(|p| p.id) == Some(person.id);
-    if !reads {
-        person.id.to_string()
-    } else if name.contains(char::is_whitespace) {
-        format!("\"{name}\"")
-    } else {
-        name.clone()
-    }
-}
-
 /// `2026-03-01` or `1.3.2026`, when the calendar has that day.
 fn day_of(value: &str) -> Option<NaiveDate> {
     let number = |text: &str, digits: std::ops::RangeInclusive<usize>| {
@@ -258,28 +341,78 @@ impl Search {
             match piece.filter(people) {
                 None if piece.typed.is_some() && piece.end() == text.len() => {}
                 None => words.push(piece.text),
-                Some(Filter::From(person)) => search.author = Some(person.id),
-                Some(Filter::Mentions(person)) => search.mentions = Some(person.id),
-                Some(Filter::Has(has)) => {
-                    if !search.has.contains(&has) {
-                        search.has.push(has);
-                    }
-                }
-                Some(Filter::Date(key, day)) => {
-                    let next = day + Days::new(1);
-                    if key != Key::Before {
-                        let from = if key == Key::During { day } else { next };
-                        search.since = max(search.since, Some(from));
-                    }
-                    if key != Key::After {
-                        let to = if key == Key::During { next } else { day };
-                        search.until = Some(search.until.map_or(to, |until| min(until, to)));
-                    }
-                }
+                Some(filter) => search.add(&filter),
             }
         }
         search.q = words.join(" ");
         search
+    }
+
+    /// What `text` looks for among what `marks` leave.
+    pub fn with(text: &str, marks: &[Filter], people: &[Member]) -> Self {
+        let mut search = Self::read(text, people);
+        for filter in marks {
+            search.add(filter);
+        }
+        search
+    }
+
+    fn add(&mut self, filter: &Filter) {
+        match filter {
+            Filter::From(person) => self.author = Some(person.id),
+            Filter::Mentions(person) => self.mentions = Some(person.id),
+            Filter::Has(has) => {
+                if !self.has.contains(has) {
+                    self.has.push(*has);
+                }
+            }
+            Filter::Date(key, day) => {
+                let (key, day) = (*key, *day);
+                let next = day + Days::new(1);
+                if key != Key::Before {
+                    let from = if key == Key::During { day } else { next };
+                    self.since = max(self.since, Some(from));
+                }
+                if key != Key::After {
+                    let to = if key == Key::During { next } else { day };
+                    self.until = Some(self.until.map_or(to, |until| min(until, to)));
+                }
+            }
+        }
+    }
+
+    /// Whether `message` is one of those looked for, for a list that is all
+    /// here: the words anywhere in it, those after a minus nowhere.
+    pub fn finds(&self, message: &Message) -> bool {
+        let said = message.content.to_lowercase();
+        let words = pieces(&self.q).into_iter().all(|piece| {
+            let word = piece.text.to_lowercase();
+            let (wanted, word) = match word.strip_prefix('-') {
+                Some(word) if !word.is_empty() => (false, word.to_owned()),
+                _ => (true, word),
+            };
+            said.contains(word.trim_matches('"')) == wanted
+        });
+        let sent = message
+            .created_at
+            .with_timezone(&chrono::Local)
+            .date_naive();
+        words
+            && self.author.is_none_or(|id| message.author.id == id)
+            && self
+                .mentions
+                .is_none_or(|id| message.mentions.contains(&id))
+            && self.has.iter().all(|has| has.is_in(message))
+            && self.since.is_none_or(|day| sent >= day)
+            && self.until.is_none_or(|day| sent < day)
+    }
+
+    /// With one more kind of content asked for.
+    pub fn holding(mut self, has: Option<Has>) -> Self {
+        if let Some(has) = has {
+            self.add(&Filter::Has(has));
+        }
+        self
     }
 
     /// Whether there is anything to ask the server for.
@@ -303,93 +436,12 @@ impl Search {
     }
 }
 
-/// The filters `text` has, in its order.
-pub fn filters_in(text: &str, people: &[Member]) -> Vec<Filter> {
-    pieces(text)
-        .iter()
-        .filter_map(|p| p.filter(people))
-        .collect()
-}
-
-/// `text` without the filters `drop` names.
-fn without(text: &str, drop: impl Fn(&Typed) -> bool) -> String {
-    let kept = pieces(text)
-        .into_iter()
-        .filter(|piece| !piece.typed.as_ref().is_some_and(&drop));
-    kept.map(|piece| piece.text).collect::<Vec<_>>().join(" ")
-}
-
-/// Whether a new `key:value` takes the place of `old`.
-fn replaces(key: Key, value: &str, old: &Typed) -> bool {
-    match key {
-        Key::Has => old.key == Key::Has && (old.value.is_empty() || old.value == value),
-        Key::During => old.key.is_date(),
-        _ => old.key == key || (key.is_date() && old.key == Key::During),
-    }
-}
-
-/// `text` with the filter `key` set, at its end. Without a value it is to be
-/// typed there.
-pub fn put(text: &str, key: Key, value: &str) -> String {
-    let rest = without(text, |old| replaces(key, value, old));
-    let gap = if rest.is_empty() { "" } else { " " };
-    let end = if value.is_empty() { "" } else { " " };
-    format!("{rest}{gap}{}:{value}{end}", key.word())
-}
-
-pub fn drop_filters(text: &str, keys: &[Key]) -> String {
-    without(text, |typed| keys.contains(&typed.key))
-}
-
-/// What the suggestions are for.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Asked {
-    /// The word at the caret may become a filter; every one for "".
-    Key(String),
-    /// The filter at the caret; `done` once its value is one.
-    Value { key: Key, value: String, done: bool },
-}
-
-fn piece_at(text: &str, caret: usize) -> Option<Piece<'_>> {
-    let at = text
-        .char_indices()
-        .nth(caret)
-        .map_or(text.len(), |(byte, _)| byte);
-    pieces(text)
-        .into_iter()
-        .find(|piece| piece.start < at && at <= piece.end())
-}
-
-/// What is suggested at `caret`, in characters.
-pub fn asked_at(text: &str, caret: usize, people: &[Member]) -> Option<Asked> {
-    if text.trim().is_empty() {
-        return Some(Asked::Key(String::new()));
-    }
-    let piece = piece_at(text, caret)?;
-    let done = piece.filter(people).is_some();
-    if let Some(Typed { key, value }) = piece.typed {
-        return Some(Asked::Value { key, value, done });
-    }
-    let word = piece.text;
-    let ends = text[..piece.end()].chars().count() == caret;
-    (ends && word.chars().count() >= 2 && word.chars().all(char::is_alphabetic))
-        .then(|| Asked::Key(word.to_lowercase()))
-}
-
-/// `text` with `key:value` in place of what is typed at `caret`.
-pub fn pick_at(text: &str, caret: usize, key: Key, value: &str) -> String {
-    let rest = piece_at(text, caret).map_or_else(
-        || text.to_owned(),
-        |piece| format!("{}{}", &text[..piece.start], &text[piece.end()..]),
-    );
-    put(rest.trim(), key, value)
-}
-
-/// Those whose name or username has what is typed, best first.
+/// Those whose name or username has what is typed, ignoring case and
+/// accents, best first.
 pub fn people_for<'a>(value: &str, people: &'a [Member]) -> Vec<&'a Member> {
-    let called = value.strip_prefix('@').unwrap_or(value).to_lowercase();
+    let called = fold(value.strip_prefix('@').unwrap_or(value));
     let rank = |person: &Member| {
-        let name = person.name.to_lowercase();
+        let name = fold(&person.name);
         if name.starts_with(&called) {
             Some(0)
         } else if name.contains(&called) {
@@ -402,7 +454,7 @@ pub fn people_for<'a>(value: &str, people: &'a [Member]) -> Vec<&'a Member> {
     found.sort_by_key(|(rank, _)| *rank);
     found
         .into_iter()
-        .take(8)
+        .take(40)
         .map(|(_, person)| person)
         .collect()
 }
@@ -419,7 +471,6 @@ mod tests {
         people: Vec<Person>,
         reads: Vec<Read>,
         tokens: Vec<Token>,
-        puts: Vec<Put>,
     }
 
     #[derive(Deserialize)]
@@ -447,14 +498,6 @@ mod tests {
         value: String,
     }
 
-    #[derive(Deserialize)]
-    struct Put {
-        text: String,
-        key: String,
-        value: String,
-        then: String,
-    }
-
     fn cases() -> (Vec<Member>, Cases) {
         let cases: Cases = serde_json::from_str(include_str!(
             "../../../../../web/src/messages/searchFilters.cases.json"
@@ -472,12 +515,8 @@ mod tests {
         (people.collect(), cases)
     }
 
-    fn key(word: &str) -> Key {
-        Key::ALL.into_iter().find(|key| key.word() == word).unwrap()
-    }
-
     #[test]
-    fn filters_read_and_write_as_in_the_web_client() {
+    fn filters_read_as_in_the_web_client() {
         let (people, cases) = cases();
         for case in cases.reads {
             let has = case.has.iter();
@@ -494,50 +533,48 @@ mod tests {
             assert_eq!(Search::read(&case.text, &people), wanted, "{}", case.text);
         }
         for Token { person, value } in cases.tokens {
-            let of = people.iter().find(|p| p.id == person).unwrap();
-            assert_eq!(person_value(of, &people), value);
             let read = Search::read(&format!("from:{value}"), &people);
             assert_eq!(read.author, Some(person));
-        }
-        for case in cases.puts {
-            assert_eq!(put(&case.text, key(&case.key), &case.value), case.then);
         }
     }
 
     #[test]
-    fn suggestions_are_for_what_is_typed_at_the_caret() {
+    fn a_filter_still_typed_is_taken_out_with_its_value() {
         let (people, _) = cases();
-        let asked = |text: &str| asked_at(text, text.chars().count(), &people);
-        assert_eq!(asked(""), Some(Asked::Key(String::new())));
-        assert_eq!(asked("Grüße Fr"), Some(Asked::Key("fr".into())));
-        assert_eq!(asked("a"), None);
-        assert_eq!(asked("Snacks "), None);
-        let value = |key, value: &str, done| {
-            let value = value.to_owned();
-            Some(Asked::Value { key, value, done })
+        let take = |typed: &str| {
+            let (mut text, mut marks) = (typed.to_owned(), Vec::new());
+            let asked = take(&mut text, &mut marks, &people);
+            (text, marks.len(), asked)
         };
-        assert_eq!(
-            asked_at("from:a Snacks", 6, &people),
-            value(Key::From, "a", false)
-        );
-        assert_eq!(asked("has:link"), value(Key::Has, "link", true));
-        assert_eq!(pick_at("Größe fr", 8, Key::From, ""), "Größe from:");
-        assert_eq!(
-            pick_at("from:a Snacks", 6, Key::From, "ben"),
-            "Snacks from:ben "
-        );
+        assert_eq!(take("Snacks"), ("Snacks".into(), 0, None));
+        let asked = Some((Key::From, "a".to_owned()));
+        assert_eq!(take("Snacks from:a"), ("Snacks ".into(), 0, asked));
+        assert_eq!(take("has:link Snacks"), ("Snacks ".into(), 1, None));
+        // It names nobody: words.
+        let nobody = "from:niemand Snacks";
+        assert_eq!(take(nobody), (nobody.into(), 0, None));
         let names = |value: &str| -> Vec<String> {
             let found = people_for(value, &people);
             found.into_iter().map(|p| p.name.clone()).collect()
         };
         assert_eq!(names("be"), ["Ben", "ben", "Anna Berg"]);
         assert_eq!(names("@anna."), ["Anna Berg"]);
+        assert_eq!(names("bérg"), ["Anna Berg"]);
+        let jose = [Member::person(Uuid::from_u128(1), "José")];
+        assert_eq!(people_for("jose", &jose), [&jose[0]]);
     }
 
     #[test]
-    fn a_day_begins_at_the_reader_s_midnight() {
-        let query = Search::read("after:2026-02-28", &[]).query(false);
-        let since = query.since.unwrap().with_timezone(&chrono::Local);
-        assert_eq!(since.naive_local().to_string(), "2026-03-01 00:00:00");
+    fn a_day_takes_the_place_of_a_range() {
+        let day = |d| NaiveDate::from_ymd_opt(2026, 3, d).unwrap();
+        let mut marks = Vec::new();
+        set(&mut marks, Filter::Date(Key::After, day(1)));
+        set(&mut marks, Filter::Date(Key::Before, day(9)));
+        assert_eq!(marks.len(), 2);
+        set(&mut marks, Filter::Date(Key::During, day(4)));
+        assert_eq!(marks, [Filter::Date(Key::During, day(4))]);
+        set(&mut marks, Filter::Has(Has::Image));
+        set(&mut marks, Filter::Has(Has::Link));
+        assert_eq!(marks.len(), 3);
     }
 }

@@ -13,8 +13,8 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 use crate::app::testkit::{
-    FakeApi, HOME, LENA, click, click_role, launcher, wait_for, wait_for_label, wait_until,
-    workspace,
+    FakeApi, HOME, LENA, add_members, click, click_role, launcher, wait_for, wait_for_label,
+    wait_until, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 use crate::screens::settings::prefs;
@@ -30,15 +30,7 @@ fn home() -> FakeApi {
     FakeApi::with_gateway(true, |method, path, _| {
         let mut reply = workspace(method, path)?;
         if path == format!("/servers/{HOME}") {
-            let members = reply.body["members"].as_array_mut()?;
-            for (id, name) in [(JONAS, "Jonas"), (MIRA, "Mira")] {
-                let mut member = members[0].clone();
-                member["user_id"] = json!(id);
-                member["name"] = json!(name);
-                member["username"] = json!(name.to_lowercase());
-                member["role"] = json!("member");
-                members.push(member);
-            }
+            add_members(&mut reply.body, [(JONAS, "Jonas"), (MIRA, "Mira")]);
         }
         Some(reply)
     })
@@ -101,6 +93,27 @@ fn in_call(api: &FakeApi) -> Harness<'static, Launcher> {
     h
 }
 
+/// "Raum" from the header's menu.
+fn sit_down(h: &mut Harness<'_, Launcher>) {
+    click(h, "Ansicht");
+    click_role(h, Role::MenuItemCheckBox, "Raum");
+    wait_for_label(h, "Plätze im Raum");
+}
+
+/// Whether the header's menu has "Raum"; the menu closes again.
+fn offered(h: &mut Harness<'_, Launcher>) -> bool {
+    click(h, "Ansicht");
+    let full = |h: &Harness<'_, Launcher>| {
+        h.query_by_role_and_label(Role::MenuItem, "Vollbild")
+            .is_some()
+    };
+    wait_for(h, "the menu", full);
+    let there = h.query_by_label("Raum").is_some();
+    h.key_press(egui::Key::Escape);
+    wait_until(h, "the menu gone", |h| !full(h));
+    there
+}
+
 /// The seat frames the app sent.
 fn asked(api: &FakeApi) -> Vec<Value> {
     let mut frames = api.gateway.sent_by_app();
@@ -139,8 +152,7 @@ fn people_take_seats_around_the_table() {
     let _config = TempConfig::new("room-view");
     let api = home();
     let mut h = in_call(&api);
-    click_role(&mut h, Role::RadioButton, "Raum");
-    wait_for_label(&mut h, "Plätze im Raum");
+    sit_down(&mut h);
     let people = ["Lena", "Jonas", "Mira"].map(str::to_owned);
     assert_eq!(on_seats(&h), [people.to_vec(), free(4..=12)].concat());
     // Clockwise from the top.
@@ -191,21 +203,17 @@ fn a_refused_seat_is_said_unless_someone_was_faster() {
     let _config = TempConfig::new("room-view-refused");
     let api = home();
     let mut h = in_call(&api);
-    wait_for_label(&mut h, "Raum");
+    wait_for(&mut h, "Mira", |h| {
+        h.query_all_by_label("Profil von Mira").next().is_some()
+    });
     let refuse = |e: &str| {
         api.gateway
             .push(json!({"op": "err", "e": e, "r": "voice_seat", "s": HOME, "c": LOUNGE}));
     };
     refuse("conflict");
     refuse("rate_limited");
-    wait_for_label(
-        &mut h,
-        "Du hast gerade zu oft den Platz gewechselt. Warte einen Moment.",
-    );
-    assert!(
-        h.query_by_label("Der Platz wurde nicht gewechselt.")
-            .is_none()
-    );
+    wait_for_label(&mut h, "Zu oft gewechselt. Warte kurz.");
+    assert!(h.query_by_label("Platz nicht gewechselt.").is_none());
     let call = h.state_mut().app().expect("the app").call().clone();
     assert_eq!(call.state().status, CallStatus::Connected);
 }
@@ -215,20 +223,20 @@ fn the_room_makes_way_for_a_camera_and_comes_back() {
     let _config = TempConfig::new("room-view-camera");
     let api = home();
     let mut h = in_call(&api);
-    click_role(&mut h, Role::RadioButton, "Raum");
-    wait_for_label(&mut h, "Plätze im Raum");
+    sit_down(&mut h);
     set_call(&mut h, call(true));
-    wait_for_label(&mut h, "Fokus");
-    assert!(h.query_by_label("Raum").is_none());
-    assert!(h.query_by_label("Plätze im Raum").is_none());
+    wait_until(&mut h, "the table gone", |h| {
+        h.query_by_label("Plätze im Raum").is_none()
+    });
+    assert!(!offered(&mut h));
     set_call(&mut h, call(false));
     wait_for_label(&mut h, "Plätze im Raum");
     // Without a seat for everyone it is not offered.
     seated(&api, &[(LENA, None), (JONAS, None), (MIRA, None)]);
-    wait_until(&mut h, "the room gone", |h| {
-        h.query_by_label("Raum").is_none()
+    wait_until(&mut h, "the table gone", |h| {
+        h.query_by_label("Plätze im Raum").is_none()
     });
-    assert!(h.query_by_label("Plätze im Raum").is_none());
+    assert!(!offered(&mut h));
 }
 
 /// The page of Lena, Jonas and Mira on `seats`, `width` wide; the seats are
@@ -237,7 +245,9 @@ fn drawn(width: f32, seats: Arc<Mutex<[u8; 3]>>) -> (super::drawn::H, Call) {
     use super::{JONAS, LENA, MIRA, SERVER, SOFA};
     let (client, call) = super::drawn::offline();
     call.set_state(super::joined());
-    let mut h = super::drawn::harness(client, call.clone(), move |ui, app| {
+    // A frame per step, as in the app, to see the way someone takes.
+    let builder = Harness::builder().with_step_dt(1.0 / 60.0);
+    let mut h = super::drawn::harness_from(builder, client, call.clone(), move |ui, app| {
         let mut s = super::state();
         for (user, seat) in [LENA, JONAS, MIRA].into_iter().zip(*seats.lock()) {
             s.apply_sig(
@@ -249,28 +259,29 @@ fn drawn(width: f32, seats: Arc<Mutex<[u8; 3]>>) -> (super::drawn::H, Call) {
         }
         let room = session::build(&s, &super::joined(), SERVER, SOFA).expect("room");
         let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(width, 700.0));
-        page::draw(ui, app, &room, rect);
+        page::draw(ui, app, &room, rect, rect.right());
     });
     stage::choose_room(&h.ctx, (SERVER, SOFA), true);
     h.run_steps(3);
     (h, call)
 }
 
+/// Where the table has no room the people stand on the stage as without it,
+/// and the menu does not offer it.
 #[test]
-fn a_narrow_room_is_a_list_in_seat_order() {
-    let (h, _call) = drawn(520.0, Arc::new(Mutex::new([3, 1, 0])));
-    let rects: Vec<Rect> = [
-        "Profil von Mira",
-        "Profil von Jonas",
-        "Platz 3 nehmen",
-        "Profil von Lena",
-        "Platz 5 nehmen",
-    ]
-    .map(|label| h.get_by_label(label).rect())
-    .into();
-    assert!(rects.is_sorted_by(|a, b| a.bottom() < b.top()), "{rects:?}");
-    // The header's menu offers the view there.
-    h.get_by_label("Ansicht: Raum");
+fn a_narrow_stage_has_no_table() {
+    let (mut h, _call) = drawn(520.0, Arc::new(Mutex::new([3, 1, 0])));
+    assert!(h.query_by_label("Plätze im Raum").is_none());
+    let rects = ["Profil von Lena", "Profil von Jonas", "Profil von Mira"]
+        .map(|label| h.get_by_label(label).rect());
+    assert!(
+        rects.iter().all(|r| r.left() >= 0.0 && r.right() <= 520.0),
+        "{rects:?}"
+    );
+    h.get_by_label("Ansicht").click();
+    h.run_steps(4);
+    h.get_by_label("Vollbild");
+    assert!(h.query_by_label("Raum").is_none());
 }
 
 #[test]
@@ -289,16 +300,19 @@ fn people_move_as_motion_is_wanted() {
         let from = x(&h);
         seats.lock()[1] = 2;
         seats.lock()[2] = 1;
-        h.step();
-        let there = h.get_by_label("Profil von Mira").rect().center().x;
-        assert_eq!(x(&h) > from, reduced, "{from} to {}, Mira {there}", x(&h));
+        h.run_steps(3);
+        let under_way = x(&h);
         h.run_steps(60);
-        assert!(x(&h) > from);
+        let there = x(&h);
+        assert!(
+            from < under_way && there > from,
+            "{from} {under_way} {there}"
+        );
+        assert_eq!(under_way == there, reduced, "{from} {under_way} {there}");
     }
 }
 
-/// GEL-194: a voice comes from its person's seat, and from the centre where
-/// the seats are a list.
+/// GEL-194: a voice comes from its person's seat.
 #[test]
 fn voices_play_from_the_seats() {
     use super::{JONAS, MIRA};
@@ -310,7 +324,24 @@ fn voices_play_from_the_seats() {
     seats.lock()[1] = 9;
     h.run_steps(2);
     assert_eq!(places(), [Some(-0.52), Some(0.34)]);
+}
 
-    let (_h, call) = drawn(520.0, seats);
-    assert!(call.voice_places().is_empty());
+/// Before joining the own place waits on the stage: a press on it joins as
+/// "Beitreten" does. The keyboard and screen readers keep that one button.
+#[test]
+fn the_own_place_joins_as_the_button_does() {
+    let _config = TempConfig::new("own-place");
+    let api = home();
+    let mut h = launcher(&api, &format!("/s/{HOME}/c/{LOUNGE}"));
+    let own = egui::Id::unique(("stage-place", LENA.parse::<uuid::Uuid>().unwrap()));
+    wait_for(&mut h, "the own place", |h| {
+        h.ctx.read_response(own).is_some()
+    });
+    assert_eq!(h.query_all_by_label("Beitreten").count(), 1);
+    let call = h.state_mut().app().expect("the app").call().clone();
+    assert_eq!(call.join_attempts(), 0);
+    let place = h.ctx.read_response(own).expect("the own place").rect;
+    crate::app::testkit::press_at(&mut h, place.center());
+    assert_eq!(call.join_attempts(), 1);
+    assert!(h.ctx.memory(|m| m.focused()).is_none());
 }

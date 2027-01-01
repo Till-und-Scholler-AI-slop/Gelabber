@@ -15,6 +15,7 @@ import { useFriends } from "../friends/queries.ts";
 import type { Friend } from "../friends/types.ts";
 import { UnreadBadge } from "../messages/UnreadBadge.tsx";
 import { useBadges } from "../messages/useBadge.ts";
+import { openJoinDialog } from "../servers/joinDialog.ts";
 import {
   lastChannelsFor,
   railChannel,
@@ -66,7 +67,7 @@ export function QuickSwitcher({
 }) {
   const t = useT(shell);
   return (
-    <Modal open={open} onClose={onClose} title={t("switcher.title")}>
+    <Modal open={open} onClose={onClose} title={t("switcher.title")} search>
       {open ? <SwitcherBody onClose={onClose} current={current} /> : null}
     </Modal>
   );
@@ -182,7 +183,7 @@ function SwitcherBody({
       return;
     }
     if (target.kind === "invite") {
-      void navigate({ to: "/invite/$code", params: { code: target.code } });
+      openJoinDialog(target.code);
       return;
     }
     if (target.kind === "template") {
@@ -221,22 +222,22 @@ function SwitcherBody({
   };
 
   return (
-    <>
-      <Picker
-        label={t("switcher.label")}
-        placeholder={t("switcher.placeholder")}
-        hint={t("switcher.prefixes")}
-        query={query}
-        onQuery={setQuery}
-        options={options}
-        busy={writeTo.pending}
-        onPick={(option) => go(option.value)}
-        empty={t("switcher.empty", { query: query.trim() })}
-      />
-      <p className="shell-picker-hint" aria-hidden="true">
-        {t("switcher.hint")}
-      </p>
-    </>
+    <Picker
+      label={t("switcher.label")}
+      placeholder={t("switcher.placeholder")}
+      filters={[
+        { sign: "#", label: t("switcher.onlyChannels") },
+        { sign: "!", label: t("switcher.onlyVoice") },
+        { sign: "*", label: t("switcher.onlyServers") },
+        { sign: "@", label: t("switcher.onlyPeople") },
+      ]}
+      query={query}
+      onQuery={setQuery}
+      options={options}
+      busy={writeTo.pending}
+      onPick={(option) => go(option.value)}
+      empty={t("switcher.empty", { query: query.trim() })}
+    />
   );
 }
 

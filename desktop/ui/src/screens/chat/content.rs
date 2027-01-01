@@ -25,27 +25,27 @@ use super::link_text::{is_masked, real_address};
 use super::markdown::{Block as MdBlock, Inline, TimeStyle, parse_message, parse_profile_text};
 use super::mentions::Channels;
 use super::own_emoji::{self, OwnEmoji};
+use super::side_scroll;
 use crate::icons::{self, Icon};
 use crate::images::ImageState;
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner, mix};
 use crate::widgets::tooltip::{Side, Tooltip};
 
-/// `.lr-message-text`: 14.5px / 1.5.
-pub const BODY: TextStyle = TextStyle::new(14.5, 400.0, 1.5);
-/// A message of only emoji (web `.lr-md-jumbo`, GEL-177): 29px / 1.25.
-pub const JUMBO: TextStyle = TextStyle::new(29.0, 400.0, 1.25);
+/// What a message says.
+pub const BODY: TextStyle = text::BODY;
+/// A message of only emoji (web `.lr-md-jumbo`, GEL-177): twice as
+/// large.
+pub const JUMBO: TextStyle = text::glyph(28.0).weight(400.0).line_height(1.25);
 /// The same with a server's emoji in it, whose pictures make its lines taller.
-const JUMBO_PICTURES: TextStyle = TextStyle::new(29.0, 400.0, PICTURE);
+const JUMBO_PICTURES: TextStyle = JUMBO.line_height(PICTURE);
 /// `.lr-server-emoji`: 1.35em tall, 0.3em of it below the baseline.
 const PICTURE: f32 = 1.35;
 const PICTURE_BELOW: f32 = 0.3;
-/// `0.88em` of the body.
-const MONO_SIZE: f32 = 12.76;
+/// Code is 13 in a body of 14.
+const MONO: f32 = 13.0 / 14.0;
 /// `pre`: its strut × 1.45.
 const PRE_HEIGHT: f32 = 1.45;
-/// A search hit's text (`.lr-search-results`): 14px / 1.5.
-const HIT_BODY: TextStyle = TextStyle::new(14.0, 400.0, 1.5);
 /// A hit's code line: the 21px strut plus the mono run hanging below it,
 /// as Blink measures it (1/64 px).
 const HIT_PRE_LINE: f32 = 1374.0 / 64.0;
@@ -58,9 +58,6 @@ const QUOTE_INSET: f32 = 13.0;
 const LIST_INSET: f32 = 24.0;
 /// `.lr-md-list`: what each further digit adds.
 const DIGIT: f32 = 9.0;
-
-/// The room `.role-name__dot` takes after a name: 6px margin, 8px dot.
-const ROLE_DOT: f32 = 6.0 + 8.0;
 
 /// The room of a channel's icon before its name: 1px, 14px wide, 2px.
 const CHANNEL_ICON: f32 = 1.0 + 14.0 + 2.0;
@@ -135,18 +132,28 @@ pub fn no_channels() -> &'static Channels {
     &NONE
 }
 
-/// The roles of `detail` for [`Mentions::roles`].
+/// The roles of `detail` for [`Mentions::roles`]. Goes through the members
+/// once, whatever the number of roles: every frame asks.
 pub fn role_tags(detail: &ServerDetail) -> HashMap<Uuid, RoleTag> {
+    // Side by side and searched from the front: with the usual few roles
+    // that is quicker than hashing every ID.
+    let ids: Vec<Uuid> = detail.roles.iter().map(|r| r.id).collect();
+    let mut holders = vec![Vec::new(); ids.len()];
+    for member in &detail.members {
+        for (n, role) in member.role_ids.iter().enumerate() {
+            // A role listed twice is held once.
+            if !member.role_ids[..n].contains(role)
+                && let Some(at) = ids.iter().position(|id| id == role)
+            {
+                holders[at].push(member.user_id);
+            }
+        }
+    }
     detail
         .roles
         .iter()
-        .map(|r| {
-            let holders = detail
-                .members
-                .iter()
-                .filter(|m| m.role_ids.contains(&r.id))
-                .map(|m| m.user_id)
-                .collect();
+        .zip(holders)
+        .map(|(r, holders)| {
             let tag = RoleTag {
                 name: r.name.clone(),
                 color: r.color,
@@ -175,9 +182,6 @@ enum Span {
         id: Uuid,
         color: RoleColor,
         me: bool,
-        /// The role's dot after the name (`.role-name__dot`): where the
-        /// theme cannot read the colour as text, and on my own.
-        dot: bool,
     },
     /// Holds the place of a channel's icon, before its name.
     ChannelIcon,
@@ -245,6 +249,8 @@ pub struct TextPart {
 pub struct CodePart {
     lang: Option<Block>,
     lines: Block,
+    /// Its lines are broken to fit (`true`) or longer than the box.
+    wrap: Option<bool>,
     pub text: String,
     /// Index among the message's code blocks (copy feedback).
     pub index: usize,
@@ -407,8 +413,6 @@ struct Builder<'a> {
     emoji: Vec<((usize, usize), String)>,
     pictures: Vec<Picture>,
     ctx: &'a egui::Context,
-    /// Holds a time counted from now.
-    relative: bool,
 }
 
 /// A server's emoji in the text: the character that keeps its room, what it
@@ -432,7 +436,7 @@ impl Builder<'_> {
     fn style(&self, marks: Marks) -> TextStyle {
         let mut style = self.body;
         if marks.bold {
-            style = style.weight(700.0);
+            style = style.weight(600.0);
         }
         if marks.italic {
             style = style.italic();
@@ -614,7 +618,7 @@ impl Builder<'_> {
                         href: href.clone(),
                         masked: is_masked(href, text),
                     });
-                    let format = self.style(marks).format(c.accent_text);
+                    let format = self.style(marks).format(c.text);
                     self.push(text, format, Span::Link(index), marks);
                     if let Some(address) = real_address(href, text) {
                         let format = self.style(marks).format(c.muted);
@@ -629,8 +633,7 @@ impl Builder<'_> {
                     let known = m.names.get(id).map(String::as_str);
                     let name = known.unwrap_or(texts::mention_unknown());
                     let user = known.and_then(|_| Uuid::parse_str(id).ok());
-                    let color = if own { c.text } else { c.accent_text };
-                    let format = self.style(marks).weight(600.0).format(color);
+                    let format = self.style(marks).weight(600.0).format(c.text);
                     self.push(
                         &format!("@{name}"),
                         format,
@@ -659,12 +662,8 @@ impl Builder<'_> {
                                 id,
                                 color: r.color,
                                 me: own,
-                                dot: tint.is_none(),
                             };
                             self.push(&format!("@{}", r.name), format, span, marks);
-                            if tint.is_none() {
-                                self.pending_space += ROLE_DOT;
-                            }
                         }
                         // Known, no effect: its current name as text.
                         Some((_, r)) => {
@@ -688,7 +687,7 @@ impl Builder<'_> {
                         self.push(text, format, Span::UnknownChannel, marks);
                         continue;
                     };
-                    let format = self.style(marks).weight(600.0).format(c.accent_text);
+                    let format = self.style(marks).weight(600.0).format(c.text);
                     // A letter too small to see keeps the icon's room on the
                     // name's line.
                     let mut icon = format.clone();
@@ -707,9 +706,14 @@ impl Builder<'_> {
                     }
                 }
                 Inline::Time { at, style } => {
-                    self.relative |= *style == TimeStyle::Relative;
                     let format = self.style(marks).format(self.color);
-                    let text = super::time::format_moment(*at, *style, chrono::Utc::now());
+                    let now = Utc::now();
+                    let text = match DateTime::from_timestamp(*at, 0) {
+                        Some(at) if *style == TimeStyle::Relative => {
+                            super::time::show_from_now(self.ctx, at, now)
+                        }
+                        _ => super::time::format_moment(*at, *style, now),
+                    };
                     self.push(&text, format, Span::Time(*at), marks);
                 }
                 Inline::Everyone | Inline::Here => {
@@ -726,8 +730,7 @@ impl Builder<'_> {
                     };
                     if chip {
                         let own = m.everyone || m.me.is_some_and(|me| m.mentions.contains(&me));
-                        let color = if own { c.text } else { c.accent_text };
-                        let format = self.style(marks).weight(600.0).format(color);
+                        let format = self.style(marks).weight(600.0).format(c.text);
                         let span = Span::Mention {
                             me: own,
                             user: None,
@@ -784,13 +787,39 @@ pub fn body_color(theme: &Theme) -> Color32 {
     mix(theme.c.muted, theme.c.text, 0.9)
 }
 
-/// `0.88em` of the text.
 fn mono_size(body: TextStyle) -> f32 {
-    if body.size == BODY.size {
-        MONO_SIZE
-    } else {
-        body.size * 0.88
-    }
+    body.size * MONO
+}
+
+/// Beside a code block's lines, its border too.
+const CODE_PAD: f32 = 11.0;
+
+/// The code blocks whose lines the reader had broken, by their text.
+#[derive(Clone, Default)]
+struct Wrapped(HashSet<egui::Id>);
+
+fn wrapped_id() -> egui::Id {
+    egui::Id::unique("gelabber-wrapped-code")
+}
+
+fn is_wrapped(ctx: &egui::Context, code: &str) -> bool {
+    let key = egui::Id::unique(code);
+    ctx.data(|d| {
+        d.get_temp::<Wrapped>(wrapped_id())
+            .is_some_and(|w| w.0.contains(&key))
+    })
+}
+
+fn set_wrapped(ctx: &egui::Context, code: &str, on: bool) {
+    let key = egui::Id::unique(code);
+    ctx.data_mut(|d| {
+        let set = &mut d.get_temp_mut_or_default::<Wrapped>(wrapped_id()).0;
+        if on {
+            set.insert(key)
+        } else {
+            set.remove(&key)
+        }
+    });
 }
 
 /// A code block's line at `scale`, in Blink's 1/64 px layout units.
@@ -891,28 +920,6 @@ pub fn layout_hit(
     )
 }
 
-/// A message's text outside the chat (the overview's "Verpasst" cards):
-/// laid out like a search hit, 14px, in `color`, nothing to click.
-pub fn layout_plain(
-    ui: &Ui,
-    blocks: &[MdBlock],
-    width: f32,
-    mentions: &Mentions,
-    color: Color32,
-) -> Laid {
-    layout_as(
-        ui,
-        blocks,
-        width,
-        mentions,
-        &HashSet::new(),
-        None,
-        Some(&[]),
-        Some(color),
-        RowText::default(),
-    )
-}
-
 /// A profile's "About me" (GEL-87): [`parse_profile_text`] laid out as a
 /// message's text in `body` and `color`. It names no one, so its links and
 /// spoilers are all there is to click.
@@ -974,7 +981,7 @@ fn layout_as(
     // A message of only emoji is large in the chat's rows only (GEL-177);
     // hits and the overview's cards keep their size.
     let body = if hit {
-        HIT_BODY
+        BODY
     } else {
         scaled(jumbo(blocks, mentions.own).unwrap_or(BODY), row.scale)
     };
@@ -1088,7 +1095,6 @@ fn layout_blocks(
             emoji: Vec::new(),
             pictures: Vec::new(),
             ctx: ui.ctx(),
-            relative: false,
         };
         match edited {
             Some(at) => {
@@ -1098,10 +1104,6 @@ fn layout_blocks(
             None => b.inline(&without_last_break(nodes), Marks::default()),
         }
         counts.spoilers.set(b.spoilers);
-        if b.relative {
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_secs(60));
-        }
         b.job.wrap.max_width = (width - inset).max(1.0);
         b.job.wrap.break_anywhere = false;
         let mut block = hide_unread(Block::new(ui, b.job, style), &b.sections);
@@ -1182,7 +1184,7 @@ fn layout_blocks(
             MdBlock::CodeBlock { lang, text: code } => {
                 let lang_block = lang
                     .as_deref()
-                    .map(|l| Block::single(ui, l, TextStyle::new(11.0, 400.0, 1.5), theme.c.muted));
+                    .map(|l| Block::single(ui, l, text::TIME, theme.c.muted));
                 let line = if hit { HIT_PRE_LINE } else { pre_line(scale) };
                 let format = egui::TextFormat {
                     font_id: FontId::new(mono_size(body), FontFamily::Monospace),
@@ -1192,8 +1194,14 @@ fn layout_blocks(
                     ..Default::default()
                 };
                 let tokens = highlighted(ui, lang.as_deref(), code);
-                let job = code_job(theme, &tokens, &format);
+                let mut job = code_job(theme, &tokens, &format);
+                let room = width - 2.0 * CODE_PAD;
+                let wrapped = !hit && is_wrapped(ui.ctx(), code);
+                if wrapped {
+                    job.wrap.max_width = room;
+                }
                 let lines = Block::new(ui, job, body.line_height(line / body.size));
+                let long = !hit && lines.width() > room;
                 let height = if hit {
                     // Border, padding 6 … 6, at most 8em of lines.
                     2.0 + 12.0 + (lines.rows() as f32 * line).min(HIT_CODE_MAX)
@@ -1208,6 +1216,7 @@ fn layout_blocks(
                     PartKind::Code(CodePart {
                         lang: lang_block,
                         lines,
+                        wrap: (wrapped || long).then_some(wrapped),
                         text: code.clone(),
                         index: counts.codes.replace(counts.codes.get() + 1),
                     }),
@@ -1329,7 +1338,7 @@ fn token_color(theme: &Theme, kind: TokenKind) -> Color32 {
 /// `.lr-md-h1` to `.lr-md-h3`; in a search hit only bold.
 fn heading(level: u8, body: TextStyle, scale: f32, hit: bool) -> TextStyle {
     match level {
-        1 if !hit => scaled(text::TITLE, scale),
+        1 if !hit => scaled(text::PAGE, scale),
         2 if !hit => scaled(text::TITLE_SM, scale),
         _ => body.weight(600.0),
     }
@@ -1348,7 +1357,7 @@ fn list_inset(start: Option<u32>, items: usize) -> f32 {
 }
 
 fn push_edited(b: &mut Builder, theme: &Theme, at: DateTime<Utc>) {
-    let format = TextStyle::new(11.0, 400.0, 1.5).format(theme.c.muted);
+    let format = text::TIME.format(theme.c.muted);
     b.push(
         texts::row_edited(),
         format,
@@ -1376,17 +1385,6 @@ pub(super) fn extents(galley: &Galley, range: (usize, usize)) -> Vec<(usize, f32
         }
     }
     out
-}
-
-/// [`extents`] of a section, a role's dot included on its last row.
-fn role_extents(block: &Block, section: &SectionInfo) -> Vec<(usize, f32, f32)> {
-    let mut rows = extents(&block.galley, section.chars);
-    if let Span::Role { dot: true, .. } = section.span
-        && let Some(last) = rows.last_mut()
-    {
-        last.2 += ROLE_DOT;
-    }
-    rows
 }
 
 /// Hidden spoilers stay out of what a selection copies and announces,
@@ -1471,7 +1469,7 @@ impl Laid {
                     let baseline =
                         |r: usize| ((top + r as f32 * line + body.baseline()) * ppp).round() / ppp;
                     // Chips under the glyphs.
-                    for (s, section) in t.sections.iter().enumerate() {
+                    for section in &t.sections {
                         let (fill, stroke, radius, up, down, pad) = match section.span {
                             Span::Code => {
                                 (c.panel, Stroke::new(1.0, c.border), 5.0, 14.0, 5.0, 5.0)
@@ -1491,7 +1489,7 @@ impl Laid {
                                     Span::Role { color, .. } => {
                                         (theme.role_color(color).unwrap_or(c.muted), 41)
                                     }
-                                    _ => (c.accent, 46),
+                                    _ => (c.text, 26),
                                 };
                                 (
                                     Color32::from_rgba_unmultiplied(
@@ -1527,9 +1525,7 @@ impl Laid {
                             ),
                             _ => continue,
                         };
-                        let _ = s;
-                        let rows = role_extents(&t.block, section);
-                        let last = rows.last().map(|e| e.0);
+                        let rows = extents(&t.block.galley, section.chars);
                         let first = rows.first().map(|e| e.0);
                         for (r, lo, hi) in rows {
                             let b = baseline(r);
@@ -1553,22 +1549,7 @@ impl Laid {
                                 let top = b - 14.0 + 0.13 * body.size;
                                 let icon = crate::screens::shell::common::channel_icon(kind);
                                 let at = pos2(left + lo + 1.0, top);
-                                icons::paint(ui.painter(), icon, at, 14.0, c.accent_text);
-                            }
-                            if let Span::Role {
-                                color, dot: true, ..
-                            } = section.span
-                                && Some(r) == last
-                            {
-                                // Its middle 4px above the baseline
-                                // (`vertical-align: 0.05em`).
-                                let center = pos2(left + hi - 4.0, b - 4.0 - 0.05 * body.size);
-                                crate::screens::shell::common::role_name_dot(
-                                    ui.painter(),
-                                    &theme,
-                                    center,
-                                    color,
-                                );
+                                icons::paint(ui.painter(), icon, at, 14.0, c.text);
                             }
                         }
                     }
@@ -1742,16 +1723,7 @@ impl Laid {
                         if hovered {
                             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                         }
-                        let underline = if hovered {
-                            c.accent_text
-                        } else {
-                            Color32::from_rgba_unmultiplied(
-                                c.accent.r(),
-                                c.accent.g(),
-                                c.accent.b(),
-                                115,
-                            )
-                        };
+                        let underline = if hovered { c.text } else { c.border_strong };
                         for (r, lo, hi) in rows {
                             crate::widgets::link::underline(
                                 ui.painter(),
@@ -1790,8 +1762,9 @@ impl Laid {
                                 continue;
                             }
                             let label = t.block.visible_chars(section.chars.0, section.chars.1);
-                            for (n, (r, lo, hi)) in
-                                role_extents(&t.block, section).into_iter().enumerate()
+                            for (n, (r, lo, hi)) in extents(&t.block.galley, section.chars)
+                                .into_iter()
+                                .enumerate()
                             {
                                 let b = baseline(r);
                                 let rect = Rect::from_min_max(
@@ -1905,7 +1878,7 @@ impl Laid {
                         Some(false) => (None, texts::content_copy_failed(), None),
                         None => (Some(Icon::Copy), common::copy(), None),
                     };
-                    let style = TextStyle::new(11.0, 400.0, 1.5);
+                    let style = text::TIME;
                     let label_block = Block::single(ui, label, style, c.muted);
                     let inner = label_block.width() + if icon.is_some() { 13.0 + 4.0 } else { 0.0 };
                     let button = Rect::from_min_size(
@@ -1917,11 +1890,54 @@ impl Laid {
                     );
                     // The code's text first, so the button lies on top of it.
                     let pre_top = rect.top() + 1.0 + 22.5 + 2.0;
-                    let lines_at = pos2(rect.left() + 11.0, pre_top - 3.0);
-                    let lines_ui = crate::text::clipped(ui, rect.shrink(1.0));
+                    let view = Rect::from_min_max(
+                        pos2(rect.left() + CODE_PAD, pre_top - 2.0),
+                        pos2(rect.right() - CODE_PAD, rect.bottom() - 1.0),
+                    );
+                    let long = code.lines.width();
+                    let slide = id.with(("code-slide", code.index));
+                    let offset = side_scroll::offset(ui, view, long, slide);
+                    let lines_at = pos2(view.left() - offset, pre_top - 3.0);
+                    let lines_ui = crate::text::clipped(ui, view);
                     let lines =
                         code.lines
                             .select(&lines_ui, id.with(("code", code.index)), lines_at);
+                    if let Some(on) = code.wrap.filter(|_| interactive) {
+                        let wrap = Block::single(ui, texts::content_wrap(), style, c.muted);
+                        let size = egui::vec2(wrap.width() + 12.0, button.height());
+                        let left = button.left() - 2.0 - size.x;
+                        let at = Rect::from_min_size(pos2(left, button.top()), size);
+                        let response =
+                            ui.interact(at, id.with(("wrap", code.index)), Sense::click());
+                        response.widget_info(|| {
+                            let label = texts::content_wrap();
+                            egui::WidgetInfo::selected(egui::Role::Button, true, on, label)
+                        });
+                        let lit = response.hovered();
+                        if lit || on {
+                            let fill = if lit { c.hover } else { c.selected };
+                            let radius = corner(theme.radius.xs);
+                            ui.painter().rect_filled(at, radius, fill);
+                        }
+                        if lit {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                        }
+                        if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
+                            crate::widgets::focus_ring_edge(
+                                ui.painter(),
+                                at,
+                                theme.radius.xs,
+                                &theme,
+                            );
+                        }
+                        let ink = if lit || on { c.text } else { c.muted };
+                        let place = at.min + egui::vec2(6.0, 2.0);
+                        wrap.paint_tinted(ui.painter(), place, Some(ink));
+                        if response.clicked() {
+                            set_wrapped(ui.ctx(), &code.text, !on);
+                            ui.ctx().request_repaint();
+                        }
+                    }
                     let mut hovered = false;
                     if interactive {
                         let response =
@@ -1955,6 +1971,7 @@ impl Laid {
                     }
                     label_block.paint_tinted(ui.painter(), pos2(x, button.top() + 2.0), Some(fg));
                     code.lines.paint_selectable(&lines_ui, &lines, lines_at);
+                    side_scroll::edges(ui, view, long, offset, c.panel, slide);
                     crate::text::join(&mut text, lines);
                 }
                 PartKind::Spoiler(spoiler) => {
@@ -2030,6 +2047,91 @@ mod tests {
 
     use super::own_emoji::tests::PARTY;
     use super::*;
+
+    /// A server of `members` people, each with the roles `held` says.
+    fn crowd(members: usize, roles: usize, held: impl Fn(usize) -> Vec<Uuid>) -> ServerDetail {
+        let server = Uuid::from_u128(1);
+        let roles: Vec<_> = (0..roles)
+            .map(|r| {
+                serde_json::json!({
+                    "id": role_id(r), "server_id": server, "name": format!("Rolle {r}"),
+                    "color": "none", "permissions": [], "position": r,
+                    "created_at": "2026-10-01T00:00:00Z",
+                })
+            })
+            .collect();
+        let members: Vec<_> = (0..members)
+            .map(|m| {
+                serde_json::json!({
+                    "user_id": Uuid::from_u128(1 << 80 | m as u128), "name": format!("Person {m}"),
+                    "username": format!("person{m}"), "avatar_url": null, "role": "member",
+                    "status_text": null, "accent_color": null, "avatar_decoration": null,
+                    "deactivated": false, "bot": false,
+                    "joined_at": "2026-10-01T00:00:00Z", "role_ids": held(m),
+                })
+            })
+            .collect();
+        serde_json::from_value(serde_json::json!({
+            "id": server, "name": "Runde", "owner_id": server, "icon_url": null,
+            "created_at": "2026-10-01T00:00:00Z", "role": "member",
+            "default_notify_level": "all", "afk_timeout_s": 900,
+            "description": "", "join_approval": false, "join_message_required": false,
+            "role_choice": false, "needs_rules": false,
+            "adult": false, "adult_notice": false, "channel_notices": [],
+            "permissions": [], "blocked": false, "member_permissions": [],
+            "categories": [], "channels": [], "emoji": [],
+            "roles": roles, "members": members,
+        }))
+        .expect("a server")
+    }
+
+    fn role_id(role: usize) -> Uuid {
+        Uuid::from_u128(1 << 90 | role as u128)
+    }
+
+    /// GEL-1057: the holders and their order are those of a search through
+    /// the members for each role, also with roles listed twice and roles the
+    /// server does not have.
+    #[test]
+    fn a_role_has_its_holders_in_the_order_of_the_members() {
+        use std::hash::{BuildHasher as _, RandomState};
+        let seed = RandomState::new().hash_one(0);
+        let dice = |what: (usize, usize, usize), sides: usize| {
+            let mut hasher = std::hash::DefaultHasher::new();
+            std::hash::Hash::hash(&(seed, what), &mut hasher);
+            std::hash::Hasher::finish(&hasher) as usize % sides
+        };
+        for round in 0..200 {
+            let (people, roles) = (dice((round, 0, 0), 40), dice((round, 0, 1), 9));
+            let detail = crowd(people, roles, |m| {
+                (0..dice((round, m, 2), 12))
+                    .map(|n| role_id(dice((round, m, 3 + n), roles + 2)))
+                    .collect()
+            });
+            assert_eq!(
+                (detail.members.len(), detail.roles.len()),
+                (people, roles),
+                "every one was read"
+            );
+            let searched: HashMap<Uuid, RoleTag> = detail
+                .roles
+                .iter()
+                .map(|r| {
+                    let members = detail.members.iter();
+                    let tag = RoleTag {
+                        name: r.name.clone(),
+                        color: r.color,
+                        holders: members
+                            .filter(|m| m.role_ids.contains(&r.id))
+                            .map(|m| m.user_id)
+                            .collect(),
+                    };
+                    (r.id, tag)
+                })
+                .collect();
+            assert_eq!(role_tags(&detail), searched, "seed {seed}, round {round}");
+        }
+    }
 
     /// The revealed spoilers and what the clicks asked for.
     #[derive(Default)]
@@ -2367,6 +2469,45 @@ mod tests {
         assert_eq!(harness.state().asked, vec![line]);
     }
 
+    /// Lines longer than the box scroll to the side, and "Umbrechen" breaks
+    /// them so that all of it is in sight; short code has no such button.
+    #[test]
+    fn long_code_scrolls_to_the_side_or_wraps() {
+        let _german = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let line = "wort ".repeat(60) + "ende";
+        let mut harness = harness(format!("```\n{line}\n```"));
+        harness.run();
+        let place = |h: &Harness<'static, State>| h.get_by_label(&line).rect();
+        let before = place(&harness);
+        assert!(before.width() > 600.0, "{before:?}");
+        harness.hover_at(before.left_center() + egui::vec2(100.0, 0.0));
+        harness.run();
+        harness.event(Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(-4000.0, 0.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: Modifiers::NONE,
+        });
+        // The wheel eases out over some frames.
+        harness.run_steps(30);
+        // The last word stands at the box's right edge.
+        assert!((place(&harness).right() - (610.0 - CODE_PAD)).abs() < 1.0);
+
+        harness.get_by_label("Umbrechen").click();
+        harness.run();
+        let wrapped = place(&harness);
+        assert!(wrapped.right() <= 610.0 && wrapped.left() >= 10.0);
+        assert!(wrapped.height() > 2.0 * before.height());
+        harness.get_by_label("Umbrechen").click();
+        harness.run();
+        assert_eq!(place(&harness).height(), before.height());
+
+        let mut harness = self::harness("```\nkurz\n```".into());
+        harness.run();
+        assert!(harness.query_by_label("Umbrechen").is_none());
+    }
+
     /// GEL-334: code in a known language has several colours, in search hits
     /// too; other code keeps one.
     #[test]
@@ -2516,7 +2657,7 @@ mod tests {
         let body = BODY.line_px();
         assert_eq!(
             parts("# a\n## b\n### c\n-# d", false),
-            [(25.0, 0.0), (20.8, 0.0), (body, 0.0), (16.8, 0.0)]
+            [(27.5, 0.0), (20.8, 0.0), (body, 0.0), (16.8, 0.0)]
         );
         assert_eq!(
             parts("- a\n  - b\n- c", false),
@@ -2524,7 +2665,7 @@ mod tests {
         );
         // Room for the widest number; a hit keeps its one size.
         assert_eq!(parts("999. a\n1. b", false), [(body, 42.0); 2]);
-        assert_eq!(parts("# a", true), [(HIT_BODY.line_px(), 0.0)]);
+        assert_eq!(parts("# a", true), [(BODY.line_px(), 0.0)]);
     }
 
     /// The empty line between a text and what follows it takes no room, as in
@@ -2566,15 +2707,15 @@ mod tests {
         assert_eq!(text(&format!("[a.example]({rules})")), "a.example");
     }
 
-    /// A message of only emoji (up to 27, with spaces) is drawn at 29px /
-    /// 1.25 in the chat (`.lr-md-jumbo`); one with anything else, and a
+    /// A message of only emoji (up to 27, with spaces) is drawn twice as large
+    /// in the chat (`.lr-md-jumbo`); one with anything else, and a
     /// search hit, stays at text size.
     #[test]
     fn a_message_of_only_emoji_is_drawn_large() {
         let height = |content: &str| with_laid(content, false, &[], false, |l| l.height);
-        // 29px and 14.5px at their line heights of 1.25 and 1.5.
-        assert_eq!(height("👍 🎉"), 36.25);
-        assert_eq!(height("👍"), 36.25);
+        // 28 and 14 at their line heights of 1.25 and 1.5.
+        assert_eq!(height("👍 🎉"), 35.0);
+        assert_eq!(height("👍"), 35.0);
         assert_eq!(height("👍 ok"), BODY.line_px());
         assert_eq!(height(&"👍".repeat(27)), JUMBO.line_px());
         assert_eq!(height(&"👍".repeat(28)), BODY.line_px());
@@ -2607,7 +2748,7 @@ mod tests {
             (l.height, rows)
         });
         assert_eq!(rows, [1]);
-        assert_eq!(height, 36.25);
+        assert_eq!(height, 35.0);
     }
 
     /// Emoji in plain text carry their name for the tooltip; code, links,
@@ -2746,7 +2887,6 @@ mod tests {
             id: moderation,
             color: RoleColor::Green,
             me: false,
-            dot: false,
         };
         assert_eq!(
             got,
@@ -2779,7 +2919,6 @@ mod tests {
             id: moderation,
             color: RoleColor::Green,
             me: true,
-            dot: true,
         };
         assert_eq!(
             got,

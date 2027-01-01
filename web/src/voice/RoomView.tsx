@@ -1,7 +1,6 @@
 // Raum (GEL-205): the people in a call without pictures on seats around a
-// table, each with the marks and the menu of their tile. A press on a free
-// seat moves there. Where the room does not fit, as on a phone, the seats
-// are a list in their order.
+// table, each with the marks and the menu of their place. A press on a free
+// seat moves there. VoiceRoom offers it only where it fits.
 
 import {
   useEffect,
@@ -15,7 +14,7 @@ import { useT } from "../i18n/catalog.ts";
 import { voice } from "../i18n/catalogs/voice.ts";
 import { useReducedMotion } from "../interface/useReducedMotion.ts";
 import { placeStyle, roomRects, seatAvatar, type Rect } from "./stage.ts";
-import "./room.css";
+import "./stage.css";
 
 const MOVE_MS = 240;
 
@@ -31,10 +30,10 @@ export function RoomView({
   /** The stage's size, null before the first measure. */
   size: { width: number; height: number } | null;
   me: string | undefined;
-  /** Someone's `Participant`, on a seat at `rect` or in the list. */
+  /** Someone's `Participant`, on a seat at `rect`. */
   person: (
     id: string,
-    seat: { rect: Rect | undefined; avatar: number } | null,
+    seat: { rect: Rect | undefined; avatar: number },
   ) => ReactNode;
   onTake: (seat: number) => void;
 }) {
@@ -42,7 +41,6 @@ export function RoomView({
   const ref = useRef<HTMLUListElement>(null);
   const still = useReducedMotion();
   const rects = size && roomRects(seats.length, size.width, size.height);
-  const list = size !== null && !rects;
   const avatar = seatAvatar(rects?.seats[0]?.height ?? 0);
 
   const before = useRef({ seats, rects });
@@ -86,36 +84,31 @@ export function RoomView({
       ) : null}
       <ul
         ref={ref}
-        className={
-          list
-            ? "voice-room-participants voice-seat-list"
-            : "voice-stage voice-seats"
-        }
+        className="voice-stage voice-seats"
         aria-label={t("room.seats")}
-        data-view={list ? undefined : "people"}
         data-measured={size ? "" : undefined}
-        style={{ "--person-avatar": `${avatar}px` } as CSSProperties}
+        style={{ "--circle": `${avatar}px` } as CSSProperties}
       >
         {seats.map((id, seat) => {
           const rect = rects?.seats[seat];
-          if (id) return person(id, list ? null : { rect, avatar });
+          if (id) return person(id, { rect, avatar });
           const label = t("room.takeSeat", { seat: seat + 1 });
           return (
             <li
               key={`free-${seat}`}
-              className={list ? "voice-seat" : "voice-stage-item voice-seat"}
+              className="voice-stage-item voice-seat"
               style={placeStyle(rect)}
             >
               <button
                 type="button"
-                title={list ? undefined : label}
+                title={label}
                 onClick={() => {
                   wanted.current = seat;
                   onTake(seat);
                 }}
               >
                 <span className="voice-seat-cushion" />
-                <span className={list ? undefined : "sr-only"}>{label}</span>
+                <span className="sr-only">{label}</span>
               </button>
             </li>
           );

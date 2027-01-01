@@ -6,8 +6,8 @@
 import { useId } from "react";
 
 import type { Deactivation } from "../auth/restore.ts";
-import { GhostButton, Modal } from "../components/Modal.tsx";
-import { Button } from "../components/ui/Button.tsx";
+import { Modal } from "../components/Modal.tsx";
+import { Button, GhostButton } from "../components/ui/Button.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { auth } from "../i18n/catalogs/auth.ts";
 import { formatDate } from "../i18n/format.ts";

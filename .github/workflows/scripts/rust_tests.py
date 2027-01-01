@@ -68,8 +68,7 @@ def crate_of(path, workspace):
     every crate (or none can be named for it)."""
     for name, (folder, _) in workspace.items():
         if path.startswith(f'{folder}/'):
-            # A manifest can change features that the whole workspace unifies.
-            return None if PurePosixPath(path).name == 'Cargo.toml' else name
+            return name
     return None
 
 

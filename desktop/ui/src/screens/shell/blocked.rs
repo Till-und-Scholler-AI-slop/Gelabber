@@ -184,8 +184,7 @@ mod tests {
         );
     }
 
-    const REVIEW: &str =
-        "Um eine Überprüfung zu bitten, antworte auf die E-Mail, die du dazu bekommen hast.";
+    const REVIEW: &str = "Einspruch: Antworte auf die E-Mail dazu.";
 
     /// The owner reads why, until when, whom to contact (the address, a
     /// link) and how to ask for a review (GEL-176).

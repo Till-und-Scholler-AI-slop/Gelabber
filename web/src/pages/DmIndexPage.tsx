@@ -14,12 +14,15 @@ import { NewMessageDialog } from "../components/NewMessageDialog.tsx";
 import { LoadError } from "../components/LoadError.tsx";
 import { Button } from "../components/ui/Button.tsx";
 import { buttonClass } from "../components/ui/buttonClass.ts";
+import { EmptyPage } from "../components/ui/EmptyPage.tsx";
 import { MainSkeleton } from "../components/ui/Skeleton.tsx";
 import { useMediaQuery } from "../components/useMediaQuery.ts";
 import { NAVIGATION_DRAWER_MAX_WIDTH } from "../components/WorkspaceNavigation.tsx";
 import { lastDmId, useLastDm } from "../dms/lastDm.ts";
 import { isGoneError, lastDmStillListed } from "../dms/open.ts";
 import { forgetDm, useDm, useDms } from "../dms/queries.ts";
+import { useFriends } from "../friends/queries.ts";
+import { useServers } from "../servers/queries.ts";
 import { useT } from "../i18n/catalog.ts";
 import { listSettled } from "../saved/copy.ts";
 import { dms as dmsCatalog } from "../i18n/catalogs/dms.ts";
@@ -45,6 +48,10 @@ export function DmIndexPage() {
   // there: each row subscribes to presence and unread state of its own.
   const drawer = useMediaQuery(`(max-width: ${NAVIGATION_DRAWER_MAX_WIDTH}px)`);
   const [writing, setWriting] = useState(false);
+  // Someone to write to: friends, or the people of a server.
+  const { data: people } = useFriends();
+  const { data: servers } = useServers();
+  const contacts = Boolean(people?.friends.length || servers?.length);
 
   useEffect(() => {
     if (!lastId) return;
@@ -110,15 +117,12 @@ export function DmIndexPage() {
             </nav>
           </div>
         ) : (
-          <div className="dm-index-hint">
-            <p>{t("index.pick")}</p>
-            {start}
-          </div>
+          <EmptyPage title={t("index.pick")}>{start}</EmptyPage>
         )}
       </div>
     );
 
-  // "Anfragen" is reached from here on a phone even without conversations.
+  // "Leute" is reached from here on a phone even without conversations.
   return (
     <div className="dm-index">
       {drawer ? (
@@ -127,20 +131,19 @@ export function DmIndexPage() {
           <OperatorConversationEntry />
         </>
       ) : null}
-      <div className="dm-index-hint">
-        <h1>{t("index.empty")}</h1>
-        <p>{t("index.emptyHint")}</p>
-        <div className="dm-index-actions">
-          {start}
+      <EmptyPage heading="h1" title={t("index.empty")}>
+        {contacts ? (
+          start
+        ) : (
           <Link
             to="/d/friends"
             search={{ tab: "add" }}
-            className={buttonClass()}
+            className={buttonClass({ variant: "primary" })}
           >
             {tf("add.open")}
           </Link>
-        </div>
-      </div>
+        )}
+      </EmptyPage>
     </div>
   );
 }

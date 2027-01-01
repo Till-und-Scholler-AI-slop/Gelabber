@@ -77,6 +77,13 @@ NATIVE_ASSETS = (
         "desktop/ui/assets/fonts/inter-license.txt",
     ),
     (
+        "JetBrains Mono 2.304 (JetBrainsMono.ttf)",
+        "desktop/ui/assets/fonts/JetBrainsMono.ttf",
+        "The font of code, the variable font of the release unchanged, embedded into {app} "
+        "(desktop/ui/src/fonts.rs).",
+        "desktop/ui/assets/fonts/jetbrains-mono-license.txt",
+    ),
+    (
         "Unicode emoji data and German and English CLDR annotations",
         "desktop/ui/assets/emoji",
         "The emoji picker's list (emoji-data.json) and its English names "

@@ -1,5 +1,7 @@
 use super::{State, TYPING_TTL, Typist, collation_key, group_of, typing_text};
-use crate::models::{Member, PresenceEntry, PresenceMode, PresenceStatus, ServerRole, TypingStyle};
+use crate::models::{
+    Member, PresenceEntry, PresenceMode, PresenceStatus, ServerRole, Timestamp, TypingStyle,
+};
 use crate::rank::group_role;
 use gelabber_i18n::shell;
 use std::time::Instant;
@@ -56,6 +58,22 @@ impl State {
     /// The manual mode in effect now: an end that passed is automatic.
     pub fn presence_mode_now(&self) -> PresenceMode {
         self.presence_mode.at(chrono::Utc::now())
+    }
+
+    /// When the next thing the account timed ends after `now`: a mute, its
+    /// presence mode, its status or a server's pause of the ways in. No event
+    /// says so; whoever shows them looks again then.
+    pub fn next_end(&self, now: Timestamp) -> Option<Timestamp> {
+        let settings = self.notification_settings.iter();
+        let me = self.me().and_then(|me| me.status_until);
+        settings
+            .filter_map(|setting| setting.muted_until)
+            .chain(self.read.values().filter_map(|read| read.muted_until))
+            .chain(self.presence_mode.until)
+            .chain(me)
+            .chain(self.servers.iter().filter_map(|s| s.joins_pause?.until))
+            .filter(|end| *end > now)
+            .min()
     }
 
     pub fn presence_of(&self, server: Uuid, user: Uuid) -> PresenceStatus {
@@ -219,6 +237,4 @@ impl State {
             _ => Some(TypingStyle::default()),
         }
     }
-
-    // -------------------------------------------------------------- voice
 }

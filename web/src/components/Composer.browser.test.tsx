@@ -25,7 +25,6 @@ vi.mock("./emojiSupport.ts", () => ({ useMissingEmoji: () => new Set() }));
 
 import { createRef } from "react";
 import { ApiError } from "../api/client.ts";
-import { useSession } from "../auth/store.ts";
 import {
   bindEmojiUsageAccount,
   recordEmojiUse,
@@ -53,12 +52,16 @@ import { forwardTypingToComposer, openComposerTool } from "./composerFocus.ts";
 import { MentionContext } from "./mentionContext.ts";
 import { ServerEmojiContext } from "./serverEmojiContext.ts";
 import { typed } from "./shortcutSheet.testing.ts";
+import type { MentionMember, MentionMembers } from "../messages/mentions.ts";
 import type { ServerEmoji } from "../servers/types.ts";
 import type { ComposerHandle } from "./messagePaneContext.ts";
 // The field's size comes from the stylesheet, with the app's box model
 // (Tailwind's preflight) and its `sr-only`: the paperclip's file inputs take
 // no room beside the field.
 import "./chat.css";
+import { signIn } from "../auth/session.testing.ts";
+import { typeAcrossFrame } from "../messages/typing.testing.ts";
+import { coarsePointer } from "./touch.testing.ts";
 
 const boxes = document.createElement("style");
 boxes.textContent = `
@@ -74,19 +77,7 @@ beforeEach(() => {
   gifs.enabled = false;
   sent.mutate.mockReset();
   // Drafts are kept per signed-in account.
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "u1",
-      email: "ada@example.com",
-      name: "Ada",
-      username: "ada",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("u1", "Ada");
   // A channel of its own per test: drafts outlive the component.
   channel += 1;
 });
@@ -99,8 +90,10 @@ function Page({
   onEditLast,
   height,
   canSendFiles = true,
+  serverId,
 }: {
   channelId: string;
+  serverId?: string;
   onSent?: () => void;
   onEditLast?: () => boolean;
   height?: number;
@@ -126,6 +119,7 @@ function Page({
           <Composer
             handle={handle}
             channelId={channelId}
+            serverId={serverId}
             channelName="allgemein"
             canSend
             canSendFiles={canSendFiles}
@@ -471,7 +465,7 @@ describe("composer sending", () => {
     await expect
       .element(screen.getByRole("alert"))
       .toHaveTextContent(
-        "Ordner können nicht angehängt werden. Häng die Dateien darin an. leer.txt ist leer.",
+        "Ordner gehen nicht. Zieh die Dateien hierher. leer.txt ist leer.",
       );
   });
 
@@ -532,14 +526,7 @@ describe("composer focus (GEL-143)", () => {
     const { screen } = await renderComposer();
     const link = screen.getByRole("link", { name: "#anderswo" });
     (link.element() as HTMLElement).focus();
-    const real = window.matchMedia.bind(window);
-    const touch = vi
-      .spyOn(window, "matchMedia")
-      .mockImplementation((query) =>
-        query === "(pointer: coarse)"
-          ? ({ ...real(query), matches: true } as MediaQueryList)
-          : real(query),
-      );
+    const touch = coarsePointer();
     try {
       await open(screen);
     } finally {
@@ -676,21 +663,14 @@ describe("composer height (GEL-143)", () => {
   });
 });
 
-// GEL-219: switched off by the instance (this file's GIF status), the
-// button stays in the tab order with its reason and opens nothing.
-it("keeps the switched-off GIF button focusable, with its reason, and inert", async () => {
+// GEL-219: this file's GIF status.
+it("shows no GIF button where the instance has GIFs switched off", async () => {
   const { screen } = await renderComposer();
-  const gif = screen.getByRole("button", { name: "GIF senden" });
-  await expect.element(gif).toHaveAttribute("aria-disabled", "true");
   await expect
-    .element(gif)
-    .toHaveAccessibleDescription("GIFs sind auf dieser Instanz ausgeschaltet.");
-  (gif.element() as HTMLElement).focus();
-  expect(document.activeElement).toBe(gif.element());
-  // (Playwright clicks nothing aria-disabled: the page's own click.)
-  (gif.element() as HTMLElement).click();
+    .element(screen.getByRole("button", { name: "Emoji einfügen" }))
+    .toBeVisible();
   await frames();
-  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  expect(page.getByRole("button", { name: "GIF senden" }).query()).toBeNull();
 });
 
 describe("emoji picker (GEL-181)", () => {
@@ -700,7 +680,7 @@ describe("emoji picker (GEL-181)", () => {
     bindEmojiUsageAccount("u1");
   });
 
-  const dialog = page.getByRole("dialog", { name: "Emoji einfügen" });
+  const dialog = page.getByRole("group", { name: "Emoji einfügen" });
   const emoji = (name: string) =>
     dialog.getByRole("button", { name, exact: true });
 
@@ -1006,19 +986,8 @@ describe("emoji by name (GEL-344)", () => {
     await userEvent.click(field);
     await userEvent.keyboard(":grinsendes_g");
     await expect.element(list).toBeVisible();
-    // No frame is drawn between the pick and the next key, as when someone
-    // types fast or the browser is busy.
-    const held: FrameRequestCallback[] = [];
-    const frame = vi
-      .spyOn(window, "requestAnimationFrame")
-      .mockImplementation((callback) => held.push(callback));
-    try {
-      await userEvent.keyboard("{Tab}a");
-    } finally {
-      frame.mockRestore();
-    }
-    for (const callback of held) callback(performance.now());
-    await userEvent.keyboard("b");
+    // No frame is drawn between the pick and the next key.
+    await typeAcrossFrame("{Tab}a", "b");
     await expect.element(field).toHaveValue("😀 ab");
   });
 
@@ -1090,14 +1059,7 @@ describe("emoji by name (GEL-344)", () => {
 describe("composer on a touch device (GEL-185)", () => {
   /** Runs `act` with a touch screen as the main pointer. */
   async function onTouch(act: () => unknown) {
-    const real = window.matchMedia.bind(window);
-    const touch = vi
-      .spyOn(window, "matchMedia")
-      .mockImplementation((query) =>
-        query === "(pointer: coarse)"
-          ? ({ ...real(query), matches: true } as MediaQueryList)
-          : real(query),
-      );
+    const touch = coarsePointer();
     try {
       await act();
     } finally {
@@ -1241,16 +1203,7 @@ describe("formatting the selected text (GEL-333)", () => {
   });
 
   it("opens from a button on a touch screen, above the field", async () => {
-    const real = window.matchMedia.bind(window);
-    const touch = vi.spyOn(window, "matchMedia").mockImplementation((query) =>
-      query === "(pointer: coarse)"
-        ? ({
-            matches: true,
-            addEventListener: () => {},
-            removeEventListener: () => {},
-          } as unknown as MediaQueryList)
-        : real(query),
-    );
+    const touch = coarsePointer();
     try {
       const { screen, field, input } = await withSelection("a b", "b");
       await expect.element(bar).not.toBeInTheDocument();
@@ -1301,6 +1254,15 @@ describe("composer long text (GEL-185)", () => {
     expect(input.content).toBe("Siehe Datei");
     expect(input.files[0]!.type).toBe("text/plain");
     expect(await input.files[0]!.text()).toBe("a".repeat(2001));
+  });
+
+  it("counts no blank ends, which are not sent", async () => {
+    const { screen, field } = await renderComposer();
+    await userEvent.fill(field, `${"a".repeat(2000)}\n `);
+    await expect.element(screen.getByText("0 Zeichen übrig")).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Senden" }))
+      .toBeEnabled();
   });
 
   it("keeps the draft when the text file does not fit", async () => {
@@ -1578,7 +1540,7 @@ describe("composer attachment names (GEL-307)", () => {
     await dialog().getByRole("button", { name: "Speichern" }).click();
     await expect
       .element(page.getByRole("listitem").filter({ hasText: "ende.pdf" }))
-      .toMatchTextContent(/ · Spoiler/);
+      .toMatchTextContent(/, Spoiler/);
     await edit("b.pdf").click();
     await expect.element(mark()).not.toBeChecked();
     await dialog().getByRole("button", { name: "Abbrechen" }).click();
@@ -1691,7 +1653,7 @@ describe("a message that was not sent coming back (GEL-307)", () => {
 
 // GEL-210: what the shell's Strg+Alt+O, +G and +A open here.
 describe("the composer's tools by shortcut", () => {
-  const dialog = (name: string) => page.getByRole("dialog", { name });
+  const dialog = (name: string) => page.getByRole("group", { name });
   /** Clicks on a file input, which would open the file dialog. */
   function fileDialogs() {
     const opened = vi.fn();
@@ -1738,5 +1700,137 @@ describe("the composer's tools by shortcut", () => {
     openComposerTool("emoji");
     await frames();
     await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  });
+});
+
+it("holds a message with an @ until all members are there (GEL-1013)", async () => {
+  const MIA = "11111111-1111-4111-8111-111111111111";
+  const everyone = [
+    { id: "u1", name: "Ada" },
+    { id: MIA, name: "Mia" },
+  ];
+  const channelId = `c${channel}`;
+  const pageWith = (members: MentionMembers) => (
+    <MentionContext.Provider
+      value={{
+        members,
+        mentionable: members,
+        roles: [],
+        channels: [],
+        me: "u1",
+        keywords: false,
+      }}
+    >
+      <Page channelId={channelId} />
+    </MentionContext.Provider>
+  );
+  const some = Object.assign(everyone.slice(0, 1), { partial: true });
+  const screen = await render(pageWith(some));
+  const field = screen.getByRole("combobox", {
+    name: "Nachricht an #allgemein",
+  });
+  await frames();
+  await field.fill("bin da");
+  await userEvent.keyboard("{Enter}");
+  expect(sent.mutate).toHaveBeenCalledOnce();
+  await field.fill("danke @Mia!");
+  await userEvent.keyboard("{Enter}");
+  expect(sent.mutate).toHaveBeenCalledOnce();
+  await screen.rerender(pageWith(everyone));
+  await expect.poll(() => sent.mutate.mock.calls.length).toBe(2);
+  expect(sent.mutate.mock.calls[1]![0]).toMatchObject({
+    content: `danke <@${MIA}>!`,
+  });
+});
+
+describe("a message with an @ while the member list is on its way (GEL-1054)", () => {
+  const MIA = "11111111-1111-4111-8111-111111111111";
+  const ada = { id: "u1", name: "Ada" };
+  const lookUp = vi.fn<(text: string) => void>();
+  /** The composer, whose people and answer for the draft `set` changes. */
+  async function open(keywords = false) {
+    lookUp.mockClear();
+    const channelId = `c${channel}`;
+    const pageWith = (
+      state: Pick<MentionMembers, "overdue" | "named">,
+      found: MentionMember[] = [],
+    ) => {
+      const members = Object.assign([ada, ...found], {
+        partial: true as const,
+        ...state,
+      });
+      return (
+        <MentionContext.Provider
+          value={{
+            members,
+            mentionable: members,
+            roles: [],
+            channels: [],
+            me: "u1",
+            keywords,
+            lookUp,
+          }}
+        >
+          <Page channelId={channelId} serverId="s1" />
+        </MentionContext.Provider>
+      );
+    };
+    const screen = await render(pageWith({}));
+    const field = screen.getByRole("combobox", {
+      name: "Nachricht an #allgemein",
+    });
+    await frames();
+    return {
+      screen,
+      write: async (text: string) => {
+        await field.fill(text);
+        await userEvent.keyboard("{Enter}");
+      },
+      set: (...args: Parameters<typeof pageWith>) =>
+        screen.rerender(pageWith(...args)),
+    };
+  }
+
+  it("goes out with the person the server found", async () => {
+    const { write, set } = await open();
+    await write("danke @Mia!");
+    expect(lookUp).toHaveBeenCalledExactlyOnceWith("danke @Mia!");
+    expect(sent.mutate).not.toHaveBeenCalled();
+    await set({ named: { text: "danke @Mia!", memberCount: 9000 } }, [
+      { id: MIA, name: "Mia" },
+    ]);
+    await expect.poll(() => sent.mutate.mock.calls.length).toBe(1);
+    expect(sent.mutate.mock.calls[0]![0]).toMatchObject({
+      content: `danke <@${MIA}>!`,
+    });
+  });
+
+  it("goes out as typed only once the list and the question have failed", async () => {
+    const { write, set } = await open();
+    const text = "danke @Mia!";
+    await write(text);
+    await set({ named: { text, memberCount: null } });
+    await frames();
+    await set({ overdue: true });
+    await frames();
+    expect(sent.mutate).not.toHaveBeenCalled();
+    await set({ overdue: true, named: { text, memberCount: null } });
+    await expect.poll(() => sent.mutate.mock.calls.length).toBe(1);
+    expect(sent.mutate.mock.calls[0]![0]).toMatchObject({ content: text });
+  });
+
+  it("goes out at once where the @ names nobody", async () => {
+    const { write } = await open();
+    await write("schreib an mia@example.org");
+    expect(sent.mutate).toHaveBeenCalledOnce();
+    expect(lookUp).not.toHaveBeenCalled();
+  });
+
+  it("asks before an @everyone with the size of the server", async () => {
+    const { screen, write, set } = await open(true);
+    await write("Hallo @everyone!");
+    await set({ named: { text: "Hallo @everyone!", memberCount: 9001 } });
+    await expect.element(screen.getByText(/9.?000/)).toBeVisible();
+    expect(sent.mutate).not.toHaveBeenCalled();
   });
 });

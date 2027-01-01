@@ -2,7 +2,7 @@
 //! gets one, what a nickname may be, that it outlives the friendship until
 //! removed, and that only the owner's sockets hear of a change.
 
-use crate::common;
+use crate::common::{self, registered as person};
 
 use axum::http::{Method, StatusCode};
 use gelabber_api::AppState;
@@ -11,14 +11,6 @@ use sqlx::PgPool;
 
 use common::ws::{self, connect, until, until_skipping};
 use common::{Client, Response};
-
-async fn person(state: &AppState, email: &str, name: &str) -> Client {
-    let mut client = Client::from_state(state.clone());
-    client.bootstrap().await;
-    let res = client.register(email, "test-pass-123", name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
 
 /// Ada and Bob, who are friends.
 async fn friends(state: &AppState) -> (Client, Client) {
@@ -57,7 +49,7 @@ async fn unfriend(client: &mut Client, user: &str) {
     assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn only_the_owner_reads_their_nicknames(pool: PgPool) {
     let state = common::state(pool);
     let (mut ada, mut bob) = friends(&state).await;
@@ -80,7 +72,7 @@ async fn only_the_owner_reads_their_nicknames(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn only_a_friend_gets_a_nickname(pool: PgPool) {
     let state = common::state(pool);
     let (mut ada, _bob) = friends(&state).await;
@@ -97,7 +89,7 @@ async fn only_a_friend_gets_a_nickname(pool: PgPool) {
     assert_eq!(nicknames(&mut ada).await, json!([]));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_nickname_has_one_to_32_characters(pool: PgPool) {
     let state = common::state(pool);
     let (mut ada, bob) = friends(&state).await;
@@ -121,7 +113,7 @@ async fn a_nickname_has_one_to_32_characters(pool: PgPool) {
     assert_eq!(nicknames(&mut ada).await[0]["nickname"], longest);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_nickname_outlives_the_friendship_until_removed(pool: PgPool) {
     let state = common::state(pool);
     let (mut ada, bob) = friends(&state).await;
@@ -149,7 +141,7 @@ async fn a_nickname_outlives_the_friendship_until_removed(pool: PgPool) {
     assert_eq!(nicknames(&mut ada).await, json!([]));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn only_the_owners_sockets_hear_of_a_change(pool: PgPool) {
     let state = common::ws_state(pool);
     let addr = common::serve_ws_state(state.clone()).await;

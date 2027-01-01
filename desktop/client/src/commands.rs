@@ -7,6 +7,7 @@ mod account;
 mod activity;
 mod bookmarks;
 mod conversations;
+mod deletes;
 mod directory;
 mod events;
 mod forums;
@@ -26,6 +27,7 @@ mod voice;
 mod whiteboard;
 
 pub use bookmarks::BookmarkChange;
+pub(crate) use deletes::UNDO_TIME;
 pub use events::SAVE_EVENT;
 pub use messages::{ForwardTarget, InviteSend};
 pub use scheduled::ScheduledChange;
@@ -225,7 +227,7 @@ impl Client {
         let this = self.clone();
         self.write(|s| s.ops.insert("public-pages".into(), OpState::Pending));
         self.spawn(async move {
-            let pages = this.http().public_pages().await.unwrap_or_default();
+            let pages = this.http().public_pages().await;
             this.write(|s| {
                 s.ops.insert("public-pages".into(), OpState::Done);
                 s.public_pages = Some(pages);
@@ -293,6 +295,8 @@ mod tests;
 #[cfg(test)]
 mod tests_bookmarks;
 #[cfg(test)]
+mod tests_deletes;
+#[cfg(test)]
 mod tests_display;
 #[cfg(test)]
 mod tests_events;
@@ -303,6 +307,8 @@ mod tests_forwards;
 #[cfg(test)]
 mod tests_groups;
 #[cfg(test)]
+mod tests_history;
+#[cfg(test)]
 mod tests_list_moves;
 #[cfg(test)]
 mod tests_live_previews;
@@ -312,6 +318,10 @@ mod tests_pins;
 mod tests_polls;
 #[cfg(test)]
 mod tests_rail;
+#[cfg(test)]
+mod tests_random_history;
+#[cfg(test)]
+mod tests_rejoin;
 #[cfg(test)]
 mod tests_shared;
 #[cfg(test)]

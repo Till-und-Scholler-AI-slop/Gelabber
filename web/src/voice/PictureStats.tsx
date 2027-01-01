@@ -1,5 +1,3 @@
-import { useId } from "react";
-
 import { useT, type TFunction } from "../i18n/catalog.ts";
 import { voice } from "../i18n/catalogs/voice.ts";
 import {
@@ -7,7 +5,6 @@ import {
   usePictureStats,
   type PictureStats,
 } from "./diagnostics.ts";
-import { useMediaSettings } from "./settings.ts";
 
 type T = TFunction<typeof voice.de>;
 
@@ -41,30 +38,6 @@ export function PictureStatsLine({
       <span className="sr-only">{t("stats.label")}: </span>
       {parts.length > 0 ? parts.join(" · ") : t("stats.measuring")}
     </p>
-  );
-}
-
-export function PictureStatsSwitch() {
-  const t = useT(voice);
-  const on = useMediaSettings((s) => s.pictureStats);
-  const patch = useMediaSettings((s) => s.patch);
-  const hintId = useId();
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-label={t("stats.label")}
-      aria-checked={on}
-      aria-describedby={hintId}
-      onClick={() => patch({ pictureStats: !on })}
-      className="voice-menu-item voice-menu-switch"
-    >
-      <span>
-        <strong>{t("stats.label")}</strong>
-        <small id={hintId}>{t("stats.hint")}</small>
-      </span>
-      <span className="voice-menu-switch-track" aria-hidden="true" />
-    </button>
   );
 }
 

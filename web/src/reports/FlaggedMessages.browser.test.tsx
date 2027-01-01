@@ -13,11 +13,12 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
   useNavigate: () => vi.fn(),
 }));
 
-import { useSession } from "../auth/store.ts";
 import { ConfirmHost } from "../components/ConfirmHost.tsx";
 import type { Permission, ServerDetail } from "../servers/types.ts";
 import { FlaggedMessages } from "./FlaggedMessages.tsx";
 import type { Flag, FlagPage } from "./types.ts";
+import { fakeServerDetail } from "../servers/fixtures.testing.ts";
+import { signIn } from "../auth/session.testing.ts";
 
 const flag = (id: string, overrides: Partial<Flag> = {}): Flag => ({
   id,
@@ -41,47 +42,15 @@ const flag = (id: string, overrides: Partial<Flag> = {}): Flag => ({
   ...overrides,
 });
 
-const server = (permissions: Permission[]): ServerDetail => ({
-  default_notify_level: "all",
-  afk_channel_id: null,
-  afk_timeout_s: 900,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
-  id: "s1",
-  name: "Filmclub",
-  owner_id: "lena",
-  created_at: "2026-01-01T00:00:00Z",
-  role: "member",
-  permissions,
-  member_permissions: [],
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
-  categories: [],
-  channels: [],
-  members: [],
-  roles: [],
-  emoji: [],
-  welcome: null,
-  directory_join_mode: null,
-  channel_notices: [],
-  forums: true,
-  rules: null,
-});
+const server = (permissions: Permission[]): ServerDetail =>
+  fakeServerDetail({
+    id: "s1",
+    name: "Filmclub",
+    owner_id: "lena",
+    created_at: "2026-01-01T00:00:00Z",
+    role: "member",
+    permissions,
+  });
 
 let open: FlagPage;
 
@@ -95,19 +64,7 @@ beforeEach(() => {
     if (path === "/servers/s1/flags") return open;
     return null;
   });
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "jonas",
-      email: "jonas@example.com",
-      name: "Jonas",
-      username: "jonas",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("jonas", "Jonas");
 });
 
 function show(permissions: Permission[]) {
@@ -123,9 +80,9 @@ describe("Gemeldete Nachrichten (GEL-136)", () => {
   it("lists a flag with who, why, the message and the way to it", async () => {
     await show(["moderate_members"]);
     const first = page.getByRole("listitem").first();
-    await expect.element(first).toMatchTextContent("Gemeldet von Ada · Spam");
+    await expect.element(first).toMatchTextContent("Gemeldet von Ada: Spam");
     await expect.element(first).toMatchTextContent("Schon die dritte heute.");
-    await expect.element(first).toMatchTextContent("Bea · #allgemein");
+    await expect.element(first).toMatchTextContent("Bea, #allgemein");
     await expect.element(first).toMatchTextContent("Kauft billige Uhren!");
     await expect
       .element(first.getByRole("link", { name: "Zur Nachricht" }))
@@ -159,7 +116,7 @@ describe("Gemeldete Nachrichten (GEL-136)", () => {
     const places = page.getByRole("figure").getByText(/^Bea/);
     await expect
       .poll(() => places.elements().map((place) => place.textContent))
-      .toEqual(["Bea · hilfe › Wer kommt?", "Bea · fotos"]);
+      .toEqual(["Bea, hilfe › Wer kommt?", "Bea, fotos"]);
   });
 
   it("Erledigt marks the flag done and takes it off the list", async () => {

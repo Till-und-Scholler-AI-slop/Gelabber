@@ -57,6 +57,33 @@ pub fn open_link(ctx: &egui::Context, url: &str) {
     }
 }
 
+/// Where the system lets an app at the microphone; `None` where it asks no
+/// one.
+const fn microphone_settings() -> Option<&'static str> {
+    if cfg!(windows) {
+        Some("ms-settings:privacy-microphone")
+    } else if cfg!(target_os = "macos") {
+        Some("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")
+    } else {
+        None
+    }
+}
+
+/// Whether the system has a page of its settings for the microphone.
+pub const fn has_microphone_settings() -> bool {
+    microphone_settings().is_some()
+}
+
+/// Opens that page.
+pub fn open_microphone_settings() {
+    let failed = |e: String| tracing::warn!("open microphone settings: {e}");
+    if let Some(page) = microphone_settings()
+        && let Err(e) = hand_over(page, failed)
+    {
+        failed(e);
+    }
+}
+
 /// Opens `folder` in the system's file manager; a toast names it where
 /// that fails.
 pub fn open_folder(ctx: &egui::Context, folder: &std::path::Path) {
@@ -604,11 +631,10 @@ mod tests {
             crate::platform::files::take_notices(&ctx),
             [
                 Notice::Failed(
-                    "Der Browser ließ sich nicht öffnen. Die Adresse ist in der Zwischenablage."
-                        .to_owned()
+                    "Browser nicht geöffnet. Die Adresse ist in der Zwischenablage.".to_owned()
                 ),
                 Notice::Failed(
-                    "Das Mailprogramm ließ sich nicht öffnen. Die Adresse ist in der Zwischenablage."
+                    "E-Mail-Programm nicht geöffnet. Die Adresse ist in der Zwischenablage."
                         .to_owned()
                 ),
             ]
@@ -618,23 +644,7 @@ mod tests {
         open_link(&ctx, "https://example.com/");
         assert_eq!(
             crate::platform::files::take_notices(&ctx),
-            [Notice::Failed(
-                "Der Browser ließ sich nicht öffnen.".to_owned()
-            )]
-        );
-    }
-
-    #[test]
-    fn a_folder_that_does_not_open_is_named() {
-        let ctx = copying();
-        let opened = testing::Recording::failing();
-        open_folder(&ctx, std::path::Path::new("/home/lena/Gelabber & Co"));
-        assert_eq!(opened.opened(), ["/home/lena/Gelabber & Co"]);
-        assert_eq!(
-            crate::platform::files::take_notices(&ctx),
-            [Notice::Failed(
-                "Der Ordner ließ sich nicht öffnen: /home/lena/Gelabber & Co".to_owned()
-            )]
+            [Notice::Failed("Browser nicht geöffnet.".to_owned())]
         );
     }
 
@@ -728,7 +738,7 @@ mod tests {
         assert_eq!(
             crate::platform::files::take_notices(&ctx),
             [Notice::Failed(format!(
-                "Die Datei ließ sich nicht öffnen: {}",
+                "Datei nicht geöffnet: {}",
                 shown(&report_shown)
             ))]
         );
@@ -751,7 +761,7 @@ mod tests {
         assert_eq!(
             crate::platform::files::take_notices(&ctx),
             [Notice::Failed(format!(
-                "Der Ordner ließ sich nicht öffnen: {}",
+                "Ordner nicht geöffnet: {}",
                 home.display()
             ))]
         );
@@ -772,7 +782,7 @@ mod tests {
                 self.0.lock().unwrap().push((uris, startup_id));
             }
         }
-        let Some((_daemon, address)) = crate::platform::testing::private_bus("show-items") else {
+        let Some((_daemon, address)) = gelabber_testing::private_bus("show-items") else {
             return gelabber_testing::missing("dbus-daemon");
         };
         let path = Path::new("/home/lena/Bericht & Co.pdf");
@@ -811,8 +821,7 @@ mod tests {
         assert_eq!(
             crate::platform::files::take_notices(&ctx),
             [Notice::Failed(
-                "Der Browser ließ sich nicht öffnen. Die Adresse ist in der Zwischenablage."
-                    .to_owned()
+                "Browser nicht geöffnet. Die Adresse ist in der Zwischenablage.".to_owned()
             )]
         );
     }

@@ -44,7 +44,7 @@ describe("confirm dialog markup", () => {
   it("is described by its details as well, such as a link's address", () => {
     const html = render({
       title: "Gelabber verlassen?",
-      message: "Dieser Link führt zu einer anderen Website:",
+      message: "Dieser Link führt zu:",
       details: <p>https://example.com/</p>,
       confirmLabel: "Link öffnen",
     });

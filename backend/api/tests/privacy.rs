@@ -3,23 +3,15 @@
 //! profile tells the viewer about writing and asking the person. What the
 //! settings refuse is in `dms.rs` and `friends.rs`.
 
-use crate::common;
+use crate::common::{self, create_server, join, registered as person};
 
 use axum::http::{Method, StatusCode};
-use gelabber_api::AppState;
+
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use common::Client;
 use common::ws::{self, connect, until, until_skipping};
-
-async fn person(state: &AppState, email: &str, name: &str) -> Client {
-    let mut client = Client::from_state(state.clone());
-    client.bootstrap().await;
-    let res = client.register(email, "test-pass-123", name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
 
 async fn privacy(client: &mut Client) -> Value {
     let res = client.send(Method::GET, "/api/privacy", None).await;
@@ -33,28 +25,10 @@ async fn change(client: &mut Client, body: Value) -> common::Response {
 
 /// `owner` makes a server and each of `members` joins it.
 async fn shared_server(owner: &mut Client, members: &mut [&mut Client]) -> String {
-    let res = owner
-        .send(
-            Method::POST,
-            "/api/servers",
-            Some(json!({ "name": "Club" })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let server = res.body["id"].as_str().unwrap().to_owned();
+    let res = create_server(owner, "Club").await;
+    let server = res["id"].as_str().unwrap().to_owned();
     for member in members {
-        let invite = owner
-            .send(
-                Method::POST,
-                &format!("/api/servers/{server}/invites"),
-                Some(json!({})),
-            )
-            .await;
-        let code = invite.body["code"].as_str().unwrap();
-        let res = member
-            .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-            .await;
-        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+        join(owner, member, &server).await;
     }
     server
 }
@@ -73,7 +47,7 @@ async fn buttons(viewer: &mut Client, target: &str) -> [bool; 2] {
     [flag("can_message"), flag("can_friend")]
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_settings_start_open_and_a_put_changes_only_what_it_names(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = person(&state, "ada@example.com", "Ada").await;
@@ -101,7 +75,7 @@ async fn the_settings_start_open_and_a_put_changes_only_what_it_names(pool: PgPo
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn only_the_own_sockets_hear_of_a_change(pool: PgPool) {
     let state = common::ws_state(pool);
     let addr = common::serve_ws_state(state.clone()).await;
@@ -135,7 +109,7 @@ async fn only_the_own_sockets_hear_of_a_change(pool: PgPool) {
 /// The buttons a profile offers follow the settings: a shared server
 /// opens both until the person turns them off; friends write each other
 /// but are friends already; oneself gets neither.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_profile_says_whether_the_viewer_may_write_or_ask(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = person(&state, "ada@example.com", "Ada").await;
@@ -166,7 +140,7 @@ async fn the_profile_says_whether_the_viewer_may_write_or_ask(pool: PgPool) {
 
 /// A DM that exists always opens, and a pending request between the two
 /// can always be answered by asking back, whatever the settings say.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_existing_dm_and_a_pending_request_keep_their_buttons(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = person(&state, "ada@example.com", "Ada").await;
@@ -198,7 +172,7 @@ async fn an_existing_dm_and_a_pending_request_keep_their_buttons(pool: PgPool) {
 
 /// A block takes both buttons away on both sides, and a deactivated
 /// account offers neither.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_block_or_a_deactivation_offers_neither(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = person(&state, "ada@example.com", "Ada").await;

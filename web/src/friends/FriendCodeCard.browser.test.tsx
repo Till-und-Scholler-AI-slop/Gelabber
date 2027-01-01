@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
+import { useConfirm } from "../components/confirm.ts";
 import { QrCode } from "../components/QrCode.tsx";
 import { copyText, share } from "../servers/clipboard.ts";
 
@@ -53,23 +54,13 @@ afterEach(() => {
 });
 
 describe("the friend code card", () => {
-  it("copies the code, and the link that fills it in", async () => {
+  it("copies the link that fills the code in, and shows it as a QR code", async () => {
     await renderCard();
-    await page.getByRole("button", { name: "Kopieren", exact: true }).click();
     await page.getByRole("button", { name: "Link kopieren" }).click();
-    expect(vi.mocked(copyText).mock.calls).toEqual([["K7QX-M2PD"], [link]]);
-  });
-
-  it("shows the link as a QR code on request", async () => {
-    await renderCard();
-    expect(
-      page.getByRole("img", { name: /^QR-Code mit dem Link/ }).query(),
-    ).toBeNull();
-    const toggle = page.getByRole("button", { name: "QR-Code" });
-    await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
-    await toggle.click();
-    await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
-    const shown = page.getByRole("img", { name: /^QR-Code mit dem Link/ });
+    expect(vi.mocked(copyText).mock.calls).toEqual([[link]]);
+    const shown = page.getByRole("img", {
+      name: "QR-Code zu deinem Freundescode",
+    });
     await expect.element(shown).toBeVisible();
     // It holds the link, nothing else.
     const expected = new DOMParser().parseFromString(
@@ -79,18 +70,19 @@ describe("the friend code card", () => {
     expect(shown.element().querySelector("path")?.getAttribute("d")).toBe(
       expected.querySelector("path")?.getAttribute("d"),
     );
-    await expect.element(page.getByText(link)).toBeVisible();
   });
 
-  it("says that a new code makes old links and QR codes useless", async () => {
+  it("says before a new code that it makes the old links useless", async () => {
     await renderCard();
-    await expect
-      .element(
-        page.getByText(
-          "Ein neuer Code macht alte Links und QR-Codes ungültig.",
-        ),
-      )
-      .toBeVisible();
+    await page
+      .getByRole("button", { name: "Weitere Aktionen für deinen Freundescode" })
+      .click();
+    await page.getByRole("menuitem", { name: "Neuen Code erstellen" }).click();
+    expect(useConfirm.getState().pending).toMatchObject({
+      title: "Neuen Freundescode erstellen?",
+      message: "Alter Code und alte Links gelten nicht mehr.",
+    });
+    useConfirm.setState({ pending: null });
   });
 
   it("offers the share sheet on a phone that has one", async () => {

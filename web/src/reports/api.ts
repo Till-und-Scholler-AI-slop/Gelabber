@@ -4,29 +4,41 @@ import type {
   ReportInput,
   ReportNotice,
   ReportTarget,
+  ReportTo,
 } from "./types.ts";
 
 /** Where each kind is filed: reports go to the operator, a flag to the
  * server's moderators. */
 const ROUTE = {
   server: (id) => `/servers/${id}/reports`,
-  message: (id) => `/messages/${id}/reports`,
+  operator: (id) => `/messages/${id}/reports`,
   account: (id) => `/users/${id}/reports`,
-  flag: (id) => `/messages/${id}/flags`,
-} as const satisfies Record<ReportTarget["kind"], (id: string) => string>;
+  moderators: (id) => `/messages/${id}/flags`,
+} as const satisfies Record<
+  Exclude<ReportTarget["kind"], "message"> | ReportTo,
+  (id: string) => string
+>;
 
 /**
  * Files a report or a flag: `201` for a new one, `200` with the caller's
  * one that is still open on the same target.
  */
-export const fileReport = (target: ReportTarget, input: ReportInput) =>
-  api<{ id: string; created_at: string }>(ROUTE[target.kind](target.id), {
-    method: "POST",
-    body:
-      target.kind === "account" && target.server
-        ? { ...input, server_id: target.server }
-        : input,
-  });
+export const fileReport = (
+  target: ReportTarget,
+  input: ReportInput,
+  /** Whom a message goes to. */
+  to: ReportTo = "operator",
+) =>
+  api<{ id: string; created_at: string }>(
+    ROUTE[target.kind === "message" ? to : target.kind](target.id),
+    {
+      method: "POST",
+      body:
+        target.kind === "account" && target.server
+          ? { ...input, server_id: target.server }
+          : input,
+    },
+  );
 
 /** A server's open flags, oldest first; flag moderators only. */
 export const listFlags = (serverId: string, signal?: AbortSignal) =>

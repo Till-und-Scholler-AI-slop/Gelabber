@@ -1,73 +1,184 @@
 //! The user panel at the bottom of the sidebar column
 //! (components/UserPanel.tsx, index.css `.user-panel`): your avatar with
-//! presence, name and status line, and the settings gear. A click on the
-//! name opens the account popover (#570): the status card, then the
-//! presence modes (#590) and the account's entries as a menu. An update
-//! put off with "Später" stays there, with a dot on the avatar (GEL-270).
-//! The menu lists the instance's other signed-in accounts to switch to,
-//! and "Konto hinzufügen" (GEL-281).
+//! presence, name and status line, and the settings gear. A click on the name opens the account's menu (`row_menu`): you with
+//! your status, written right there, then your presence, what is saved and
+//! planned, the settings, the other accounts and help. With the channel list
+//! folded only the avatar is left, at the rail's foot; the menu has the
+//! rest. An update that waits for a restart has a row over the panel and an
+//! entry in the menu, with a dot on the avatar while the list is folded.
 
 use egui::{Color32, Id, Rect, Ui, Vec2, pos2};
 use gelabber_client::{
     ModeDuration, ModeState, OpState, PresenceMode, PresenceStatus, ProfilePatch,
 };
-use gelabber_i18n::{chat as texts, shell};
+use gelabber_i18n::{chat as texts, common as words, shell};
 use uuid::Uuid;
 
 use super::common::{self, line, paint_mid};
+use super::row_menu::{self, Entry, Fold, Item, Owner};
+use super::status_editor::StatusDraft;
 use crate::app::{AccountChange, AppCtx};
 use crate::icons::{self, Icon};
-use crate::images::Images;
 use crate::platform::accounts::{self, Account, Accounts};
 use crate::platform::update::{self, Notice, Offer, SetupAsk};
-use crate::text::{self, Block};
-use crate::theme::Theme;
-use crate::widgets::{
-    AvatarFrame, Button, InlineStatus, Popover, StatusTone, external, framed, hairline_h,
-};
+use crate::text;
+use crate::theme::{Theme, control, motion as times, space};
+use crate::widgets::float::{self, ROW_SIDE};
+use crate::widgets::{AvatarFrame, Presence, TextField, framed, hairline_h, motion, row_fill};
 
-/// The status editor's text field.
+/// The status field in the account's menu.
 const STATUS_FIELD: &str = "user-status-text";
 
-/// The status card's draft while it is open.
+/// How wide the account's menu is at least.
+pub(super) const MENU_WIDTH: f32 = 262.0;
+
+/// The account's menu while it is open.
 #[derive(Clone, Default)]
-struct StatusDraft {
-    open: bool,
-    status: super::status_editor::StatusDraft,
-    /// The saved status as `status` last showed it.
-    loaded: super::status_editor::StatusDraft,
-    saved: Option<bool>,
-    saving: bool,
-    /// Focus the field on the next frame (the popover's initial focus).
+struct Card {
+    /// The status as it is being written.
+    writing: Option<String>,
+    /// The status field takes the focus.
     focus: bool,
-    /// The mode whose durations show below its row (`asking`).
-    asking: Option<PresenceMode>,
-    /// The instance's signed-in accounts, read when the card opens.
-    accounts: Option<Accounts>,
+    /// What was sent, until the server answered.
+    saving: Option<String>,
+    failed: bool,
+    /// The instance's signed-in accounts, read when the menu opens.
+    accounts: Accounts,
 }
 
-fn draft_id() -> Id {
+fn card_id() -> Id {
     Id::unique("gelabber-user-status")
 }
 
-/// Another account signed in: the status card's draft goes.
-pub(super) fn switch_account(ctx: &egui::Context) {
-    ctx.data_mut(|d| d.remove::<StatusDraft>(draft_id()));
+fn card(ctx: &egui::Context) -> Card {
+    ctx.data(|d| d.get_temp(card_id())).unwrap_or_default()
 }
 
-/// The folded panel's height at the rail's foot: one more button where the
-/// server keeps bookmarks (GEL-120).
-pub(super) fn rail_height(client: &gelabber_client::Client) -> f32 {
-    let saved = client.with_state(|s| s.bookmarks.is_some());
-    crate::screens::layout::RAIL_PANEL_HEIGHT + if saved { 6.0 + 36.0 } else { 0.0 }
+fn keep(ctx: &egui::Context, card: Card) {
+    ctx.data_mut(|d| d.insert_temp(card_id(), card));
+}
+
+/// Another account signed in: what was being written goes.
+pub(super) fn switch_account(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.remove::<Card>(card_id()));
+}
+
+/// Who you are, as the panel and the menu's head show you.
+struct You {
+    id: Option<Uuid>,
+    name: String,
+    avatar: Option<String>,
+    frame: Option<AvatarFrame>,
+    status: Option<String>,
+    presence: Presence,
+    mode: ModeState,
+}
+
+impl You {
+    /// `context` the server or conversation whose presence counts
+    /// (`ownPresence`).
+    fn of(ctx: &egui::Context, app: &AppCtx, context: Option<Uuid>) -> Self {
+        let now = chrono::Utc::now();
+        let (me, presence, mode) = app.client.with_state(|s| {
+            let me = s.me().cloned();
+            let presence = me.as_ref().map_or(PresenceStatus::Online, |me| {
+                context
+                    .and_then(|ctx| s.presence.get(&ctx).and_then(|m| m.get(&me.id)).copied())
+                    .or_else(|| s.presence.values().find_map(|m| m.get(&me.id).copied()))
+                    .unwrap_or(PresenceStatus::Online)
+            });
+            (me, presence, s.presence_mode)
+        });
+        // Before the client knows the account, the session's user stands in.
+        let session = |key: &str| {
+            let user = app.session.user()?;
+            Some(user.get(key)?.as_str()?.to_owned())
+        };
+        // Your status leaves the line when it ends, before the server says so.
+        let end = me.as_ref().and_then(|me| me.status_until);
+        if let Some(left) = end.and_then(|end| (end - now).to_std().ok()) {
+            ctx.request_repaint_after(left);
+        }
+        // The mode wins over what the servers report (`ownShown`).
+        let mode = ModeState {
+            mode: mode.at(now),
+            ..mode
+        };
+        Self {
+            id: me
+                .as_ref()
+                .map(|me| me.id)
+                .or_else(|| session("id")?.parse().ok()),
+            name: me
+                .as_ref()
+                .map(|me| me.name.clone())
+                .or_else(|| session("name"))
+                .unwrap_or_default(),
+            avatar: me
+                .as_ref()
+                .and_then(|me| me.avatar_url.clone())
+                .or_else(|| session("avatar_url")),
+            frame: me.as_ref().and_then(|me| {
+                AvatarFrame::of(me.avatar_decoration.as_deref(), me.accent_color.as_deref())
+            }),
+            status: me
+                .and_then(|me| me.status_at(now))
+                .filter(|status| !status.is_empty()),
+            presence: common::own_presence(mode.mode, presence),
+            mode,
+        }
+    }
+
+    /// The line under your name: the mode while it has an end, so that it
+    /// says when Do not disturb is over (GEL-199), else your status, else
+    /// your presence.
+    fn line(&self) -> String {
+        if self.mode.until.is_some() && self.mode.mode != PresenceMode::Auto {
+            return presence_line(self.presence, self.mode);
+        }
+        let status = self.status.clone();
+        status.unwrap_or_else(|| presence_line(self.presence, self.mode))
+    }
+
+    /// Your picture with your presence, on `under`.
+    fn paint(&self, ui: &Ui, app: &AppCtx, avatar: Rect, under: Color32) {
+        framed(ui, avatar, self.frame, Theme::of(ui.ctx()).c.bg, || {
+            let url = self.avatar.as_deref();
+            common::avatar(
+                ui, app.images, avatar, self.id, &self.name, url, 14.0, 1.0, under,
+            );
+        });
+        presence_dot(ui, avatar, self.presence);
+    }
+}
+
+/// Your presence at your picture; another one takes its place softly.
+fn presence_dot(ui: &Ui, avatar: Rect, presence: Presence) {
+    let theme = Theme::of(ui.ctx());
+    let last_id = Id::unique("gelabber-own-presence");
+    let last: Option<Presence> = ui.data(|d| d.get_temp(last_id));
+    let id = ("own-presence", presence.label(), ui.layer_id());
+    let share = if last.is_none_or(|last| last == presence) {
+        1.0
+    } else {
+        motion::presence_in(ui.ctx(), id, true, times::FEEDBACK, 0.0)
+    };
+    if let Some(last) = last.filter(|_| share < 1.0) {
+        common::presence_dot(ui.painter(), &theme, avatar, last);
+    }
+    let mut painter = ui.painter().clone();
+    painter.multiply_opacity(share);
+    common::presence_dot(&painter, &theme, avatar, presence);
+    if share >= 1.0 {
+        ui.data_mut(|d| d.insert_temp(last_id, presence));
+    }
 }
 
 /// `rect` is the 56px strip at the bottom of the sidebar column (taller
-/// beside a call bar with a notice: the row stays in its first 56px); `context`
-/// the server or DM whose presence counts (`ownPresence`). A rect as narrow
-/// as the rail is the folded channel list's (GEL-34, `.is-nav-collapsed
-/// .user-panel`): the avatar at the rail's foot, the gear above it, the
-/// name only for screen readers; the shell paints the rail behind it.
+/// beside a call bar with a notice: the row stays in its first 56px);
+/// `context` as in [`You::of`]. A rect as narrow as the rail is the folded
+/// channel list's (GEL-34): the avatar alone; the shell paints the rail
+/// behind it.
 pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, context: Option<Uuid>) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
@@ -80,152 +191,75 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, context: Option<Uuid>) {
         painter.rect_filled(inner, 0.0, c.panel);
         hairline_h(&painter, &theme, inner.left()..=inner.right(), inner.top());
     }
-
-    let now = chrono::Utc::now();
-    let (id, name, avatar_url, frame, shown_status, status_end, presence, mode) =
-        app.client.with_state(|s| {
-            let me = s.me();
-            let id = me.map(|m| m.id);
-            let presence = id.map_or(PresenceStatus::Online, |id| {
-                context
-                    .and_then(|ctx| s.presence.get(&ctx).and_then(|m| m.get(&id)).copied())
-                    .or_else(|| s.presence.values().find_map(|m| m.get(&id).copied()))
-                    .unwrap_or(PresenceStatus::Online)
-            });
-            (
-                id,
-                me.map(|m| m.name.clone()),
-                me.and_then(|m| m.avatar_url.clone()),
-                me.and_then(|m| {
-                    AvatarFrame::of(m.avatar_decoration.as_deref(), m.accent_color.as_deref())
-                }),
-                me.and_then(|m| m.status_at(now)),
-                me.and_then(|m| m.status_until),
-                presence,
-                s.presence_mode,
-            )
-        });
-    // Before the client knows the account, the session's user stands in.
-    let session = app.session.user();
-    let id = id.or_else(|| {
-        session
-            .and_then(|u| u.get("id"))
-            .and_then(|v| v.as_str())
-            .and_then(|v| v.parse().ok())
-    });
-    let name = name
-        .or_else(|| {
-            session
-                .and_then(|u| u.get("name"))
-                .and_then(|v| v.as_str())
-                .map(str::to_owned)
-        })
-        .unwrap_or_default();
-    let avatar_url = avatar_url.or_else(|| {
-        session
-            .and_then(|u| u.get("avatar_url"))
-            .and_then(|v| v.as_str())
-            .map(str::to_owned)
-    });
-    // The mode wins over what the servers report (`ownShown`).
-    let mode = ModeState {
-        mode: mode.at(chrono::Utc::now()),
-        ..mode
-    };
-    let presence = common::own_presence(mode.mode, presence);
-    let subtitle = subtitle(presence, mode, shown_status.as_deref());
-    // Your status leaves the line when it ends, before the server says so.
-    if let Some(left) = status_end.and_then(|end| (end - now).to_std().ok()) {
-        ui.ctx().request_repaint_after(left);
-    }
+    let you = You::of(ui.ctx(), app, context);
 
     let inner_top = rect.top() + 1.0;
     // Taller beside a call bar with a notice (GEL-515), its row stays in
     // the strip's first 56px, beside the bar's controls.
-    let row_bottom = if compact {
-        rect.bottom()
-    } else {
-        rect.bottom()
-            .min(rect.top() + crate::theme::layout::DOCK_HEIGHT)
-    };
+    let row_bottom = rect
+        .bottom()
+        .min(rect.top() + crate::theme::layout::DOCK_HEIGHT);
     let center_y = inner_top + (row_bottom - inner_top) / 2.0;
     let right = rect.right() - 1.0 - 8.0;
-    // Messages saved for later (GEL-120): the reminders due.
-    let saved_due = app
-        .client
-        .with_state(|s| s.bookmarks.is_some().then(|| s.reminders_due()));
-    let (gear, saved, profile) = if compact {
-        // Column, from the bottom: 10, the 40px avatar button, 6, the gear,
-        // 6, the saved messages.
+    let gear = Rect::from_min_size(pos2(right - 32.0, center_y - 18.0), Vec2::new(32.0, 36.0));
+    let profile = if compact {
         let mid = rect.left() + (rect.width() - 1.0) / 2.0;
-        let profile =
-            Rect::from_center_size(pos2(mid, rect.bottom() - 10.0 - 20.0), Vec2::splat(40.0));
-        let gear =
-            Rect::from_center_size(pos2(mid, profile.top() - 6.0 - 18.0), Vec2::new(30.0, 36.0));
-        (gear, gear.translate(Vec2::new(0.0, -42.0)), profile)
+        Rect::from_center_size(pos2(mid, rect.bottom() - 10.0 - 20.0), Vec2::splat(40.0))
     } else {
-        let gear = Rect::from_min_size(pos2(right - 30.0, center_y - 18.0), Vec2::new(30.0, 36.0));
-        let saved = gear.translate(Vec2::new(-(30.0 + 4.0), 0.0));
-        let first = if saved_due.is_some() { saved } else { gear };
-        let profile = Rect::from_min_max(
+        Rect::from_min_max(
             pos2(rect.left() + 8.0, center_y - 21.75),
-            pos2(first.left() - 4.0, center_y + 21.75),
-        );
-        (gear, saved, profile)
+            pos2(gear.left() - 4.0, center_y + 21.75),
+        )
     };
-    // Feedback (#542): the entry while the instance takes it, and the dot
-    // on the avatar and the entry while a reply is unread.
-    let feedback = crate::screens::feedback::enabled(ui.ctx(), app) == Some(true);
-    let unread = feedback && crate::screens::feedback::unread(ui.ctx(), app) > 0;
-    // Operators (GEL-172): the same dot while reports or feedback wait.
-    let open = super::operator::open(ui.ctx(), app);
-    // An update that waits for a click: its entry, and the same dot.
-    let waiting = update::setup_view(ui.ctx()).and_then(|v| v.waiting().cloned());
 
-    let mut draft: StatusDraft = ui.data(|d| d.get_temp(draft_id())).unwrap_or_default();
+    // What waits for you, named in the button's name and its tooltip: a
+    // reply to your feedback (#542), an update, and the reminders due of
+    // what you saved (GEL-120).
+    let mut news: Vec<String> = Vec::new();
+    if feedback_replies(ui.ctx(), app) {
+        news.push(shell::user_panel_feedback_unread().to_owned());
+    }
+    if let Some(update) = update_waiting(ui.ctx()).filter(|_| compact) {
+        news.extend(update.entry());
+    }
+    let due = app.client.with_state(|s| s.reminders_due());
+    if due > 0 {
+        news.push(texts::bookmarks_title_due(due as u64));
+    }
+    let open = row_menu::is_open_from(ui.ctx(), profile_id());
     let response = common::click(ui, profile, profile_id());
-    // What the dot stands for is part of the button's name (the web's sr-only).
-    let mut profile_label = name.clone();
-    if unread {
-        profile_label = format!("{profile_label}, {}", shell::user_panel_feedback_unread());
-    }
-    if open > 0 {
-        profile_label = format!("{profile_label}, {}", shell::user_panel_operator_open(open));
-    }
-    if waiting.is_some() {
-        profile_label = format!("{profile_label}, {}", gelabber_i18n::app::update_ready());
-    }
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &profile_label));
-    common::focus_visible(ui, &response, profile, theme.radius.md);
-    if response.hovered() || draft.open {
-        common::fill(&painter, profile, theme.radius.md, c.hover);
-    }
+    let name = if you.name.is_empty() {
+        gelabber_i18n::settings::group_account()
+    } else {
+        &you.name
+    };
+    let label = [&[name.to_owned()], news.as_slice()].concat().join(", ");
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
+    let response = if news.is_empty() || open {
+        response
+    } else {
+        response.on_hover_text(news.join("\n"))
+    };
+    common::focus_visible(ui, &response, profile, theme.radius.sm);
+    let fill = if open {
+        c.hover
+    } else {
+        row_fill(&response, false)
+    };
+    common::fill(&painter, profile, theme.radius.sm, fill);
     let avatar = Rect::from_min_size(
         pos2(profile.left() + 2.0, profile.center().y - 18.0),
         Vec2::splat(36.0),
     );
-    let under = if response.hovered() || draft.open {
+    let under = if response.hovered() || open {
         c.hover
     } else if compact {
         c.rail
     } else {
         c.panel
     };
-    framed(ui, avatar, frame, c.bg, || {
-        common::avatar(
-            ui,
-            app.images,
-            avatar,
-            id,
-            &name,
-            avatar_url.as_deref(),
-            14.0,
-            1.0,
-            under,
-        );
-    });
-    common::presence_dot(&painter, &theme, avatar, presence);
-    if unread || open > 0 || waiting.is_some() {
+    you.paint(ui, app, avatar, under);
+    if !news.is_empty() {
         // `.user-panel-avatar > .unread-dot`: top and right -1px, with a
         // 2px ring in the panel's colour.
         let center = pos2(avatar.right() + 1.0 - 4.0, avatar.top() - 1.0 + 4.0);
@@ -235,142 +269,141 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, context: Option<Uuid>) {
     if !compact {
         let text_left = avatar.right() + 9.0;
         let text_max = profile.right() - 4.0 - text_left;
-        let top = center_y - 19.75;
-        let strong = line(ui, &name, text::BODY.weight(600.0), c.text, text_max);
+        let strong = line(ui, &you.name, text::BODY.weight(600.0), c.text, text_max);
+        let small = line(ui, &you.line(), text::TIME, c.muted, text_max);
+        let top = center_y - (strong.height() + small.height()) / 2.0;
         strong.paint(&painter, pos2(text_left, top));
-        let small = line(
-            ui,
-            &subtitle,
-            text::META.size(11.0).line_height(1.5),
-            c.muted,
-            text_max,
-        );
-        small.paint(&painter, pos2(text_left, top + 21.0 + 2.0));
+        small.paint(&painter, pos2(text_left, top + strong.height()));
     }
     if response.clicked() {
-        draft.open = !draft.open;
-        draft.status = app
-            .client
-            .with_state(|s| s.me().map(super::status_editor::StatusDraft::of))
-            .unwrap_or_default();
-        draft.loaded = draft.status.clone();
-        draft.saved = None;
-        draft.focus = draft.open;
-        draft.asking = None;
-        draft.accounts = None;
+        if !open {
+            keep(
+                ui.ctx(),
+                Card {
+                    accounts: accounts::load(&crate::app::origin(app.client)),
+                    ..Card::default()
+                },
+            );
+        }
+        row_menu::toggle(ui.ctx(), Owner::Account, profile, profile_id());
+    }
+    if compact {
+        return;
     }
 
-    if let Some(due) = saved_due {
-        saved_button(
-            ui,
-            app,
-            saved,
-            due as u64,
-            if compact { c.rail } else { c.panel },
-        );
+    if icon_button(ui, gear, Icon::Gear, shell::user_panel_settings()).clicked() {
+        run(ui.ctx(), app, Act::Settings);
     }
-
-    let gear_response = icon_button(ui, gear, Icon::Gear, 21.0, shell::user_panel_settings());
-    if gear_response.clicked() {
-        let ctx = ui.ctx();
-        let href = crate::screens::settings::entry(ctx, app);
-        crate::screens::settings::go(ctx, app, &href);
-    }
-
-    if draft.open {
-        let signed_in = draft
-            .accounts
-            .get_or_insert_with(|| accounts::load(&crate::app::origin(app.client)));
-        let me = app.client.with_state(|s| s.me().map(|m| m.id));
-        let others = signed_in.others(me).cloned().collect();
-        let full = !signed_in.can_add();
-        account_popover(
-            ui,
-            app,
-            profile,
-            id,
-            &name,
-            avatar_url.as_deref(),
-            frame,
-            presence,
-            mode,
-            &mut draft,
-            Entries {
-                feedback,
-                unread,
-                open,
-                update: waiting,
-                others,
-                full,
-            },
-        );
-    }
-    ui.data_mut(|d| d.insert_temp(draft_id(), draft));
 }
 
-/// `.shell-icon-button` in the panel: 30×36, muted, hover fill.
-/// "Gespeichert" (GEL-120), with a dot while a reminder is due.
-fn saved_button(ui: &mut Ui, app: &AppCtx, rect: Rect, due: u64, under: Color32) {
-    let label = match due {
-        0 => texts::bookmarks_title().to_owned(),
-        due => texts::bookmarks_title_due(due),
+/// A reply to your feedback you have not read.
+fn feedback_replies(ctx: &egui::Context, app: &AppCtx) -> bool {
+    use crate::screens::feedback;
+    feedback::enabled(ctx, app) == Some(true) && feedback::unread(ctx, app) > 0
+}
+
+/// The row over your own while an update waits.
+const UPDATE_ROW: f32 = control::SM + 2.0 * space::S1;
+
+/// How much room [`update_row`] takes: it unfolds.
+pub fn update_height(ctx: &egui::Context) -> f32 {
+    let height = update_waiting(ctx).map_or(0.0, |_| UPDATE_ROW);
+    motion::list_shift_in(ctx, "update-row", height, times::PANEL)
+}
+
+/// "Neu starten für 0.9.1" at the account, once the update is loaded; or
+/// the way to the new version. The tooltip says what is new (GEL-286).
+pub fn update_row(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
+    let Some(update) = update_waiting(ui.ctx()) else {
+        return;
     };
-    let response = icon_button(ui, rect, Icon::Bookmark, 21.0, &label);
-    if due > 0 {
-        let c = Theme::of(ui.ctx()).c;
-        let center = pos2(rect.right() - 2.0 - 4.0, rect.top() + 5.0 + 4.0);
-        let ring = if response.hovered() { c.hover } else { under };
-        ui.painter().circle_filled(center, 6.0, ring);
-        crate::screens::feedback::dialog::dot(ui.painter(), center, c.accent);
-    }
+    let Some(label) = update.entry() else { return };
+    let theme = Theme::of(ui.ctx());
+    let c = theme.c;
+    let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+    ui.set_clip_rect(rect.intersect(ui.clip_rect()));
+    let row = Rect::from_min_size(
+        rect.min + Vec2::new(space::S2, space::S1),
+        Vec2::new(rect.width() - 1.0 - 2.0 * space::S2, control::SM),
+    );
+    let response = common::click(&ui, row, Id::unique("user-panel-update"));
+    crate::widgets::announce(&response, egui::Role::Button, &label);
+    common::fill(
+        ui.painter(),
+        row,
+        theme.radius.sm,
+        row_fill(&response, false),
+    );
+    common::focus_visible(&ui, &response, row, theme.radius.sm);
+    let mid = row.center().y;
+    let icon = pos2(row.left() + space::S2, mid - icons::MD / 2.0);
+    icons::paint(ui.painter(), Icon::Download, icon, icons::MD, c.accent_text);
+    let x = icon.x + icons::MD + space::S2;
+    let words = line(
+        &ui,
+        &label,
+        text::UI.weight(600.0),
+        c.text,
+        row.right() - space::S2 - x,
+    );
+    paint_mid(ui.painter(), &words, x, mid);
+    let act = if update.offer == Offer::Restart {
+        Act::InstallUpdate
+    } else {
+        Act::DownloadUpdate
+    };
     if response.clicked() {
-        super::overlays::open_saved(ui.ctx(), app.client);
+        run(ui.ctx(), app, act);
+    }
+    if let Some(new) = update.detail() {
+        response.on_hover_text(new);
     }
 }
 
-fn icon_button(ui: &mut Ui, rect: Rect, icon: Icon, size: f32, label: &str) -> egui::Response {
+/// An update that waits for a click.
+fn update_waiting(ctx: &egui::Context) -> Option<Notice> {
+    update::setup_view(ctx)?.waiting().cloned()
+}
+
+fn icon_button(ui: &mut Ui, rect: Rect, icon: Icon, label: &str) -> egui::Response {
     let theme = Theme::of(ui.ctx());
-    let response = common::click(ui, rect, icon_id(icon)).on_hover_text(label);
+    // The panel's buttons keep their id while their names change.
+    let id = Id::unique(("user-panel", icon));
+    let response = common::click(ui, rect, id).on_hover_text(label);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
-    common::focus_visible(ui, &response, rect, theme.radius.md);
+    common::focus_visible(ui, &response, rect, theme.radius.sm);
+    let fill = row_fill(&response, false);
+    common::fill(ui.painter(), rect, theme.radius.sm, fill);
     let color = if response.hovered() {
-        common::fill(ui.painter(), rect, theme.radius.md, theme.c.hover);
         theme.c.text
     } else {
         theme.c.muted
     };
-    let min = rect.center() - Vec2::splat(size / 2.0);
-    icons::paint(ui.painter(), icon, min, size, color);
+    icons::paint_centered(ui.painter(), icon, rect, icons::LG, color);
     response
 }
 
-/// The panel's icon buttons keep their id while their names change.
-fn icon_id(icon: Icon) -> Id {
-    Id::unique(("user-panel", icon))
-}
-
-/// The avatar and name: the account popover's button, and where the focus
-/// goes back to.
+/// The avatar and name: the menu's button, and where the focus goes back
+/// to.
 fn profile_id() -> Id {
     Id::unique("user-panel-profile")
 }
 
-/// What an entry of the account menu does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum MenuItem {
-    Profile,
-    Scheduled,
-    /// While the instance takes feedback: the "Feedback geben" dialog.
-    Feedback,
-    Shortcuts,
-    /// Where the instance publishes help pages: them, in the system browser.
-    Help,
-    /// Operators only: the operator area, in the system browser.
-    Operator,
-    /// An update the Windows setup installs: as the notice's button.
+/// The first row of the account's menu, where your status is written.
+fn you_id() -> Id {
+    Id::unique("user-panel-you")
+}
+
+/// What an entry of the account's menu does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Act {
+    /// An update the Windows setup installs: the app restarts.
     InstallUpdate,
     /// An update from the release page, in the system browser.
     DownloadUpdate,
+    Saved,
+    Scheduled,
+    Settings,
     /// Another signed-in account of this instance (GEL-281).
     Account(Uuid),
     AddAccount,
@@ -378,83 +411,188 @@ enum MenuItem {
     SignOut,
     /// While another account is signed in too.
     SignOutAll,
+    Shortcuts,
+    /// Where the instance publishes help pages: them, in the system browser.
+    Help,
+    /// While the instance takes feedback: the "Feedback geben" dialog.
+    Feedback,
+    /// Operators only: the operator area, in the system browser.
+    Operator,
 }
 
-impl MenuItem {
-    /// The entries that leave the app for the browser (GEL-270).
-    fn opens_browser(self) -> bool {
-        matches!(self, Self::Help | Self::Operator | Self::DownloadUpdate)
-    }
-}
-
-/// The account menu's entries, in the web's order (`AccountMenu`):
-/// "Profil bearbeiten", "Geplante Nachrichten" where the server has them
-/// (GEL-96), "Feedback geben" while the instance takes feedback,
-/// "Tastenkürzel", "Hilfe" where the instance has help pages (GEL-206),
-/// "Betrieb" for operators (`Some` with what is open there), the app's own
-/// update that waits, under "Konto wechseln" the `others` signed in on this
-/// instance and "Konto hinzufügen", "Instanz wechseln …", and after a line
-/// "Abmelden", with others "Von allen Konten abmelden". No
-/// "Einstellungen": the gear is beside the avatar.
-fn menu_items(
+/// What the account's menu depends on.
+#[derive(Default)]
+struct Facts {
+    mode: PresenceMode,
+    until: Option<String>,
+    /// The saved messages whose reminder is due, where the server keeps
+    /// some.
+    saved: Option<u64>,
     scheduled: bool,
-    operator: Option<i64>,
-    feedback: bool,
+    update: Option<Notice>,
+    others: Vec<Account>,
+    /// As many accounts as fit are signed in.
+    full: bool,
     help: bool,
-    update: Option<&Notice>,
-    others: &[Account],
-) -> Vec<(MenuItem, String)> {
-    let mut items = vec![(
-        MenuItem::Profile,
-        shell::user_panel_edit_profile().to_owned(),
-    )];
-    if scheduled {
-        let label = gelabber_i18n::chat::schedule_title().to_owned();
-        items.push((MenuItem::Scheduled, label));
-    }
-    if feedback {
-        items.push((MenuItem::Feedback, shell::user_panel_feedback().to_owned()));
-    }
-    items.push((MenuItem::Shortcuts, shell::shortcuts_title().to_owned()));
-    if help {
-        items.push((MenuItem::Help, shell::user_panel_help().to_owned()));
-    }
-    if let Some(open) = operator {
-        let label = if open > 0 {
-            shell::user_panel_operator_open(open)
-        } else {
-            shell::user_panel_operator().to_owned()
-        };
-        items.push((MenuItem::Operator, label));
-    }
-    // The update and "Instanz wechseln …" are the desktop app's own.
-    if let Some(notice) = update
-        && let Some(action) = notice.offer.action()
+    /// The dialog for feedback, and whether a reply waits in it.
+    feedback: Option<bool>,
+    /// Operators: what is open there.
+    operator: Option<i64>,
+}
+
+/// The account's menu under your own row.
+pub(super) fn entries(ctx: &egui::Context, app: &AppCtx) -> Vec<Entry> {
+    use crate::screens::feedback;
+    let card = card(ctx);
+    let feedback = feedback::enabled(ctx, app) == Some(true);
+    let operator = app.session.operator();
+    let now = chrono::Utc::now();
+    let facts = app.client.with_state(|s| Facts {
+        mode: s.presence_mode.at(now),
+        until: s.presence_mode.until.filter(|end| *end > now).map(mode_end),
+        saved: s.bookmarks.is_some().then(|| s.reminders_due() as u64),
+        scheduled: s.scheduled.is_some(),
+        others: card
+            .accounts
+            .others(s.me().map(|m| m.id))
+            .cloned()
+            .collect(),
+        full: !card.accounts.can_add(),
+        ..Facts::default()
+    });
+    menu(&Facts {
+        update: update_waiting(ctx),
+        help: help_path(app).is_some(),
+        feedback: feedback.then(|| feedback_replies(ctx, app)),
+        operator: operator.then(|| super::operator::open(ctx, app)),
+        ..facts
+    })
+}
+
+fn menu(facts: &Facts) -> Vec<Entry> {
+    let entry = |label: &str, icon, act| Item::new(label, icon, row_menu::Act::Account(act));
+    let count = |n: u64| (n > 0).then(|| n.to_string());
+    let mut waits = Vec::new();
+    if let Some(update) = &facts.update
+        && let Some(label) = update.entry()
     {
-        let item = if notice.offer == Offer::Restart {
-            MenuItem::InstallUpdate
+        let act = if update.offer == Offer::Restart {
+            Act::InstallUpdate
         } else {
-            MenuItem::DownloadUpdate
+            Act::DownloadUpdate
         };
-        let label = gelabber_i18n::app::update_entry(action, &notice.version);
-        items.push((item, label));
+        let item = entry(&label, Icon::Download, act);
+        waits.push(if act == Act::DownloadUpdate {
+            item.outside().entry()
+        } else {
+            item.entry()
+        });
     }
-    for account in others {
-        items.push((MenuItem::Account(account.id), account_label(account)));
+    if facts.feedback == Some(true) {
+        let reply = shell::user_panel_feedback_reply();
+        waits.push(entry(reply, Icon::Chat, Act::Feedback).entry());
     }
-    items.push((MenuItem::AddAccount, shell::accounts_add().to_owned()));
-    items.push((
-        MenuItem::SwitchServer,
-        shell::user_panel_switch_server().to_owned(),
-    ));
-    items.push((MenuItem::SignOut, shell::user_panel_sign_out().to_owned()));
-    if !others.is_empty() {
-        items.push((
-            MenuItem::SignOutAll,
-            shell::accounts_sign_out_all().to_owned(),
-        ));
+    let presence = Item::new(
+        shell::presence_mode_label(),
+        None,
+        row_menu::Act::Presence(facts.mode, ModeDuration::Forever),
+    )
+    .presence(mode_dot(facts.mode))
+    .aside(Some(mode_name(facts.mode).to_owned()))
+    .sub(modes(facts));
+    let mut own = vec![presence];
+    let saved = facts.saved.map(|due| {
+        entry(texts::bookmarks_title(), Icon::Bookmark, Act::Saved)
+            .aside(count(due))
+            .entry()
+    });
+    let scheduled = facts
+        .scheduled
+        .then(|| entry(texts::schedule_title(), Icon::Clock, Act::Scheduled).entry());
+    match (saved, scheduled) {
+        (Some(saved), Some(scheduled)) => own.push(row_menu::sub(
+            shell::user_panel_kept(),
+            Icon::Bookmark,
+            vec![saved, scheduled],
+        )),
+        (saved, scheduled) => own.extend(saved.or(scheduled)),
     }
-    items
+    own.push(entry(shell::user_panel_settings(), Icon::Gear, Act::Settings).entry());
+
+    let others = facts.others.iter().map(|account| {
+        let act = Act::Account(account.id);
+        entry(&account_label(account), Icon::User, act).entry()
+    });
+    let full = facts.full.then(|| shell::accounts_full().to_owned());
+    let mut more = vec![
+        entry(shell::accounts_add(), Icon::UserPlus, Act::AddAccount)
+            .disabled(facts.full)
+            .hint(full)
+            .entry(),
+    ];
+    let instance = shell::user_panel_switch_server();
+    more.push(entry(instance, Icon::Signal, Act::SwitchServer).entry());
+    let mut leave =
+        vec![entry(shell::user_panel_sign_out(), Icon::ArrowRight, Act::SignOut).entry()];
+    if !facts.others.is_empty() {
+        let label = shell::accounts_sign_out_all();
+        leave.push(entry(label, Icon::ArrowRight, Act::SignOutAll).entry());
+    }
+    let accounts = row_menu::grouped([others.collect(), more, leave]);
+
+    let mut help = vec![entry(shell::shortcuts_title(), Icon::Key, Act::Shortcuts).entry()];
+    if facts.help {
+        let pages = entry(shell::user_panel_help_pages(), Icon::External, Act::Help);
+        help.push(pages.outside().entry());
+    }
+    if facts.feedback.is_some() {
+        help.push(entry(shell::user_panel_feedback(), Icon::Chat, Act::Feedback).entry());
+    }
+    let mut end = vec![
+        row_menu::sub(shell::accounts_switch(), Icon::Users, accounts),
+        row_menu::sub(shell::user_panel_help(), Icon::Info, help),
+    ];
+    if let Some(open) = facts.operator {
+        end.push(
+            entry(shell::user_panel_operator(), Icon::External, Act::Operator)
+                .outside()
+                .aside(count(open.max(0) as u64))
+                .entry(),
+        );
+    }
+    row_menu::grouped([waits, own, end])
+}
+
+/// The presence modes, the one that holds ticked; one that hides you or
+/// keeps things quiet asks for how long (the lengths a mute offers,
+/// GEL-199).
+fn modes(facts: &Facts) -> Vec<Entry> {
+    let mode = |mode| {
+        let forever = row_menu::Act::Presence(mode, ModeDuration::Forever);
+        let hint = (mode == PresenceMode::Invisible).then(shell::presence_mode_hint_invisible);
+        let holds = facts.mode == mode;
+        let until = facts.until.as_deref().filter(|_| holds);
+        let item = Item::new(mode_name(mode), None, forever)
+            .presence(mode_dot(mode))
+            .hint(match until {
+                Some(until) => Some(shell::status_clear_kept(until)),
+                None => hint.map(str::to_owned),
+            });
+        if mode == PresenceMode::Auto {
+            return item.checked(holds);
+        }
+        let lengths = ModeDuration::ALL.into_iter().map(|length| {
+            let name = super::overlays::notify::duration_name(length);
+            Item::new(name, None, row_menu::Act::Presence(mode, length)).entry()
+        });
+        Entry::Fold {
+            key: Fold::Presence(mode),
+            item,
+            checked: Some(holds),
+            entries: lengths.collect(),
+        }
+    };
+    PresenceMode::ALL.into_iter().map(mode).collect()
 }
 
 /// An account's entry as read out: "Jonas, @jonas".
@@ -465,574 +603,195 @@ fn account_label(account: &Account) -> String {
     }
 }
 
-fn item_id(item: MenuItem) -> Id {
-    Id::unique(("user-account-item", item))
-}
-
-/// The entry to focus after `key` on entry `at` of `count` (`accountStep`,
-/// components/accountKeys.ts): ↓ and ↑ round the ends, Home and End jump,
-/// ↑ on the first entry goes back to the status field (`Some(None)`).
-fn account_step(key: egui::Key, at: usize, count: usize) -> Option<Option<usize>> {
-    match key {
-        egui::Key::ArrowDown => Some(Some((at + 1) % count)),
-        egui::Key::ArrowUp => Some(at.checked_sub(1)),
-        egui::Key::Home => Some(Some(0)),
-        egui::Key::End => Some(Some(count - 1)),
-        _ => None,
-    }
-}
-
-/// What the account popover shows besides the card.
-struct Entries {
-    feedback: bool,
-    unread: bool,
-    /// Open reports and feedback entries, for operators.
-    open: i64,
-    /// An update that waits for a click ([`update::SetupView::waiting`]).
-    update: Option<Notice>,
-    /// The other signed-in accounts of this instance, as listed.
-    others: Vec<Account>,
-    /// [`accounts::MAX`] signed in: "Konto hinzufügen" waits.
-    full: bool,
-}
-
-/// `hr.shell-menu-separator`: 4px above and below a 1px line, 6px in.
-const SEPARATOR_H: f32 = 4.0 + 1.0 + 4.0;
-/// `.shell-menu-item`: `--lr-control-md` tall, 2px between the menu's rows.
-const ITEM_H: f32 = 36.0;
-const MENU_GAP: f32 = 2.0;
-
-/// The account's entries under the status card; returns the one chosen.
-fn account_menu(
-    ui: &mut Ui,
-    images: &Images,
-    left: f32,
-    top: f32,
-    width: f32,
-    items: &[(MenuItem, String)],
-    entries: &Entries,
-) -> Option<MenuItem> {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    // The unread entry's name carries the web's sr-only suffix.
-    let feedback_label = format!(
-        "{}, {}",
-        shell::user_panel_feedback(),
-        shell::user_panel_feedback_unread()
-    );
-    let separator = |ui: &Ui, y: f32| {
-        hairline_h(
-            ui.painter(),
-            &theme,
-            left + 6.0..=left + width - 6.0,
-            y + 4.0,
-        );
-    };
-    let mut picked = None;
-    let mut y = top;
-    separator(ui, y);
-    y += SEPARATOR_H + MENU_GAP;
-    let mut headed = false;
-    for (action, label) in items {
-        if *action == MenuItem::SignOut {
-            separator(ui, y);
-            y += SEPARATOR_H + MENU_GAP;
-        }
-        if matches!(action, MenuItem::Account(_)) && !headed {
-            headed = true;
-            y = menu_heading(ui, left, y, width, shell::accounts_switch());
-        }
-        let item = Rect::from_min_size(pos2(left, y), Vec2::new(width, ITEM_H));
-        if *action == MenuItem::AddAccount && entries.full {
-            add_account_full(ui, item, label);
-            y += ITEM_H + MENU_GAP;
-            continue;
-        }
-        let response = common::click(ui, item, item_id(*action));
-        let dotted = match action {
-            MenuItem::Feedback => entries.unread,
-            // Its name says the count already.
-            MenuItem::Operator => entries.open > 0,
-            _ => false,
-        };
-        let name = if dotted && *action == MenuItem::Feedback {
-            feedback_label.as_str()
-        } else {
-            label.as_str()
-        };
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::MenuItem, true, name));
-        let response = if *action == MenuItem::SwitchServer {
-            response.on_hover_text(format!("{}+{}+S", shell::keys_ctrl(), shell::keys_shift()))
-        } else {
-            response
-        };
-        if response.hovered() {
-            common::fill(ui.painter(), item, theme.radius.sm, c.hover);
-        }
-        common::focus_visible(ui, &response, item, theme.radius.sm);
-        let color = if matches!(action, MenuItem::SignOut | MenuItem::SignOutAll) {
-            c.danger
-        } else {
-            c.text
-        };
-        match action {
-            MenuItem::Account(id) => {
-                if let Some(account) = entries.others.iter().find(|a| a.id == *id) {
-                    account_row(ui, images, item, account, response.hovered());
-                }
-            }
-            _ => {
-                let block = Block::single(ui, label, text::UI, color);
-                paint_mid(ui.painter(), &block, item.left() + 10.0, item.center().y);
-            }
-        }
-        if action.opens_browser() {
-            let right = item.right() - 10.0;
-            external::mark(ui.painter(), &response, right, item.center().y, c.muted);
-        }
-        if dotted {
-            // `.unread-dot` with `margin-left: auto`: at the entry's right
-            // padding, centred on the line, before the browser's mark.
-            let mut right = item.right() - 10.0;
-            if action.opens_browser() {
-                right -= external::ROOM;
-            }
-            crate::screens::feedback::dialog::dot(
-                ui.painter(),
-                pos2(right - 4.0, item.center().y),
-                c.accent,
-            );
-        }
-        if response.clicked() {
-            picked = Some(*action);
-        }
-        y += ITEM_H + MENU_GAP;
-    }
-    picked
-}
-
-/// A heading over rows of the menu in caps, like "Anwesenheit": a label
-/// that is no entry. Returns where the rows under it start.
-fn menu_heading(ui: &Ui, left: f32, top: f32, width: f32, label: &str) -> f32 {
-    let c = Theme::of(ui.ctx()).c;
-    let heading = Rect::from_min_size(pos2(left, top), Vec2::new(width, mode_heading_height()));
-    let response = ui.interact(
-        heading,
-        Id::unique(("user-menu-heading", label)),
-        egui::Sense::hover(),
-    );
-    crate::widgets::announce(&response, egui::Role::Label, label);
-    Block::single(ui, &label.to_uppercase(), text::CAPS, c.muted)
-        .paint(ui.painter(), pos2(left + 10.0, top + 6.0));
-    heading.bottom()
-}
-
-/// Another account's entry: its avatar, its name and its @username, muted.
-fn account_row(ui: &Ui, images: &Images, item: Rect, account: &Account, hovered: bool) {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let avatar = Rect::from_center_size(
-        pos2(item.left() + 10.0 + 10.0, item.center().y),
-        Vec2::splat(20.0),
-    );
-    let under = if hovered { c.hover } else { c.elevated };
-    common::avatar(
-        ui,
-        images,
-        avatar,
-        Some(account.id),
-        &account.name,
-        account.avatar_url.as_deref(),
-        8.0,
-        1.0,
-        under,
-    );
-    let x = item.left() + MODE_TEXT_X - 6.0;
-    let max = item.right() - 10.0 - x;
-    let name = line(ui, &account.name, text::UI, c.text, max);
-    paint_mid(ui.painter(), &name, x, item.center().y);
-    if let Some(username) = &account.username {
-        let x = x + name.width() + 6.0;
-        let handle = line(
-            ui,
-            &format!("@{username}"),
-            text::UI,
-            c.muted,
-            item.right() - 10.0 - x,
-        );
-        paint_mid(ui.painter(), &handle, x, item.center().y);
-    }
-}
-
-/// "Konto hinzufügen" with [`accounts::MAX`] signed in: no entry to take,
-/// and why at its end.
-fn add_account_full(ui: &Ui, item: Rect, label: &str) {
-    let c = Theme::of(ui.ctx()).c;
-    let hint = shell::accounts_full();
-    let response = ui
-        .interact(item, item_id(MenuItem::AddAccount), egui::Sense::hover())
-        .on_hover_text(hint);
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::MenuItem, false, label));
-    let block = Block::single(ui, label, text::UI, c.muted);
-    paint_mid(ui.painter(), &block, item.left() + 10.0, item.center().y);
-    let hint = Block::single(ui, hint, text::META, c.muted);
-    paint_mid(
-        ui.painter(),
-        &hint,
-        item.right() - 10.0 - hint.width(),
-        item.center().y,
-    );
-}
-
-/// A row of the presence modes (`PresenceModeMenu`): a mode, or one of the
-/// durations below the mode that asks.
-fn mode_id(mode: PresenceMode) -> Id {
-    Id::unique(("user-presence-mode", mode))
-}
-
-fn duration_id(duration: ModeDuration) -> Id {
-    Id::unique(("user-presence-duration", duration))
-}
-
-/// The modes' rows in order, the durations under the one that asks.
-fn mode_ids(asking: Option<PresenceMode>, durations: &[ModeDuration]) -> Vec<Id> {
-    let mut ids = Vec::new();
-    for mode in PresenceMode::ALL {
-        ids.push(mode_id(mode));
-        if asking == Some(mode) {
-            ids.extend(durations.iter().copied().map(duration_id));
-        }
-    }
-    ids
-}
-
-fn mode_name(mode: PresenceMode) -> &'static str {
-    match mode {
-        PresenceMode::Auto => shell::presence_mode_auto(),
-        PresenceMode::Idle => shell::presence_mode_idle(),
-        PresenceMode::Dnd => shell::presence_mode_dnd(),
-        PresenceMode::Invisible => shell::presence_mode_invisible(),
-    }
-}
-
-/// What the mode shows on your avatar (`DOT`).
-fn mode_dot(mode: PresenceMode) -> crate::widgets::Presence {
-    use crate::widgets::Presence;
-    match mode {
-        PresenceMode::Auto => Presence::Online,
-        PresenceMode::Idle => Presence::Away,
-        PresenceMode::Dnd => Presence::Dnd,
-        PresenceMode::Invisible => Presence::Invisible,
-    }
-}
-
-/// What the mode does, under its name while it asks.
-fn mode_hint(mode: PresenceMode) -> Option<&'static str> {
-    match mode {
-        PresenceMode::Dnd => Some(shell::presence_mode_hint_dnd()),
-        PresenceMode::Invisible => Some(shell::presence_mode_hint_invisible()),
-        _ => None,
-    }
-}
-
-/// The label column of a mode's row: after the 10px dot with 4px either
-/// side, the item's 10px padding and its 8px gap.
-const MODE_TEXT_X: f32 = 10.0 + 18.0 + 8.0;
-
-/// The hint under the asking mode's name, wrapped to the row.
-fn hint_block(ui: &Ui, width: f32, mode: PresenceMode) -> Option<Block> {
-    let theme = Theme::of(ui.ctx());
-    mode_hint(mode).map(|hint| {
-        Block::wrapped(
-            ui,
-            hint,
-            text::META,
-            theme.c.muted,
-            width - MODE_TEXT_X - 10.0,
-        )
-    })
-}
-
-/// A mode's row: one line, or two with the hint while it asks.
-fn mode_row_height(ui: &Ui, width: f32, mode: PresenceMode, asking: bool) -> f32 {
-    match asking.then(|| hint_block(ui, width, mode)).flatten() {
-        Some(hint) => (8.0 + text::UI.line_px() + hint.height() + 8.0).max(ITEM_H),
-        None => ITEM_H,
-    }
-}
-
-/// The modes' heading (`.presence-mode__heading`, GEL-250): "Anwesenheit"
-/// in caps, padding 6 10 2.
-fn mode_heading_height() -> f32 {
-    6.0 + text::CAPS.line_px() + 2.0
-}
-
-/// The height of [`mode_menu`].
-fn modes_height(
-    ui: &Ui,
-    width: f32,
-    asking: Option<PresenceMode>,
-    durations: &[ModeDuration],
-) -> f32 {
-    mode_heading_height()
-        + PresenceMode::ALL
-            .into_iter()
-            .map(|mode| {
-                let open = asking == Some(mode);
-                let durations = if open {
-                    durations.len() as f32 * (ITEM_H + MENU_GAP)
-                } else {
-                    0.0
-                };
-                mode_row_height(ui, width, mode, open) + MENU_GAP + durations
-            })
-            .sum::<f32>()
-}
-
-/// A choice in the modes: open or close a mode's durations, or set one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ModeChoice {
-    Ask(Option<PresenceMode>),
-    Set(PresenceMode, ModeDuration),
-}
-
-/// The presence modes at the top of the account menu (#590) under their
-/// heading (GEL-250): Automatic takes at once, the others ask for how long
-/// first, right below their row.
-fn mode_menu(
-    ui: &mut Ui,
-    left: f32,
-    top: f32,
-    width: f32,
-    current: PresenceMode,
-    asking: Option<PresenceMode>,
-    durations: &[ModeDuration],
-) -> Option<ModeChoice> {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let mut chosen = None;
-    // The heading names the modes and is no entry: no focus, no arrow stop.
-    let mut y = menu_heading(ui, left, top, width, shell::presence_mode_label());
-    for mode in PresenceMode::ALL {
-        let open = asking == Some(mode);
-        let height = mode_row_height(ui, width, mode, open);
-        let row = Rect::from_min_size(pos2(left, y), Vec2::new(width, height));
-        let response = common::click(ui, row, mode_id(mode));
-        let name = mode_name(mode);
-        response.widget_info(|| {
-            egui::WidgetInfo::selected(egui::Role::MenuItemRadio, true, current == mode, name)
-        });
-        if response.hovered() {
-            common::fill(ui.painter(), row, theme.radius.sm, c.hover);
-        }
-        common::focus_visible(ui, &response, row, theme.radius.sm);
-        let hint = open.then(|| hint_block(ui, width, mode)).flatten();
-        let block = Block::single(ui, name, text::UI, c.text);
-        let line_y = if hint.is_some() {
-            row.top() + 8.0 + text::UI.line_px() / 2.0
-        } else {
-            row.center().y
-        };
-        // The cut-outs take the menu's surface.
-        mode_dot(mode).paint(
-            ui.painter(),
-            &theme,
-            pos2(row.left() + 10.0 + 4.0 + 5.0, line_y),
-            10.0,
-            c.elevated,
-        );
-        paint_mid(ui.painter(), &block, row.left() + MODE_TEXT_X, line_y);
-        if let Some(hint) = &hint {
-            hint.paint(
-                ui.painter(),
-                pos2(
-                    row.left() + MODE_TEXT_X,
-                    row.top() + 8.0 + text::UI.line_px(),
-                ),
-            );
-        }
-        if response.clicked() {
-            chosen = Some(match mode {
-                PresenceMode::Auto => ModeChoice::Set(mode, ModeDuration::Forever),
-                _ if open => ModeChoice::Ask(None),
-                _ => ModeChoice::Ask(Some(mode)),
-            });
-        }
-        y += height + MENU_GAP;
-        if !open {
-            continue;
-        }
-        for &duration in durations {
-            let item = Rect::from_min_size(pos2(left, y), Vec2::new(width, ITEM_H));
-            let response = common::click(ui, item, duration_id(duration));
-            let label = super::overlays::notify::duration_name(duration);
-            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::MenuItem, true, label));
-            if response.hovered() {
-                common::fill(ui.painter(), item, theme.radius.sm, c.hover);
-            }
-            common::focus_visible(ui, &response, item, theme.radius.sm);
-            let block = Block::single(ui, label, text::UI, c.text);
-            // `.presence-mode__durations`: indented to the modes' names.
-            paint_mid(
-                ui.painter(),
-                &block,
-                item.left() + MODE_TEXT_X,
-                item.center().y,
-            );
-            if response.clicked() {
-                chosen = Some(ModeChoice::Set(mode, duration));
-            }
-            y += ITEM_H + MENU_GAP;
-        }
-    }
-    chosen
-}
-
-/// Your presence, or "Nicht stören bis 18:30" while the mode in effect has
-/// an end (`timedModeLabel`).
-fn presence_line(presence: crate::widgets::Presence, mode: ModeState) -> String {
-    match mode.until {
-        Some(until) if mode.mode != PresenceMode::Auto => {
-            shell::presence_mode_until(presence.label(), &mode_end(until))
-        }
-        _ => presence.label().to_owned(),
-    }
-}
-
-/// The line under your name (`panelSubtitle`): [`presence_line`], so it
-/// says when Do not disturb ends (GEL-199), then the status if there is
-/// one, its emoji in front (GEL-111).
-fn subtitle(presence: crate::widgets::Presence, mode: ModeState, status: Option<&str>) -> String {
-    let line = presence_line(presence, mode);
-    match status.filter(|t| !t.is_empty()) {
-        Some(text) => format!("{line} · {text}"),
-        None => line,
-    }
-}
-
-/// When a mode or a status ends (`modeLabel`): "18:30" today, else
-/// "Mo., 09:00".
-pub(super) fn mode_end(until: chrono::DateTime<chrono::Utc>) -> String {
-    use chrono::{Datelike, Local};
-    let local = until.with_timezone(&Local);
-    let time = crate::screens::chat::time::format_clock(until);
-    if local.date_naive() == Local::now().date_naive() {
-        time
-    } else {
-        let weekday =
-            gelabber_i18n::intl::weekday_name(local.weekday().num_days_from_monday(), true);
-        format!("{weekday}, {time}")
-    }
-}
-
-/// The height of [`account_menu`] for `items`.
-fn menu_height(items: &[(MenuItem, String)]) -> f32 {
-    let count = items.len();
-    let heading = if items.iter().any(|(i, _)| matches!(i, MenuItem::Account(_))) {
-        mode_heading_height()
-    } else {
-        0.0
-    };
-    2.0 * SEPARATOR_H + count as f32 * ITEM_H + (count + 1) as f32 * MENU_GAP + heading
-}
-
-/// The popover's keys (`moveInAccount`): ↓ from the status field to the
-/// first entry, the arrows, Home and End within the menu (the modes, their
-/// durations while open, then the account's entries).
-fn account_keys(ui: &Ui, ids: &[Id], field: Id) {
-    let focused = ui.memory(|m| m.focused());
-    let at = focused.and_then(|f| ids.iter().position(|id| *id == f));
-    if let Some(at) = at {
-        // The arrows move between the entries instead of egui's focus.
-        ui.memory_mut(|m| {
-            m.set_focus_lock_filter(
-                ids[at],
-                egui::EventFilter {
-                    horizontal_arrows: true,
-                    vertical_arrows: true,
-                    ..Default::default()
-                },
-            )
-        });
-        let keys = [
-            egui::Key::ArrowDown,
-            egui::Key::ArrowUp,
-            egui::Key::Home,
-            egui::Key::End,
-        ];
-        let pressed = ui.input_mut(|i| {
-            keys.into_iter()
-                .find(|k| i.consume_key(egui::Modifiers::NONE, *k))
-        });
-        if let Some(step) = pressed.and_then(|k| account_step(k, at, ids.len())) {
-            let next = step.map_or(field, |n| ids[n]);
-            ui.memory_mut(|m| m.request_focus(next));
-            crate::widgets::set_keyboard_focus(ui.ctx(), true);
-        }
-    } else if focused == Some(field)
-        && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown))
-    {
-        ui.memory_mut(|m| m.request_focus(ids[0]));
-        crate::widgets::set_keyboard_focus(ui.ctx(), true);
-    }
-}
-
-/// What a chosen entry does.
-/// The instance's help pages in the interface language, if its
-/// `/public-pages.json` names any: a web container that could not write
-/// them publishes none.
 fn help_path<'a>(app: &'a AppCtx<'_>) -> Option<&'a str> {
     let help = app.public_pages.as_ref()?.help.as_ref()?;
     help.path(gelabber_i18n::get())
 }
 
-fn pick(ui: &Ui, app: &mut AppCtx, item: MenuItem, update: Option<&Notice>) {
-    match item {
-        // As the notice's button, which comes back to show how far it is.
-        MenuItem::InstallUpdate => update::ask(ui.ctx(), SetupAsk::Install),
-        MenuItem::DownloadUpdate => {
-            if let Some(notice) = update {
-                let page = update::release_page(&notice.version);
-                crate::platform::open_link(ui.ctx(), &page);
+/// What a chosen entry does.
+pub(super) fn run(ctx: &egui::Context, app: &mut AppCtx, act: Act) {
+    // The avatar takes the focus back from the dialogs.
+    let opened = || crate::widgets::opener::opened_from(ctx, profile_id());
+    match act {
+        Act::InstallUpdate => update::ask(ctx, SetupAsk::Install),
+        Act::DownloadUpdate => {
+            if let Some(notice) = update_waiting(ctx) {
+                crate::platform::open_link(ctx, &update::release_page(&notice.version));
             }
         }
-        MenuItem::Profile => app.nav.navigate("/settings/profile"),
-        MenuItem::Scheduled => {
-            // The avatar takes the focus back, as after the feedback.
-            crate::widgets::opener::opened_from(ui.ctx(), profile_id());
-            super::overlays::open_scheduled(ui.ctx());
+        Act::Saved => {
+            opened();
+            super::overlays::open_saved(ctx);
         }
-        MenuItem::Shortcuts => {
-            crate::widgets::opener::opened_from(ui.ctx(), profile_id());
-            super::overlays::open_shortcuts(ui.ctx());
+        Act::Scheduled => {
+            opened();
+            super::overlays::open_scheduled(ctx);
         }
-        MenuItem::Help => {
+        Act::Settings => {
+            let href = crate::screens::settings::entry(ctx, app);
+            crate::screens::settings::go(ctx, app, &href);
+        }
+        Act::Shortcuts => {
+            opened();
+            super::overlays::open_shortcuts(ctx);
+        }
+        Act::Help => {
             if let Some(path) = help_path(app) {
-                super::operator::open_in_browser(ui.ctx(), app, path);
+                super::operator::open_in_browser(ctx, app, path);
             }
         }
-        MenuItem::Operator => {
-            super::operator::open_in_browser(ui.ctx(), app, &super::operator::web_path(None))
+        Act::Operator => {
+            super::operator::open_in_browser(ctx, app, &super::operator::web_path(None))
         }
-        MenuItem::Account(id) => switch(ui.ctx(), app, AccountChange::Switch(id)),
-        MenuItem::AddAccount => switch(ui.ctx(), app, AccountChange::Add),
-        MenuItem::SwitchServer => crate::setup::switch_server(ui.ctx()),
-        MenuItem::SignOut => log_out(ui.ctx(), app),
-        MenuItem::SignOutAll => {
-            let lost = losses(ui.ctx(), app, true);
-            super::overlays::ask(ui.ctx(), super::overlays::Question::sign_out_all(&lost));
+        Act::Account(id) => switch(ctx, app, AccountChange::Switch(id)),
+        Act::AddAccount => switch(ctx, app, AccountChange::Add),
+        Act::SwitchServer => crate::setup::switch_server(ctx),
+        Act::SignOut => log_out(ctx, app),
+        Act::SignOutAll => {
+            let lost = losses(ctx, app, true);
+            super::overlays::ask(ctx, super::overlays::Question::sign_out_all(&lost));
         }
-        MenuItem::Feedback => {
-            // The popover closes, and the avatar takes the focus back from
-            // the dialog (UserPanel.tsx).
-            crate::widgets::opener::opened_from(ui.ctx(), profile_id());
-            crate::screens::feedback::open_dialog(ui.ctx(), app);
+        Act::Feedback => {
+            opened();
+            crate::screens::feedback::open_dialog(ctx, app);
         }
     }
 }
 
+/// Esc while the status is being written puts it back, and only that.
+pub(super) fn takes_escape(ctx: &egui::Context) -> bool {
+    let mut card = card(ctx);
+    if card.writing.is_none()
+        || !ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+    {
+        return false;
+    }
+    card.writing = None;
+    card.failed = false;
+    keep(ctx, card);
+    ctx.memory_mut(|m| m.request_focus(you_id()));
+    true
+}
+
+/// The head of the account's menu: you as the others see you. A press on it
+/// and you write your status where it stands; Enter keeps it, an empty one
+/// takes it away. Its emoji and its end are the settings' (GEL-111): a new
+/// status goes at midnight. Returns what the arrows stop at.
+pub(super) fn you(ui: &mut Ui, app: &AppCtx, width: f32) -> Vec<Id> {
+    const HEIGHT: f32 = 48.0;
+    let ctx = ui.ctx().clone();
+    let c = Theme::of(&ctx).c;
+    let mut card = card(&ctx);
+    let me = app.client.with_state(|s| s.me().cloned());
+    if let Some(sent) = card.saving.clone() {
+        let op = app
+            .client
+            .with_state(|s| s.op("profile").map(|op| matches!(op, OpState::Pending)));
+        if op != Some(true) {
+            let failed = app
+                .client
+                .with_state(|s| matches!(s.op("profile"), Some(OpState::Failed(_))));
+            card.saving = None;
+            card.failed = failed;
+            if failed {
+                card.writing = Some(sent);
+                card.focus = true;
+            }
+        }
+    }
+    let you = You::of(&ctx, app, None);
+    let avatar_at = |rect: Rect| {
+        Rect::from_min_size(
+            pos2(rect.left() + ROW_SIDE, rect.top() + 6.0),
+            Vec2::splat(36.0),
+        )
+    };
+    let text_x = ROW_SIDE + 36.0 + 10.0;
+    let ids = if let Some(mut text) = card.writing.take() {
+        let top = ui.cursor().min;
+        let field = Rect::from_min_max(
+            pos2(top.x + text_x, top.y + 5.5),
+            pos2(top.x + width - ROW_SIDE, top.y + 300.0),
+        );
+        let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(field));
+        let written = TextField::new(STATUS_FIELD, &mut text)
+            .name(shell::user_panel_status())
+            .placeholder(shell::user_panel_write_status())
+            .char_limit(super::status_editor::TEXT_MAX)
+            .error(card.failed.then(words::not_saved))
+            .show(&mut inner);
+        let field_id = written.response.id;
+        if card.focus {
+            written.response.request_focus();
+            card.focus = !written.response.has_focus();
+        }
+        let height = (inner.min_rect().bottom() + 5.5 - top.y).max(HEIGHT);
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::hover());
+        you.paint(ui, app, avatar_at(rect), c.elevated);
+        if written.response.changed() {
+            card.failed = false;
+        }
+        if written.submitted {
+            let status = text.trim().to_owned();
+            if let Some(me) = &me {
+                let now = chrono::Local::now();
+                let mut draft = StatusDraft::of_at(me, now);
+                draft.text.clone_from(&status);
+                if status.is_empty() {
+                    draft.emoji.clear();
+                }
+                if draft.changed(me, now) {
+                    let mut patch = ProfilePatch::default();
+                    draft.apply(me, now, &mut patch);
+                    app.client.update_profile(patch);
+                    card.saving = Some(status);
+                }
+            }
+            card.failed = false;
+            ctx.memory_mut(|m| m.request_focus(you_id()));
+        } else {
+            card.writing = Some(text);
+        }
+        vec![field_id]
+    } else {
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(width, HEIGHT), egui::Sense::hover());
+        let response = ui.interact(rect, you_id(), egui::Sense::click());
+        let status = card.saving.clone().or_else(|| you.status.clone());
+        let status = status.filter(|status| !status.is_empty());
+        let shown = status
+            .as_deref()
+            .unwrap_or(shell::user_panel_write_status());
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::MenuItem, true, format!("{}, {shown}", you.name))
+        });
+        crate::widgets::popover::focus_first(&response);
+        float::band(ui, &response, rect, false);
+        if response.hovered() {
+            ctx.set_cursor_icon(egui::CursorIcon::Text);
+        }
+        you.paint(ui, app, avatar_at(rect), c.elevated);
+        let x = rect.left() + text_x;
+        let room = rect.right() - ROW_SIDE - x;
+        let name = line(ui, &you.name, text::BODY.weight(600.0), c.text, room);
+        let color = if status.is_some() { c.text } else { c.muted };
+        let status = line(ui, shown, text::META, color, room);
+        let top = rect.center().y - (name.height() + status.height()) / 2.0;
+        name.paint(ui.painter(), pos2(x, top));
+        status.paint(ui.painter(), pos2(x, top + name.height()));
+        if response.clicked() {
+            let saved = me.and_then(|me| me.status_text);
+            card.writing = Some(saved.unwrap_or_default());
+            card.focus = true;
+        }
+        vec![you_id()]
+    };
+    float::rule(ui);
+    keep(&ctx, card);
+    ids
+}
+
 /// `logOut` (components/logout.tsx): asks first, with what would be lost.
-/// "Auf diesem Gerät nicht mehr fragen" skips only a question about nothing.
+/// "Nicht mehr fragen" skips only a question about nothing.
 pub fn log_out(ctx: &egui::Context, app: &mut AppCtx) {
     let lost = losses(ctx, app, true);
     if lost.is_empty() && crate::screens::settings::prefs::get(ctx).sign_out_unasked {
@@ -1113,232 +872,49 @@ pub fn sign_out_all(app: &mut AppCtx) {
     sign_out(app);
 }
 
-/// The account popover, 320px above the name: who you are and the status
-/// line with "Speichern" (`StatusCard`), then the account's entries
-/// (`AccountMenu`).
-#[allow(clippy::too_many_arguments)]
-fn account_popover(
-    ui: &mut Ui,
-    app: &mut AppCtx,
-    anchor: Rect,
-    id: Option<Uuid>,
-    name: &str,
-    avatar_url: Option<&str>,
-    frame: Option<AvatarFrame>,
-    presence: crate::widgets::Presence,
-    mode: ModeState,
-    draft: &mut StatusDraft,
-    entries: Entries,
-) {
-    use super::status_editor::{self, StatusEditor};
-    let (saved_user, saving) = app.client.with_state(|s| {
-        (
-            s.me().cloned(),
-            matches!(s.op("profile"), Some(OpState::Pending)),
-        )
-    });
-    if draft.saving && !saving {
-        draft.saving = false;
-        draft.saved = Some(
-            app.client
-                .with_state(|s| matches!(s.op("profile"), Some(OpState::Done))),
-        );
-        if draft.saved == Some(true)
-            && let Some(user) = &saved_user
-        {
-            draft.status = status_editor::StatusDraft::of(user);
-        }
+fn mode_name(mode: PresenceMode) -> &'static str {
+    match mode {
+        PresenceMode::Auto => shell::presence_mode_auto(),
+        PresenceMode::Idle => shell::presence_mode_idle(),
+        PresenceMode::Dnd => shell::presence_mode_dnd(),
+        PresenceMode::Invisible => shell::presence_mode_invisible(),
     }
-    // An end while the card is open is no edit (GEL-111).
-    if let Some(user) = &saved_user {
-        let now = chrono::Local::now();
-        let shown = status_editor::StatusDraft::of_at(user, now);
-        draft.status.follow(&draft.loaded, &shown, now);
-        draft.loaded = shown;
+}
+
+/// What the mode shows on your avatar (`DOT`).
+fn mode_dot(mode: PresenceMode) -> crate::widgets::Presence {
+    use crate::widgets::Presence;
+    match mode {
+        PresenceMode::Auto => Presence::Online,
+        PresenceMode::Idle => Presence::Away,
+        PresenceMode::Dnd => Presence::Dnd,
+        PresenceMode::Invisible => Presence::Invisible,
     }
-    let field_id = crate::widgets::field::field_id(STATUS_FIELD);
-    // Asked again until the field holds it: the click that opened the
-    // card settles focus in the same frame.
-    if draft.focus {
-        if ui.memory(|m| m.has_focus(field_id)) {
-            draft.focus = false;
-        } else {
-            ui.memory_mut(|m| m.request_focus(field_id));
+}
+
+/// Your presence, or "Nicht stören bis 18:30" while the mode in effect has
+/// an end (`timedModeLabel`).
+fn presence_line(presence: crate::widgets::Presence, mode: ModeState) -> String {
+    match mode.until {
+        Some(until) if mode.mode != PresenceMode::Auto => {
+            shell::presence_mode_until(presence.label(), &mode_end(until))
         }
+        _ => presence.label().to_owned(),
     }
-    let changed = saved_user
-        .as_ref()
-        .is_some_and(|u| draft.status.changed(u, chrono::Local::now()));
-    let items = menu_items(
-        app.client.with_state(|s| s.scheduled.is_some()),
-        app.session.operator().then_some(entries.open),
-        entries.feedback,
-        help_path(app).is_some(),
-        entries.update.as_ref(),
-        &entries.others,
-    );
-    // How long a mode can last: the lengths a mute offers (GEL-199).
-    let durations: &[ModeDuration] = &ModeDuration::ALL;
-    let mut ids = mode_ids(draft.asking, durations);
-    ids.extend(
-        items
-            .iter()
-            .filter(|(item, _)| !(entries.full && *item == MenuItem::AddAccount))
-            .map(|(item, _)| item_id(*item)),
-    );
-    account_keys(ui, &ids, field_id);
-    // The editor's picker and list of ends take Esc and presses first.
-    let editor_escape = status_editor::takes_escape(ui.ctx(), STATUS_FIELD);
-    let editor_busy = editor_escape || status_editor::busy(ui.ctx(), STATUS_FIELD);
-    let out = Popover::new("user-status", anchor)
-        .min_width(320.0)
-        .also_inside(editor_busy.then(|| ui.ctx().content_rect()))
-        .show(ui.ctx(), |ui| {
-            let theme = Theme::of(ui.ctx());
-            let c = theme.c;
-            // The card: padding 4, a column with 12px gaps.
-            let width = 320.0 - 18.0;
-            // The InlineStatus keeps its 6px gap even while empty.
-            let status_h = if draft.saved.is_some() {
-                6.0 + 20.0
-            } else {
-                6.0
-            };
-            let card_h = 4.0 + 44.8 + 12.0 + StatusEditor::height() + status_h + 4.0;
-            // `.user-account`: 4px between the card and the menu.
-            let modes_h = modes_height(ui, width, draft.asking, durations);
-            let height = card_h + 4.0 + modes_h + menu_height(&items);
-            let (card, _) = ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::hover());
-            let left = card.left() + 4.0;
-            let inner_w = width - 8.0;
-            let top = card.top() + 4.0;
-            // Who: avatar 36 and the name over the presence label.
-            let avatar = Rect::from_min_size(pos2(left, top + 22.4 - 18.0), Vec2::splat(36.0));
-            framed(ui, avatar, frame, c.bg, || {
-                common::avatar(
-                    ui, app.images, avatar, id, name, avatar_url, 14.0, 1.0, c.elevated,
-                );
-            });
-            common::presence_dot(ui.painter(), &theme, avatar, presence);
-            let x = avatar.right() + 10.0;
-            let strong = line(ui, name, text::TITLE_SM, c.text, left + inner_w - x);
-            strong.paint(ui.painter(), pos2(x, top));
-            let presence_label = presence_line(presence, mode);
-            let small = Block::single(ui, &presence_label, text::META, c.muted);
-            // The label sits on the 16px/1.5 line of its inline parent.
-            let strut = text::TextStyle::new(16.0, 400.0, 1.5);
-            small.paint(
-                ui.painter(),
-                pos2(x, common::baseline_top(strut, top + 20.8, text::META)),
-            );
-            // The form: the status editor with "Speichern" right of its
-            // text field.
-            let mut y = top + 44.8 + 12.0;
-            let button_label = if saving {
-                shell::user_panel_saving()
-            } else {
-                gelabber_i18n::common::save()
-            };
-            let button_w = Block::single(ui, button_label, text::UI, c.text).width() + 26.0;
-            let editor_h = StatusEditor::height();
-            let mut editor_ui = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(
-                pos2(left, y),
-                Vec2::new(inner_w, editor_h),
-            )));
-            let me = saved_user.as_ref().map_or_else(Uuid::nil, |u| u.id);
-            let edited = StatusEditor::new(STATUS_FIELD, shell::user_panel_status())
-                .reserve_right(button_w + 8.0)
-                .show(&mut editor_ui, me, app.images, &mut draft.status);
-            let mut save = edited.submitted;
-            if edited.changed {
-                draft.saved = None;
-            }
-            let button_rect = Rect::from_min_size(
-                pos2(edited.row.right() - button_w, edited.row.top() + 2.5),
-                Vec2::new(button_w, 32.0),
-            );
-            let mut button_ui = ui.new_child(egui::UiBuilder::new().max_rect(button_rect));
-            save |= button_ui
-                .add(
-                    Button::new(gelabber_i18n::common::save())
-                        .small()
-                        .width(button_w)
-                        .disabled(!changed && !saving)
-                        .pending(saving.then_some(shell::user_panel_saving())),
-                )
-                .clicked();
-            y += editor_h + 6.0;
-            if let Some(ok) = draft.saved {
-                let (msg, tone) = if ok {
-                    (gelabber_i18n::common::saved(), StatusTone::Success)
-                } else {
-                    (gelabber_i18n::common::not_saved(), StatusTone::Error)
-                };
-                let mut status_ui = ui.new_child(
-                    egui::UiBuilder::new()
-                        .max_rect(Rect::from_min_size(pos2(left, y), Vec2::new(inner_w, 20.0))),
-                );
-                status_ui.add(InlineStatus::new(Some(msg), tone));
-            }
-            let menu_top = card.top() + card_h + 4.0;
-            let chosen = mode_menu(
-                ui,
-                card.left(),
-                menu_top,
-                width,
-                mode.mode,
-                draft.asking,
-                durations,
-            );
-            let picked = account_menu(
-                ui,
-                app.images,
-                card.left(),
-                menu_top + modes_h,
-                width,
-                &items,
-                &entries,
-            );
-            (save, chosen, picked)
-        });
-    match out {
-        None => {
-            draft.open = false;
-            // Esc hands the focus back to the avatar (Popover.tsx).
-            if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                ui.memory_mut(|m| m.request_focus(profile_id()));
-            }
-        }
-        Some((save, chosen, picked)) => {
-            match chosen {
-                Some(ModeChoice::Ask(asking)) => {
-                    draft.asking = asking;
-                    // The focus stays on the mode's row.
-                }
-                Some(ModeChoice::Set(mode, duration)) => {
-                    draft.asking = None;
-                    draft.open = false;
-                    ui.memory_mut(|m| m.request_focus(profile_id()));
-                    app.client.set_presence_mode(mode, duration);
-                }
-                None => {}
-            }
-            if save
-                && changed
-                && !saving
-                && let Some(user) = &saved_user
-            {
-                draft.saving = true;
-                draft.saved = None;
-                let mut patch = ProfilePatch::default();
-                draft.status.apply(user, chrono::Local::now(), &mut patch);
-                app.client.update_profile(patch);
-            }
-            if let Some(item) = picked {
-                draft.open = false;
-                pick(ui, app, item, entries.update.as_ref());
-            }
-        }
+}
+
+/// When a mode or a status ends (`modeLabel`): "18:30" today, else
+/// "Mo., 09:00".
+pub(super) fn mode_end(until: chrono::DateTime<chrono::Utc>) -> String {
+    use chrono::{Datelike, Local};
+    let local = until.with_timezone(&Local);
+    let time = crate::screens::chat::time::format_clock(until);
+    if local.date_naive() == Local::now().date_naive() {
+        time
+    } else {
+        let weekday =
+            gelabber_i18n::intl::weekday_name(local.weekday().num_days_from_monday(), true);
+        format!("{weekday}, {time}")
     }
 }
 
@@ -1349,7 +925,7 @@ mod tests {
     use egui_kittest::kittest::{NodeT, Queryable};
 
     use crate::app::testkit::{
-        FakeApi, Reply, account_button, launcher, open_account, wait_for, wait_for_label,
+        FakeApi, Reply, account_button, choose, launcher, open_account, wait_for, wait_for_label,
         wait_for_path, wait_for_text,
     };
     use crate::platform::paths::testing::TempConfig;
@@ -1369,12 +945,12 @@ mod tests {
     }
 
     const ASKS: &str = "Von Gelabber abmelden?";
-    const DONT_ASK: &str = "Auf diesem Gerät nicht mehr fragen";
+    const DONT_ASK: &str = "Nicht mehr fragen";
 
     /// "Abmelden" in the account menu, up to the question.
     fn choose_sign_out(harness: &mut App<'_>) {
         open_menu(harness);
-        click_role(harness, Role::MenuItem, "Abmelden");
+        choose(harness, &["Konto wechseln", "Abmelden"]);
         wait_for_label(harness, ASKS);
     }
 
@@ -1400,7 +976,7 @@ mod tests {
             channel: Some(uuid::Uuid::from_u128(2)),
             ..Default::default()
         });
-        click_role(&mut harness, Role::MenuItem, "Abmelden");
+        choose(&mut harness, &["Konto wechseln", "Abmelden"]);
         wait_for_label(&mut harness, ASKS);
         assert!(
             harness
@@ -1460,7 +1036,7 @@ mod tests {
         let api = FakeApi::start(true, |_, _, _| None);
         let mut harness = launcher(&api, "/");
         open_menu(&mut harness);
-        click_role(&mut harness, Role::MenuItem, "Abmelden");
+        choose(&mut harness, &["Konto wechseln", "Abmelden"]);
         wait_for(&mut harness, "the logout", |_| api.saw("POST /auth/logout"));
         assert!(harness.query_by_label(ASKS).is_none());
     }
@@ -1507,7 +1083,7 @@ mod tests {
             client.with_state(|s| s.has_unsent())
         });
         choose_sign_out(&mut harness);
-        let unsent = "Noch nicht gesendete Nachrichten gehen verloren.";
+        let unsent = "Ungesendete Nachrichten gehen verloren.";
         assert!(harness.query_by_label(unsent).is_some());
         assert!(harness.query_by_label(DONT_ASK).is_none());
         call_off(&mut harness);
@@ -1570,89 +1146,46 @@ mod tests {
             .with_timezone(&chrono::Utc)
     }
 
-    /// GEL-111: the status card takes an emoji from the picker and sends
-    /// the status as one unit; "Löschen nach" starts on "Heute", which ends
-    /// it at midnight here.
+    /// GEL-909: the status is written in the menu's first row. Enter keeps
+    /// it until midnight here, the menu stays open, and an empty one takes
+    /// the status away. Esc puts back what was there, and only that.
     #[test]
-    fn the_status_card_saves_text_emoji_and_end() {
-        use crate::screens::auth::tests::type_into;
-        let _config = TempConfig::new("status-card-emoji");
+    fn the_status_is_written_in_the_menus_first_row() {
+        let _config = TempConfig::new("status-inline");
         let (api, patches) = status_api(serde_json::json!({"status_until": null}));
         let mut harness = launcher(&api, "/");
         open_menu(&mut harness);
-        let clear = harness.get_by_role_and_label(Role::ComboBox, "Löschen nach");
-        assert_eq!(clear.accesskit_node().value().as_deref(), Some("Heute"));
-        type_into(&mut harness, "Statustext", "Im Zug");
-        click_role(&mut harness, Role::Button, "Status-Emoji wählen");
-        click_role(&mut harness, Role::Button, "grinsendes Gesicht");
-        wait_for(&mut harness, "the chosen emoji", |h| {
-            h.query_by_role_and_label(Role::Button, "Status-Emoji ändern")
-                .is_some()
-        });
-        assert!(
-            harness.query_by_label("Abmelden").is_some(),
-            "the menu stays open"
-        );
-        click_role(&mut harness, Role::Button, "Speichern");
+        let write = |harness: &mut App<'_>, text: &str| {
+            click_node(harness, "your row", |h| {
+                h.query_all_by_role(Role::MenuItem)
+                    .find(|n| {
+                        let label = n.accesskit_node().label().unwrap_or_default();
+                        label.starts_with("Lena")
+                    })
+                    .map(id_of)
+            });
+            wait_for_label(harness, "Statustext");
+            harness.run_steps(3);
+            let at = harness.get_by_label("Statustext");
+            at.type_text(text);
+            harness.run_steps(2);
+        };
+        write(&mut harness, "Im Zug");
+        harness.key_press(egui::Key::Escape);
+        harness.run_steps(3);
+        assert!(harness.query_by_label("Statustext").is_none());
+        assert!(harness.query_by_label("Anwesenheit").is_some());
+        assert!(patches.lock().is_empty());
+
+        write(&mut harness, "Im Zug");
+        harness.key_press(egui::Key::Enter);
         wait_for(&mut harness, "the save", |_| !patches.lock().is_empty());
+        assert!(harness.query_by_label("Anwesenheit").is_some());
         let sent = patches.lock()[0].clone();
         assert_eq!(sent["status_text"], "Im Zug");
-        assert_eq!(sent["status_emoji"], "😀");
         let until: chrono::DateTime<chrono::Utc> =
             serde_json::from_value(sent["status_until"].clone()).expect("an end");
         assert_eq!(until, next_midnight());
-    }
-
-    /// GEL-111: the saved status ends while the card is open: the field
-    /// empties and there is nothing to save.
-    #[test]
-    fn a_status_that_ends_leaves_the_status_card_nothing_to_save() {
-        let _config = TempConfig::new("status-card-ends");
-        let mut user = crate::app::testkit::lena();
-        user["status_text"] = "Im Zug".into();
-        user["status_until"] = serde_json::json!(chrono::Utc::now() + chrono::Duration::hours(30));
-        let id = user["id"].clone();
-        let api = FakeApi::with_gateway(true, move |method, path, _| {
-            crate::app::testkit::account(&user, method, path)
-        });
-        let text = |h: &egui_kittest::Harness<'_, crate::Launcher>| {
-            h.get_by_label("Statustext").accesskit_node().value()
-        };
-        let mut harness = launcher(&api, "/");
-        open_menu(&mut harness);
-        assert_eq!(text(&harness).as_deref(), Some("Im Zug"));
-        api.gateway
-            .push(serde_json::json!({"op": "pf", "u": null, "p": {
-                "user_id": id, "name": "Lena", "username": "lena", "avatar_url": null,
-                "status_text": null, "status_emoji": null, "accent_color": null,
-                "avatar_decoration": null
-            }}));
-        wait_for(&mut harness, "the ended status to go", |h| {
-            text(h).as_deref().unwrap_or_default().is_empty()
-        });
-        let save = harness.get_by_role_and_label(Role::Button, "Speichern");
-        assert!(save.accesskit_node().is_disabled());
-    }
-
-    /// `focusInside`: the status field is the card's first control, so it
-    /// holds the focus from the frame the card opens, with no button first.
-    #[test]
-    fn the_status_card_opens_with_its_field_focused() {
-        let _config = TempConfig::new("status-focus");
-        let api = FakeApi::start(true, |_, _, _| None);
-        let mut harness = launcher(&api, "/");
-        click_node(&mut harness, "the avatar", |h| {
-            account_button(h, "Lena").map(id_of)
-        });
-        let field = crate::widgets::field::field_id("user-status-text");
-        let mut seen = Vec::new();
-        for _ in 0..6 {
-            harness.step();
-            seen.push(harness.ctx.memory(|m| m.focused()));
-        }
-        assert!(harness.query_by_label("Speichern").is_some());
-        // The click's own frame may still settle; after it, only the field.
-        assert!(seen.iter().all(|f| *f == Some(field)), "{field:?} {seen:?}");
     }
 
     /// A failed server logout shows the strip with "Erneut abmelden" (SessionRecoveryNotice LogoutFailed).
@@ -1670,8 +1203,7 @@ mod tests {
         let mut harness = launcher(&api, "/");
         choose_sign_out(&mut harness);
         click_last(&mut harness, Role::Button, "Abmelden");
-        let text =
-            "Die Abmeldung auf dem Server konnte nicht bestätigt werden. Bitte versuche es erneut.";
+        let text = "Abmelden nicht bestätigt. Versuche es noch einmal.";
         wait_for_label(&mut harness, text);
         fail.store(false, std::sync::atomic::Ordering::SeqCst);
         click_role(&mut harness, Role::Button, "Erneut abmelden");
@@ -1711,7 +1243,7 @@ mod tests {
             }
             wait_until_idle(&mut harness);
             assert!(
-                harness.query_by_label("Abmelden").is_none(),
+                harness.query_by_label("Anwesenheit").is_none(),
                 "closed (shift: {shift})"
             );
             assert_eq!(reads(), before, "nothing marked read (shift: {shift})");
@@ -1775,30 +1307,27 @@ mod tests {
 
     const SWITCH_ASKS: &str = "Konto wechseln?";
 
-    /// The other account with its @username under "Konto wechseln", then
-    /// "Konto hinzufügen"; with two "Von allen Konten abmelden" too.
+    /// "Konto wechseln" holds the other account with its @username, adding
+    /// one, and signing out, with two accounts of both.
     #[test]
     fn the_menu_lists_the_other_accounts_and_add_account() {
         let _config = TempConfig::new("accounts-menu");
         let api = accounts_api();
         let mut harness = jonas_waiting(&api, "jonas");
         open_menu(&mut harness);
+        choose(&mut harness, &["Konto wechseln"]);
+        wait_for_label(&mut harness, "Jonas, @jonas");
+        let entries = entries(&harness);
+        let from = entries.iter().position(|e| e == "Jonas, @jonas");
         assert_eq!(
-            entries(&harness),
+            entries[from.expect("the account")..],
             [
-                "Profil bearbeiten",
-                "Tastenkürzel",
                 "Jonas, @jonas",
                 "Konto hinzufügen",
-                "Instanz wechseln …",
+                "Adresse wechseln …",
                 "Abmelden",
                 "Von allen Konten abmelden"
             ]
-        );
-        assert!(
-            harness
-                .query_by_role_and_label(Role::Label, "Konto wechseln")
-                .is_some()
         );
     }
 
@@ -1818,7 +1347,7 @@ mod tests {
             channel: Some(uuid::Uuid::from_u128(2)),
             ..Default::default()
         });
-        click_role(&mut harness, Role::MenuItem, "Jonas, @jonas");
+        choose(&mut harness, &["Konto wechseln", "Jonas, @jonas"]);
         wait_for_label(&mut harness, SWITCH_ASKS);
         assert!(
             harness
@@ -1833,7 +1362,7 @@ mod tests {
         assert_eq!(client.http().session_cookie().as_deref(), Some("lena"));
 
         open_menu(&mut harness);
-        click_role(&mut harness, Role::MenuItem, "Jonas, @jonas");
+        choose(&mut harness, &["Konto wechseln", "Jonas, @jonas"]);
         wait_for_label(&mut harness, SWITCH_ASKS);
         click_last(&mut harness, Role::Button, "Wechseln");
         wait_for(&mut harness, "Jonas in the user panel", |h| {
@@ -1849,7 +1378,8 @@ mod tests {
             Some("lena")
         );
         open_account(&mut harness, "Jonas");
-        assert!(harness.query_by_label("Lena, @lena").is_some());
+        choose(&mut harness, &["Konto wechseln"]);
+        wait_for_label(&mut harness, "Lena, @lena");
     }
 
     /// A waiting account whose session the server ended: the sign-in page
@@ -1860,7 +1390,7 @@ mod tests {
         let api = accounts_api();
         let mut harness = jonas_waiting(&api, "gone");
         open_menu(&mut harness);
-        click_role(&mut harness, Role::MenuItem, "Jonas, @jonas");
+        choose(&mut harness, &["Konto wechseln", "Jonas, @jonas"]);
         wait_for_label(&mut harness, "Das Konto ist nicht mehr angemeldet.");
         assert!(
             crate::platform::accounts::load(&api.origin)
@@ -1885,7 +1415,7 @@ mod tests {
         client.http().restore_session_cookie("lena");
         let mut harness = crate::app::testkit::launcher_with(&api, client, "/");
         open_menu(&mut harness);
-        click_role(&mut harness, Role::MenuItem, "Konto hinzufügen");
+        choose(&mut harness, &["Konto wechseln", "Konto hinzufügen"]);
         wait_for_label(&mut harness, "Angemeldete Konten");
         assert!(harness.query_by_label("Weiter als Lena").is_some());
         type_into(&mut harness, "E-Mail-Adresse", "jonas@example.test");
@@ -1896,7 +1426,10 @@ mod tests {
         });
         assert!(!api.saw("POST /auth/logout"));
         open_account(&mut harness, "Jonas");
-        click_role(&mut harness, Role::MenuItem, "Von allen Konten abmelden");
+        choose(
+            &mut harness,
+            &["Konto wechseln", "Von allen Konten abmelden"],
+        );
         wait_for_label(&mut harness, "Von allen Konten abmelden?");
         click_last(&mut harness, Role::Button, "Alle abmelden");
         wait_for(&mut harness, "both sign-outs", |_| {
@@ -1929,6 +1462,8 @@ mod tests {
         }
         let mut harness = launcher(&api, "/");
         open_menu(&mut harness);
+        choose(&mut harness, &["Konto wechseln"]);
+        wait_for_label(&mut harness, "Konto hinzufügen");
         let add = harness.get_by_role_and_label(Role::MenuItem, "Konto hinzufügen");
         assert!(add.accesskit_node().is_disabled());
         assert!(crate::screens::auth::tests::painted(
@@ -1955,76 +1490,50 @@ mod tests {
         })
     }
 
-    /// The entries in the web's order (`AccountMenu`): "Profil bearbeiten",
-    /// "Feedback geben" while the instance takes feedback, "Tastenkürzel"
-    /// and "Hilfe" (GEL-206), "Betrieb" for operators, the other accounts
-    /// and "Konto hinzufügen" (GEL-281), the app's own "Instanz wechseln …",
-    /// then "Abmelden", with other accounts "Von allen Konten abmelden". No
-    /// "Einstellungen": the gear is beside the avatar.
+    fn menu(facts: &super::Facts) -> Vec<String> {
+        super::super::row_menu::tests::outline(&super::menu(facts))
+    }
+
+    /// GEL-909: six rows for everyone, one more for operators and while an
+    /// update waits. What is needed less often is one level down.
     #[test]
-    fn the_menu_keeps_the_web_order() {
-        use super::MenuItem::*;
-        let order = |operator: bool, feedback, others: &[super::Account]| {
-            super::menu_items(false, operator.then_some(0), feedback, true, None, others)
-                .into_iter()
-                .map(|(item, _)| item)
-                .collect::<Vec<_>>()
-        };
+    fn the_menu_has_about_six_rows() {
+        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let everyone = menu(&super::Facts {
+            saved: Some(0),
+            scheduled: true,
+            help: true,
+            feedback: Some(false),
+            ..Default::default()
+        });
+        let rows: Vec<&str> = everyone
+            .iter()
+            .filter_map(|row| row.split(" ▸ ").next())
+            .collect();
         assert_eq!(
-            order(false, false, &[]),
-            [Profile, Shortcuts, Help, AddAccount, SwitchServer, SignOut]
-        );
-        assert_eq!(
-            order(false, true, &[]),
+            rows,
             [
-                Profile,
-                Feedback,
-                Shortcuts,
-                Help,
-                AddAccount,
-                SwitchServer,
-                SignOut
+                "Anwesenheit",
+                "Gespeichert und geplant",
+                "Einstellungen",
+                "—",
+                "Konto wechseln",
+                "Hilfe"
             ]
         );
         assert_eq!(
-            order(true, false, &[]),
-            [
-                Profile,
-                Shortcuts,
-                Help,
-                Operator,
-                AddAccount,
-                SwitchServer,
-                SignOut
-            ]
+            everyone[4],
+            "Konto wechseln ▸ Konto hinzufügen | Adresse wechseln … | — | Abmelden"
         );
         assert_eq!(
-            order(true, true, &[]),
-            [
-                Profile,
-                Feedback,
-                Shortcuts,
-                Help,
-                Operator,
-                AddAccount,
-                SwitchServer,
-                SignOut
-            ]
+            everyone[5],
+            "Hilfe ▸ Tastenkürzel | Hilfeseiten | Feedback geben"
         );
-        let jonas = jonas_account();
-        assert_eq!(
-            order(false, false, std::slice::from_ref(&jonas)),
-            [
-                Profile,
-                Shortcuts,
-                Help,
-                Account(jonas.id),
-                AddAccount,
-                SwitchServer,
-                SignOut,
-                SignOutAll
-            ]
-        );
+        let operator = menu(&super::Facts {
+            operator: Some(3),
+            ..Default::default()
+        });
+        assert_eq!(operator.last().map(String::as_str), Some("Betrieb"));
     }
 
     /// GEL-206: "Tastenkürzel" opens the sheet Strg+/ opens, and closing it
@@ -2035,7 +1544,7 @@ mod tests {
         let api = operator_api(false);
         let mut harness = launcher(&api, "/");
         open_menu(&mut harness);
-        click_role(&mut harness, Role::MenuItem, "Tastenkürzel");
+        choose(&mut harness, &["Hilfe", "Tastenkürzel"]);
         wait_for_label(&mut harness, "In Menüs und Listen");
         harness.run_steps(3);
         harness.key_press(egui::Key::Escape);
@@ -2045,6 +1554,24 @@ mod tests {
         harness.run_steps(3);
         let focused = harness.ctx.memory(|m| m.focused());
         assert_eq!(focused, Some(super::profile_id()));
+    }
+
+    /// In a small window a submenu takes the menu's place, a narrow one too,
+    /// and never lies over the entry that opened it.
+    #[test]
+    fn a_narrow_submenu_takes_the_menus_place_in_a_small_window() {
+        let _config = TempConfig::new("menu-small-window");
+        let api = operator_api(false);
+        let mut harness = launcher(&api, "/");
+        harness.set_size(egui::vec2(480.0, 360.0));
+        harness.run_steps(3);
+        open_menu(&mut harness);
+        choose(&mut harness, &["Hilfe"]);
+        wait_for(&mut harness, "the help entries", |h| {
+            entries(h).iter().any(|e| e == "Tastenkürzel")
+        });
+        harness.run_steps(3);
+        assert!(!entries(&harness).iter().any(|e| e == "Einstellungen"));
     }
 
     /// GEL-206: "Hilfe" opens the instance's help pages in the system
@@ -2073,43 +1600,27 @@ mod tests {
                 client.with_state(|s| s.public_pages.is_some())
             });
             open_menu(&mut harness);
+            choose(&mut harness, &["Hilfe"]);
             wait_for_label(&mut harness, "Tastenkürzel");
             if !help {
-                assert!(!entries(&harness).contains(&"Hilfe".to_owned()));
+                assert!(!entries(&harness).contains(&"Hilfeseiten".to_owned()));
                 continue;
             }
-            click_role(&mut harness, Role::MenuItem, "Hilfe");
+            choose(&mut harness, &["Hilfeseiten"]);
             wait_for(&mut harness, "the browser", |_| !opened.opened().is_empty());
             assert!(opened.opened()[0].ends_with("/de/hilfe"));
         }
     }
 
-    /// "Betrieb" says how many reports and feedback entries are open
-    /// (GEL-172), and nothing while none are.
-    #[test]
-    fn betrieb_counts_what_is_open() {
-        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
-        let label = |open| {
-            super::menu_items(false, Some(open), false, false, None, &[])
-                .into_iter()
-                .find(|(item, _)| *item == super::MenuItem::Operator)
-                .map(|(_, label)| label)
-        };
-        assert_eq!(label(0).as_deref(), Some("Betrieb"));
-        assert_eq!(label(3).as_deref(), Some("Betrieb (3 offen)"));
-        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
-        assert_eq!(label(1).as_deref(), Some("Operations (1 open)"));
-    }
-
-    /// An operator sees what waits in Betrieb (GEL-172): the dot on the
-    /// avatar and the entry, the count in both names; `oc` reads the
-    /// counts again at once, and with none open the dot goes. The overview's other
-    /// fields are not read.
+    /// An operator sees what waits in Betrieb at its entry (GEL-172), not
+    /// at the avatar: that is for what is your own. `oc` reads the counts
+    /// again at once. The overview's other fields are not read.
     #[test]
     fn open_reports_and_feedback_show_for_operators() {
         use std::sync::Arc;
 
         use crate::app::testkit::HOME;
+        use crate::screens::auth::tests::painted;
 
         let _config = TempConfig::new("menu-operator-open");
         let open = Arc::new(parking_lot::Mutex::new((2, 1)));
@@ -2127,32 +1638,20 @@ mod tests {
         });
         let started = std::time::Instant::now();
         let mut harness = launcher(&api, &format!("/s/{HOME}"));
-        wait_for_label(&mut harness, "Lena, Betrieb (3 offen)");
         open_menu(&mut harness);
-        assert_eq!(
-            entries(&harness),
-            [
-                "Profil bearbeiten",
-                "Tastenkürzel",
-                "Betrieb (3 offen)",
-                "Konto hinzufügen",
-                "Instanz wechseln …",
-                "Abmelden"
-            ]
-        );
+        wait_for(&mut harness, "the count", |h| painted(h, "3"));
+        let name = account_button(&harness, "Lena").and_then(|n| n.accesskit_node().label());
+        assert_eq!(name.as_deref(), Some("Lena"));
 
         wait_for(&mut harness, "the gateway", |_| {
             api.gateway.subscribed(HOME, None)
         });
         *open.lock() = (0, 0);
         api.gateway.push(serde_json::json!({"op": "oc"}));
-        wait_for_label(&mut harness, "Betrieb");
+        wait_for(&mut harness, "the count to go", |h| !painted(h, "3"));
         // Brought by `oc`: every read so far came after `started`, so the
         // minute's read could not have.
         assert!(started.elapsed() < super::super::operator::STALE);
-        assert!(harness.query_by_label_contains("offen").is_none());
-        let name = account_button(&harness, "Lena").and_then(|n| n.accesskit_node().label());
-        assert_eq!(name.as_deref(), Some("Lena"));
     }
 
     /// Everyone else never asks for the operator's counts.
@@ -2164,126 +1663,43 @@ mod tests {
         let api = operator_api(false);
         let mut harness = launcher(&api, &format!("/s/{HOME}"));
         open_menu(&mut harness);
-        wait_for_label(&mut harness, "Abmelden");
+        wait_for_label(&mut harness, "Anwesenheit");
         assert!(!api.saw("GET /operator"));
         let name = account_button(&harness, "Lena").and_then(|n| n.accesskit_node().label());
         assert_eq!(name.as_deref(), Some("Lena"));
     }
 
-    /// `accountStep`: round the ends, ↑ on the first back to the field.
-    #[test]
-    fn the_arrows_step_round_the_menu() {
-        use egui::Key;
-        let step = super::account_step;
-        assert_eq!(step(Key::ArrowDown, 0, 3), Some(Some(1)));
-        assert_eq!(step(Key::ArrowDown, 2, 3), Some(Some(0)));
-        assert_eq!(step(Key::ArrowUp, 2, 3), Some(Some(1)));
-        assert_eq!(step(Key::ArrowUp, 0, 3), Some(None));
-        assert_eq!(step(Key::Home, 2, 3), Some(Some(0)));
-        assert_eq!(step(Key::End, 0, 3), Some(Some(2)));
-        assert_eq!(step(Key::Enter, 0, 3), None);
-    }
-
-    /// Drawn: the status card on top, then the entries as menu items, with
-    /// "Feedback geben" after the profile; no "Einstellungen" among them.
-    #[test]
-    fn feedback_follows_the_profile() {
-        use crate::app::testkit::HOME;
-
-        let _config = TempConfig::new("menu-feedback");
-        let api = feedback_api(true, true);
-        let mut harness = launcher(&api, &format!("/s/{HOME}"));
-        wait_for(&mut harness, "the status", |_| {
-            api.saw("GET /feedback/status")
-        });
-        harness.run_steps(5);
-        open_menu(&mut harness);
-        wait_for_label(&mut harness, "Feedback geben");
-        assert_eq!(
-            entries(&harness),
-            [
-                "Profil bearbeiten",
-                "Feedback geben",
-                "Tastenkürzel",
-                "Betrieb",
-                "Konto hinzufügen",
-                "Instanz wechseln …",
-                "Abmelden"
-            ]
-        );
-        assert!(harness.query_by_label("Speichern").is_some());
-    }
-
-    /// GEL-250: the modes stand under "Anwesenheit" as on the web, a label
-    /// that is no entry (`the_arrows_move_through_the_menu` steps over it).
-    #[test]
-    fn the_modes_stand_under_their_heading() {
-        use crate::app::testkit::HOME;
-
-        let _config = TempConfig::new("menu-heading");
-        let api = operator_api(false);
-        let mut harness = launcher(&api, &format!("/s/{HOME}"));
-        open_menu(&mut harness);
-        wait_for_label(&mut harness, "Automatisch");
-        let place = |role: Role, label: &str| {
-            harness
-                .get_by_role_and_label(role, label)
-                .accesskit_node()
-                .bounding_box()
-                .expect("drawn")
-        };
-        let heading = place(Role::Label, "Anwesenheit");
-        let auto = place(Role::MenuItemRadio, "Automatisch");
-        assert!(heading.y1 <= auto.y0, "{heading:?} above {auto:?}");
-        assert!(heading.x0 >= auto.x0 && heading.x1 <= auto.x1);
-    }
-
-    /// The keys (#570): ↓ from the status field to the first entry, the
-    /// arrows round the ends, Home and End, ↑ back into the field; Enter
-    /// takes the entry.
+    /// The keys (#570): the menu opens on your row; the arrows go round the
+    /// ends, Home and End, → into a submenu and ← out of it; Enter takes
+    /// the entry.
     #[test]
     fn the_arrows_move_through_the_menu() {
-        use super::MenuItem::*;
-        use crate::app::testkit::HOME;
+        use crate::app::testkit::{HOME, focused_label};
+        use egui::Key;
 
         let _config = TempConfig::new("menu-keys");
         let api = operator_api(false);
         let mut harness = launcher(&api, &format!("/s/{HOME}"));
         open_menu(&mut harness);
         harness.run_steps(4);
-        let field = crate::widgets::field::field_id("user-status-text");
-        let focused = |h: &App<'_>| h.ctx.memory(|m| m.focused());
-        assert_eq!(focused(&harness), Some(field));
-        let auto = super::mode_id(gelabber_client::PresenceMode::Auto);
-        let invisible = super::mode_id(gelabber_client::PresenceMode::Invisible);
         for (key, want) in [
-            // The modes come first (#590).
-            (egui::Key::ArrowDown, auto),
-            (egui::Key::End, super::item_id(SignOut)),
-            (egui::Key::ArrowDown, auto),
-            (egui::Key::ArrowUp, field),
-            (egui::Key::ArrowDown, auto),
-            (
-                egui::Key::ArrowDown,
-                super::mode_id(gelabber_client::PresenceMode::Idle),
-            ),
-            (
-                egui::Key::ArrowDown,
-                super::mode_id(gelabber_client::PresenceMode::Dnd),
-            ),
-            (egui::Key::ArrowDown, invisible),
-            (egui::Key::ArrowDown, super::item_id(Profile)),
-            (egui::Key::ArrowDown, super::item_id(Shortcuts)),
+            (Key::Home, "Lena, Status schreiben"),
+            (Key::ArrowDown, "Anwesenheit"),
+            (Key::ArrowRight, "Automatisch"),
+            (Key::ArrowDown, "Abwesend"),
+            (Key::ArrowLeft, "Anwesenheit"),
+            (Key::End, "Hilfe"),
+            (Key::ArrowDown, "Lena, Status schreiben"),
+            (Key::ArrowUp, "Hilfe"),
+            (Key::ArrowUp, "Konto wechseln"),
+            (Key::ArrowUp, "Einstellungen"),
         ] {
             harness.key_press(key);
             harness.run_steps(3);
-            assert_eq!(focused(&harness), Some(want), "{key:?}");
+            assert_eq!(focused_label(&harness).as_deref(), Some(want), "{key:?}");
         }
-        harness.key_press(egui::Key::ArrowUp);
-        harness.run_steps(3);
-        assert_eq!(focused(&harness), Some(super::item_id(Profile)));
-        harness.key_press(egui::Key::Enter);
-        wait_for_path(&mut harness, "/settings/profile");
+        harness.key_press(Key::Enter);
+        wait_for_path(&mut harness, "/settings/appearance");
     }
 
     /// The modes (#590): Automatic is checked; another mode asks for how
@@ -2294,10 +1710,6 @@ mod tests {
         let _config = TempConfig::new("presence-mode");
         let until = (chrono::Utc::now() + chrono::Duration::hours(8)).to_rfc3339();
         let api = FakeApi::start(true, move |method, path, _| match (method, path) {
-            ("GET", "/auth/session") => Some(Reply::json(serde_json::json!({
-                "user": crate::app::testkit::lena(), "csrf_token": "csrf", "operator": false,
-                "server_version": env!("CARGO_PKG_VERSION")
-            }))),
             ("PUT", "/me/presence") => Some(Reply::json(
                 serde_json::json!({"mode": "dnd", "until": until}),
             )),
@@ -2305,7 +1717,8 @@ mod tests {
         });
         let mut harness = launcher(&api, &format!("/s/{}", crate::app::testkit::HOME));
         open_menu(&mut harness);
-        harness.run_steps(3);
+        choose(&mut harness, &["Anwesenheit"]);
+        wait_for_label(&mut harness, "Automatisch");
         let radios: Vec<(String, bool)> = harness
             .query_all_by_role(Role::MenuItemRadio)
             .map(|n| {
@@ -2325,29 +1738,25 @@ mod tests {
                 ("Unsichtbar".to_owned(), false),
             ]
         );
-        assert!(!entries(&harness).iter().any(|e| e == "8 Stunden"));
-        click_role(&mut harness, Role::MenuItemRadio, "Nicht stören");
-        harness.run_steps(3);
-        // The lengths and words of a mute (GEL-199).
+        assert!(!entries(&harness).iter().any(|e| e == "8 Std."));
+        choose(&mut harness, &["Nicht stören"]);
+        // The lengths and words of a mute (GEL-199), right below it.
+        wait_for_label(&mut harness, "Immer");
+        let shown = entries(&harness);
+        let from = shown.iter().position(|e| e == "15 Min.");
         assert_eq!(
-            entries(&harness)[..7],
+            shown[from.expect("the lengths")..],
             [
-                "15 Minuten",
-                "1 Stunde",
-                "3 Stunden",
-                "8 Stunden",
-                "24 Stunden",
-                "3 Tage",
-                "Bis ich es wieder einschalte"
+                "15 Min.", "1 Std.", "3 Std.", "8 Std.", "1 Tag", "3 Tage", "Immer"
             ]
         );
-        click_role(&mut harness, Role::MenuItem, "8 Stunden");
+        click_role(&mut harness, Role::MenuItem, "8 Std.");
         wait_for(&mut harness, "the mode saved", |_| {
             api.saw("PUT /me/presence")
         });
         harness.run_steps(3);
         assert!(
-            harness.query_by_label("Abmelden").is_none(),
+            harness.query_by_label("Anwesenheit").is_none(),
             "the menu closed"
         );
         let client = harness.state_mut().app().unwrap().client().clone();
@@ -2355,7 +1764,8 @@ mod tests {
             client.with_state(|s| s.presence_mode.mode == gelabber_client::PresenceMode::Dnd)
         });
         open_menu(&mut harness);
-        harness.run_steps(3);
+        choose(&mut harness, &["Anwesenheit"]);
+        wait_for_label(&mut harness, "Nicht stören");
         assert!(client.with_state(|s| s.presence_mode.until.is_some()));
         let checked = harness
             .get_by_role_and_label(Role::MenuItemRadio, "Nicht stören")
@@ -2397,17 +1807,14 @@ mod tests {
             until: Some(until),
         };
         assert_eq!(
-            super::subtitle(Presence::Dnd, dnd, Some("Zocke")),
-            format!("Nicht stören bis {} · Zocke", super::mode_end(until))
+            super::presence_line(Presence::Dnd, dnd),
+            format!("Nicht stören bis {}", super::mode_end(until))
         );
         let forever = gelabber_client::ModeState {
             mode: gelabber_client::PresenceMode::Dnd,
             until: None,
         };
-        assert_eq!(
-            super::subtitle(Presence::Dnd, forever, None),
-            "Nicht stören"
-        );
+        assert_eq!(super::presence_line(Presence::Dnd, forever), "Nicht stören");
     }
 
     /// `modeLabel`'s end: the time today, the weekday before it otherwise.
@@ -2437,10 +1844,7 @@ mod tests {
         });
         let mut harness = launcher(&api, &format!("/s/{}", crate::app::testkit::HOME));
         open_menu(&mut harness);
-        harness.run_steps(3);
-        click_role(&mut harness, Role::MenuItemRadio, "Abwesend");
-        harness.run_steps(3);
-        click_role(&mut harness, Role::MenuItem, "Bis ich es wieder einschalte");
+        choose(&mut harness, &["Anwesenheit", "Abwesend", "Immer"]);
         let client = harness.state_mut().app().unwrap().client().clone();
         wait_for(&mut harness, "the refusal", |_| {
             client.with_state(|s| {
@@ -2480,12 +1884,11 @@ mod tests {
         // The panel's gear keeps its name (the overview's room card has
         // the call's own gear).
         click_role(&mut harness, Role::Button, "Einstellungen");
-        wait_for_path(&mut harness, "/settings/audio");
+        wait_for_path(&mut harness, "/settings/media");
         assert_eq!(call.state().status, gelabber_call::CallStatus::Connected);
     }
 
-    /// "Betrieb" is in the menu for operators only, after the profile, and
-    /// opens the servers page in the browser (see `operator::web_path`);
+    /// "Betrieb" is in the menu for operators only and opens the servers page in the browser (see `operator::web_path`);
     /// the app stays where it was.
     #[test]
     fn betrieb_shows_for_operators_and_opens_the_browser() {
@@ -2501,17 +1904,6 @@ mod tests {
         let mut harness = launcher(&api, &format!("/s/{HOME}"));
         let opened = crate::platform::open_testing::Recording::start();
         open_menu(&mut harness);
-        assert_eq!(
-            entries(&harness),
-            [
-                "Profil bearbeiten",
-                "Tastenkürzel",
-                "Betrieb",
-                "Konto hinzufügen",
-                "Instanz wechseln …",
-                "Abmelden"
-            ]
-        );
         // It says that it leaves the app (GEL-270); the others stay in it.
         let description = |h: &App<'_>, label: &str| {
             h.get_by_role_and_label(Role::MenuItem, label)
@@ -2522,7 +1914,7 @@ mod tests {
             description(&harness, "Betrieb").as_deref(),
             Some("Öffnet im Browser")
         );
-        assert_eq!(description(&harness, "Profil bearbeiten"), None);
+        assert_eq!(description(&harness, "Einstellungen"), None);
         click_role(&mut harness, Role::MenuItem, "Betrieb");
         wait_for(&mut harness, "the browser", |_| !opened.opened().is_empty());
         assert_eq!(
@@ -2530,17 +1922,15 @@ mod tests {
             [format!("{}/operator/servers", api.origin)]
         );
         harness.run_steps(3);
-        assert!(harness.query_by_label("Abmelden").is_none());
+        assert!(harness.query_by_label("Anwesenheit").is_none());
         let route = harness.state_mut().app().unwrap().nav().route().clone();
         assert_eq!(route, crate::route::Route::Server(HOME.parse().unwrap()));
     }
 
-    /// An update put off with "Später" stays in reach (GEL-270): a dot on
-    /// the avatar that its name explains, and an entry above "Instanz
-    /// wechseln …" that installs as the notice's button does, or opens
-    /// the release page in the browser.
+    /// GEL-909: a loaded update has a row over the panel and an entry in
+    /// the menu; with the list folded a dot on the avatar (GEL-270).
     #[test]
-    fn a_waiting_update_has_its_entry_and_dot() {
+    fn a_waiting_update_has_its_row_and_entry() {
         use crate::app::testkit::HOME;
         use crate::platform::update::{
             Manager, Notice, Offer, Phase, SetupAsk, SetupView, release_page, show_setup, take_ask,
@@ -2560,31 +1950,38 @@ mod tests {
         };
         let named =
             |h: &App<'_>| account_button(h, "Lena").and_then(|n| n.accesskit_node().label());
+        let entry = "Neu starten für 0.99.0";
+        let top = |h: &App<'_>| account_button(h, "Lena").expect("the account").rect().top();
         show_setup(&harness.ctx, Some(waiting(Offer::Restart, Phase::Offer)));
-        wait_for(&mut harness, "the dot's name", |h| {
-            named(h).as_deref() == Some("Lena, Update bereit")
-        });
-        open_menu(&mut harness);
-        assert_eq!(
-            entries(&harness),
-            [
-                "Profil bearbeiten",
-                "Tastenkürzel",
-                "Update installieren (0.99.0)",
-                "Konto hinzufügen",
-                "Instanz wechseln …",
-                "Abmelden"
-            ]
-        );
-        click_role(&mut harness, Role::MenuItem, "Update installieren (0.99.0)");
+        wait_for(&mut harness, "the account", |h| named(h).is_some());
+        assert!(harness.query_by_label(entry).is_none(), "still loading");
+        show_setup(&harness.ctx, Some(waiting(Offer::Restart, Phase::Ready)));
+        wait_for_label(&mut harness, entry);
+        crate::app::testkit::wait_until_idle(&mut harness);
+        let row = harness.get_by_role_and_label(Role::Button, entry).rect();
+        assert!(row.bottom() <= top(&harness), "{row:?}");
+        assert_eq!(named(&harness).as_deref(), Some("Lena"));
+        click_role(&mut harness, Role::Button, entry);
         harness.run_steps(3);
         assert_eq!(take_ask(&harness.ctx), Some(SetupAsk::Install));
+        open_menu(&mut harness);
+        assert_eq!(entries(&harness)[1], entry);
+        click_role(&mut harness, Role::MenuItem, entry);
+        harness.run_steps(3);
+        assert_eq!(take_ask(&harness.ctx), Some(SetupAsk::Install));
+        // With the list folded the dot says it, by the avatar's name.
+        harness.set_size(egui::vec2(480.0, 360.0));
+        wait_for(&mut harness, "the dot's name", |h| {
+            named(h).as_deref() == Some("Lena, Neu starten für 0.99.0")
+        });
+        harness.set_size(egui::vec2(1280.0, 720.0));
+        crate::app::testkit::wait_until_idle(&mut harness);
 
         // From the release page: in the browser, and it says so.
         show_setup(&harness.ctx, Some(waiting(Offer::Download, Phase::Offer)));
         let opened = crate::platform::open_testing::Recording::start();
         open_menu(&mut harness);
-        let entry = "Update herunterladen (0.99.0)";
+        let entry = "Version 0.99.0 laden";
         let description = harness
             .get_by_role_and_label(Role::MenuItem, entry)
             .accesskit_node()
@@ -2608,67 +2005,60 @@ mod tests {
                 named(h).as_deref() == Some("Lena")
             });
             open_menu(&mut harness);
-            assert_eq!(
-                entries(&harness),
-                [
-                    "Profil bearbeiten",
-                    "Tastenkürzel",
-                    "Konto hinzufügen",
-                    "Instanz wechseln …",
-                    "Abmelden"
-                ]
-            );
+            assert_eq!(entries(&harness)[1], "Anwesenheit");
             harness.key_press(egui::Key::Escape);
             harness.run_steps(3);
         }
     }
 
-    /// `/operator/{page}`: operators get the hand-off card, which opens the
-    /// same page in the browser; anyone else meets "not found".
+    /// `/operator/{page}`: for operators the same page opens in the browser
+    /// at once, and the app shows its start; anyone else meets "not found".
     #[test]
     fn betrieb_in_the_app_hands_off_to_the_browser() {
         let _config = TempConfig::new("route-operator");
         let api = operator_api(true);
-        let mut harness = launcher(&api, "/operator/reports");
         let opened = crate::platform::open_testing::Recording::start();
-        wait_for_label(&mut harness, "Im Browser öffnen");
-        click_role(&mut harness, Role::Button, "Im Browser öffnen");
+        let mut harness = launcher(&api, "/operator/reports");
         wait_for(&mut harness, "the browser", |_| !opened.opened().is_empty());
         assert_eq!(
             opened.opened(),
             [format!("{}/operator/reports", api.origin)]
         );
+        crate::app::testkit::wait_until(&mut harness, "a page of the app", |h| {
+            let app = h.state_mut().app().expect("the app");
+            !app.nav().location().path.starts_with("/operator")
+        });
 
         let api = operator_api(false);
         let mut harness = launcher(&api, "/operator");
         wait_for_label(&mut harness, "Zur Startseite");
-        assert!(harness.query_by_label("Im Browser öffnen").is_none());
+        assert_eq!(opened.opened().len(), 1);
     }
 
     /// The area's old address (GEL-257), from an operator mail already
-    /// sent, becomes the new one in place, keeping its query and fragment;
-    /// anyone but an operator meets "not found" there, as before.
+    /// sent, opens the new one in the browser; anyone but an operator meets
+    /// "not found" there, as before.
     #[test]
     fn an_old_operator_address_forwards() {
         let _config = TempConfig::new("route-operator-old");
         let api = operator_api(true);
-        let mut harness = launcher(&api, "/betrieb/konten?q=lena#x");
-        wait_for_label(&mut harness, "Im Browser öffnen");
-        crate::app::testkit::wait_until(&mut harness, "the new address", |h| {
-            h.state_mut()
-                .app()
-                .is_some_and(|app| app.nav().location().path == "/operator/accounts")
+        let opened = crate::platform::open_testing::Recording::start();
+        let mut harness = launcher(&api, "/betrieb/konten");
+        wait_for(&mut harness, "the browser", |_| !opened.opened().is_empty());
+        assert_eq!(
+            opened.opened(),
+            [format!("{}/operator/accounts", api.origin)]
+        );
+        crate::app::testkit::wait_until(&mut harness, "a page of the app", |h| {
+            let app = h.state_mut().app().expect("the app");
+            !app.nav().location().path.starts_with("/operator")
         });
-        let app = harness.state_mut().app().unwrap();
-        let location = app.nav().location();
-        assert_eq!(location.href(), "/operator/accounts?q=lena");
-        assert_eq!(location.fragment, "x");
-        assert!(!app.nav().can_go_back());
+        assert!(!harness.state_mut().app().unwrap().nav().can_go_back());
 
         let api = operator_api(false);
         let mut harness = launcher(&api, "/betrieb/meldungen");
         wait_for_label(&mut harness, "Zur Startseite");
-        assert!(harness.query_by_label("Im Browser öffnen").is_none());
+        assert_eq!(opened.opened().len(), 1);
         let path = harness
             .state_mut()
             .app()

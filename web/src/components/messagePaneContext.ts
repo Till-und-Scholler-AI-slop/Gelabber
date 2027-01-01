@@ -1,6 +1,7 @@
 // Contexts and handles MessagePane shares with its rows and composer.
 
 import { createContext } from "react";
+import type { NameMenuOf } from "./ConversationName.tsx";
 import type { AvatarFrameFields } from "../auth/types.ts";
 import type { Mark } from "../bookmarks/api.ts";
 import { type SendAttempt } from "../messages/pending.ts";
@@ -86,8 +87,5 @@ export const AttemptActionsContext = createContext<AttemptActions | null>(null);
 
 export type ComposerHandle = { takeBack: (attempt: SendAttempt) => void };
 
-/** Shows or closes what the conversation shared (GEL-148); none outside a
- * pane's header. */
-export const ToggleDetails = createContext<
-  ((opener: HTMLElement) => void) | null
->(null);
+/** The menu a conversation's name opens; none outside a pane's header. */
+export const NameMenu = createContext<NameMenuOf | null>(null);

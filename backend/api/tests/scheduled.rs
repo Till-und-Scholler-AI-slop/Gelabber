@@ -1,6 +1,6 @@
 //! Scheduled messages (GEL-96). The worker is off: each test moves a
 //! message's time into the past and runs a pass by hand.
-use crate::common;
+use crate::common::{self, create_server, history, join, person, text_channel_id};
 
 use axum::http::{Method, StatusCode};
 use base64::Engine;
@@ -14,23 +14,11 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-const PASSWORD: &str = "test-pass-123";
-
 fn quiet(mut state: AppState) -> AppState {
     state.workers.scheduled_messages = None;
     state.workers.storage_cleanup = None;
     state.limits.api_per_min = 0;
     state
-}
-
-async fn person(state: &AppState, name: &str) -> Client {
-    let mut client = Client::from_state(state.clone());
-    client.bootstrap().await;
-    let res = client
-        .register(&format!("{name}@example.test"), PASSWORD, name)
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
 }
 
 /// Ada's server with its text channel, and Bob, who joined it.
@@ -46,36 +34,10 @@ async fn world(state: AppState) -> World {
     let state = quiet(state);
     let mut ada = person(&state, "ada").await;
     let mut bob = person(&state, "bob").await;
-    let res = ada
-        .send(
-            Method::POST,
-            "/api/servers",
-            Some(json!({"name": "Werkstatt"})),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let server = res.body["id"].as_str().unwrap().to_owned();
-    let channel = res.body["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["kind"] == "text")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let invite = ada
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    let code = invite.body["code"].as_str().unwrap();
-    let res = bob
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let res = create_server(&mut ada, "Werkstatt").await;
+    let server = res["id"].as_str().unwrap().to_owned();
+    let channel = text_channel_id(&res);
+    join(&mut ada, &mut bob, &server).await;
     World {
         state,
         ada,
@@ -109,18 +71,6 @@ async fn listed(client: &mut Client) -> Vec<Value> {
     let res = client.send(Method::GET, "/api/me/scheduled", None).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     assert_eq!(res.body["max"], MAX);
-    res.body["messages"].as_array().unwrap().clone()
-}
-
-async fn history(client: &mut Client, channel: &str) -> Vec<Value> {
-    let res = client
-        .send(
-            Method::GET,
-            &format!("/api/channels/{channel}/messages"),
-            None,
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     res.body["messages"].as_array().unwrap().clone()
 }
 
@@ -169,7 +119,7 @@ async fn schedule_file(client: &mut Client, channel: &str, file: &str) -> Value 
     res.body
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_message_waits_for_its_time_and_then_goes_out_as_the_author(pool: PgPool) {
     let mut w = world(common::state(pool)).await;
     let bob_id = w.bob.user_id().to_owned();
@@ -203,7 +153,7 @@ async fn a_message_waits_for_its_time_and_then_goes_out_as_the_author(pool: PgPo
     assert_eq!(history(&mut w.bob, &w.channel).await.len(), 1);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn messages_for_the_same_time_keep_their_order(pool: PgPool) {
     let mut w = world(common::state(pool)).await;
     for text in ["eins", "zwei", "drei"] {
@@ -218,7 +168,7 @@ async fn messages_for_the_same_time_keep_their_order(pool: PgPool) {
     assert_eq!(texts, ["eins", "zwei", "drei"]);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn send_now_and_the_worker_send_it_once(pool: PgPool) {
     let mut w = world(common::state(pool)).await;
     let entry = schedule(&mut w.ada, &w.channel, "Jetzt doch").await;
@@ -237,7 +187,7 @@ async fn send_now_and_the_worker_send_it_once(pool: PgPool) {
     assert_eq!(again.status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn text_and_time_change_and_only_for_the_author(pool: PgPool) {
     let mut w = world(common::state(pool)).await;
     let entry = schedule(&mut w.ada, &w.channel, "Alt").await;
@@ -291,7 +241,7 @@ async fn text_and_time_change_and_only_for_the_author(pool: PgPool) {
     assert_eq!(res.status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_time_and_the_number_of_messages_are_limited(pool: PgPool) {
     let mut w = world(common::state(pool)).await;
     for (send_at, code) in [
@@ -317,7 +267,7 @@ async fn the_time_and_the_number_of_messages_are_limited(pool: PgPool) {
     assert_eq!(post(&mut w.bob, body).await.status, StatusCode::CREATED);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn what_cannot_be_sent_now_is_not_scheduled(pool: PgPool) {
     let mut w = world(common::state(pool)).await;
     let mut stranger = person(&w.state, "cleo").await;
@@ -338,7 +288,7 @@ async fn what_cannot_be_sent_now_is_not_scheduled(pool: PgPool) {
 
 /// Kicked, the message stays in the author's list with the reason and the
 /// names the channel had; back in the server, a new time sends it.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn without_access_it_fails_with_the_reason_and_a_new_time_revives_it(pool: PgPool) {
     let mut w = world(common::state(pool)).await;
     let entry = schedule(&mut w.bob, &w.channel, "Bin noch da?").await;
@@ -394,7 +344,7 @@ async fn without_access_it_fails_with_the_reason_and_a_new_time_revives_it(pool:
 }
 
 /// Rules nobody accepted in time (GEL-160) fail it like a timeout does.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn unaccepted_rules_fail_it_with_the_reason(pool: PgPool) {
     let mut w = world(common::state(pool)).await;
     schedule(&mut w.bob, &w.channel, "Guten Morgen").await;
@@ -415,7 +365,7 @@ async fn unaccepted_rules_fail_it_with_the_reason(pool: PgPool) {
     assert!(history(&mut w.ada, &w.channel).await.is_empty());
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_deleted_channel_leaves_the_text_to_its_author(pool: PgPool) {
     let mut w = world(common::state(pool)).await;
     let entry = schedule(&mut w.bob, &w.channel, "Nicht verlieren").await;
@@ -435,7 +385,7 @@ async fn a_deleted_channel_leaves_the_text_to_its_author(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn blocking_the_peer_or_leaving_the_account_fails_the_message(pool: PgPool) {
     let mut w = world(common::state(pool)).await;
     let bob_id = w.bob.user_id().to_owned();
@@ -471,7 +421,7 @@ async fn blocking_the_peer_or_leaving_the_account_fails_the_message(pool: PgPool
 }
 
 /// A server that was down sends what it missed for a day.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_missed_message_goes_out_late_for_a_day_and_fails_after(pool: PgPool) {
     let mut w = world(common::state(pool)).await;
     schedule(&mut w.ada, &w.channel, "Spät").await;
@@ -486,7 +436,7 @@ async fn a_missed_message_goes_out_late_for_a_day_and_fails_after(pool: PgPool) 
     assert_eq!(history(&mut w.ada, &w.channel).await.len(), 1);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn past_the_message_limit_it_waits_instead_of_failing(pool: PgPool) {
     let mut state = common::state(pool);
     state.limits.msg_per_min = 1;
@@ -519,7 +469,7 @@ async fn expire_uploads(state: &AppState) {
 }
 
 /// GEL-112: a file scheduled as a spoiler is listed and sent as one.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_spoiler_waits_and_goes_out_as_one(pool: PgPool) {
     let mut w = world(common::state(pool)).await;
     let file = uploaded(&mut w.ada, &w.channel).await;
@@ -540,7 +490,7 @@ async fn a_spoiler_waits_and_goes_out_as_one(pool: PgPool) {
     assert_eq!(sent[0]["attachments"][0]["spoiler"], true, "{}", sent[0]);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn files_wait_with_the_message_and_go_out_with_it(pool: PgPool) {
     let mut w = world(common::state(pool)).await;
     let file = uploaded(&mut w.ada, &w.channel).await;
@@ -572,7 +522,7 @@ async fn files_wait_with_the_message_and_go_out_with_it(pool: PgPool) {
     assert_eq!(status, StatusCode::OK);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_deleted_or_long_failed_message_takes_its_files_along(pool: PgPool) {
     let mut w = world(common::state(pool)).await;
     let deleted = uploaded(&mut w.ada, &w.channel).await;
@@ -603,7 +553,7 @@ async fn a_deleted_or_long_failed_message_takes_its_files_along(pool: PgPool) {
 }
 
 /// Every device of the account hears of a change, also one the worker made.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_accounts_sockets_hear_of_changes(pool: PgPool) {
     use common::ws::{connect, registered, until};
     let state = quiet(common::ws_state(pool));
@@ -619,7 +569,7 @@ async fn the_accounts_sockets_hear_of_changes(pool: PgPool) {
 
 /// GEL-309: it waits with its length and waveform, takes no text while it
 /// does, and goes out as the voice message it is.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_voice_message_can_wait_and_still_takes_no_text(pool: PgPool) {
     let mut w = world(common::state(pool)).await;
     let voice = json!({"duration_ms": 42_000, "waveform": STANDARD.encode([128u8; 100])});

@@ -11,6 +11,7 @@
 // compiler. By hand, in desktop/native:
 //   c++ -std=c++20 -O2 -I src -o strong_test tests/strong_filter_test.cc && ./strong_test
 #include "strong_filter.h"
+#include "expect.h"
 
 #include <atomic>
 #include <chrono>
@@ -29,16 +30,6 @@ namespace
 	constexpr int kRate   = StrongFilter::kRate;
 	constexpr int kBlock  = StrongFilter::kBlockFrames;
 	constexpr float kFull = 32768.0f;
-
-	int failures = 0;
-
-	void Expect(bool holds, const std::string& what)
-	{
-		if (holds)
-			return;
-		std::printf("FAILED: %s\n", what.c_str());
-		++failures;
-	}
 
 	// What the fake filter was asked to do; any thread.
 	struct Fake

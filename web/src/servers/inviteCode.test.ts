@@ -48,7 +48,7 @@ describe("invite input", () => {
       },
     });
     expect(inviteInputMessage({ error: "foreign", invite: null })).toBe(
-      "Dieser Link gehört zu einem anderen Gelabber-Server.",
+      "Dieser Link gehört zu einer anderen Adresse.",
     );
   });
 
@@ -117,6 +117,18 @@ describe("invite expiry", () => {
     expect(inviteExpiry(at(10_000), now)).toBe("läuft in 1 Minute ab");
   });
 
+  // GEL-817: the day by the calendar, not by 24 hours.
+  it("names the day the link ends on", () => {
+    const day = (date: number, hour: number) => new Date(2026, 9, date, hour);
+    const ends = (from: Date, to: Date) =>
+      inviteExpiry(to.toISOString(), from.getTime());
+    // Monday 22:00 to Wednesday 08:00, then to Tuesday 23:00.
+    expect(ends(day(19, 22), day(21, 8))).toBe("läuft übermorgen ab");
+    expect(ends(day(19, 22), day(20, 23))).toBe("läuft morgen ab");
+    // Monday 01:00 to Tuesday 14:00.
+    expect(ends(day(19, 1), day(20, 14))).toBe("läuft morgen ab");
+  });
+
   it("has nothing to say about links without an end", () => {
     expect(inviteExpiry(null, now)).toBeNull();
     expect(inviteExpiry(at(-1), now)).toBe("abgelaufen");
@@ -131,7 +143,7 @@ describe("invite input and expiry in English", () => {
   it("says what is wrong and when a link runs out", () => {
     setLocale("en", { persist: false });
     expect(inviteInputMessage({ error: "foreign", invite: null })).toBe(
-      "This link belongs to another Gelabber server.",
+      "This link belongs to another address.",
     );
     expect(inviteExpiry(at(86_400_000), now)).toBe("expires tomorrow");
     expect(inviteExpiry(at(3 * 3_600_000), now)).toBe("expires in 3 hours");

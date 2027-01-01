@@ -1,20 +1,20 @@
-//! "Gerade aktiv" (GEL-241, web/src/friends/ActiveCalls.tsx): the running
-//! calls of all the user's servers on the friends page, each with the way
-//! in. Nothing without one. Rows keep their places while the pointer or the
-//! focus is on the list.
+//! The running calls of all the user's servers on the friends page
+//! (GEL-241), each with the way in. Rows keep their places while the pointer
+//! or the focus is on the list.
 
 use egui::{Id, Rect, Sense, Ui, Vec2, pos2, vec2};
 use gelabber_client::store::{ActiveRow, fresh_rows, held_rows};
 use gelabber_i18n::{friends as t, servers};
+use uuid::Uuid;
 
 use super::common::{self, line, paint_mid};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::screens::voice::entry::{self, Entry};
 use crate::screens::voice::session;
-use crate::text::{self, Block, TextStyle};
+use crate::text::{self, Block};
 use crate::theme::{Theme, corner};
-use crate::widgets::{Button, hairline_h};
+use crate::widgets::Button;
 
 const ROW: f32 = 56.0;
 /// Rows shown before "Alle anzeigen" (`ACTIVE_CALLS_MAX`).
@@ -37,67 +37,88 @@ struct List {
     all: bool,
 }
 
-pub fn show(ui: &mut Ui, app: &mut AppCtx, width: f32) {
-    app.client.load_calls(None);
-    let id = Id::unique("active-calls");
-    let mut list = ui.data(|d| d.get_temp::<List>(id)).unwrap_or_default();
-    let pass = ui.ctx().cumulative_pass_nr();
-    if pass > list.pass + 1 {
-        list = List::default();
-    }
-    list.pass = pass;
+fn list_id() -> Id {
+    Id::unique("active-calls")
+}
 
-    let joined = app.call.with_state(session::joined);
-    let calls = app.client.with_state(|s| s.active_calls(joined));
-    list.rows = if list.held {
-        held_rows(std::mem::take(&mut list.rows), calls)
-    } else {
-        fresh_rows(calls)
-    };
-    if list.rows.is_empty() {
-        ui.data_mut(|d| d.remove_temp::<List>(id));
-        return;
-    }
+/// The calls of one pass.
+#[derive(Default)]
+pub struct Rooms {
+    list: List,
+}
 
-    super::friends::section_title(ui, t::active_title());
-    let shown = if list.all { list.rows.len() } else { SHOWN };
-    let top = ui.cursor().min;
-    let mut focus = false;
-    let mut go: Option<ActiveRow> = None;
-    for row in list.rows.iter().take(shown) {
-        let button = row_ui(ui, app, row, width);
-        focus |= button.has_focus();
-        if button.clicked() {
-            go = Some(row.clone());
+impl Rooms {
+    /// The calls now, without those in `elsewhere`, which the page shows by
+    /// their people.
+    pub fn read(ui: &Ui, app: &AppCtx, elsewhere: &[(Uuid, Uuid)]) -> Self {
+        let id = list_id();
+        let mut list = ui.data(|d| d.get_temp::<List>(id)).unwrap_or_default();
+        let pass = ui.ctx().cumulative_pass_nr();
+        if pass > list.pass + 1 {
+            list = List::default();
         }
-    }
-    let area = Rect::from_min_max(top, pos2(top.x + width, ui.cursor().min.y));
-    let held = focus || ui.rect_contains_pointer(area);
-    if held != list.held {
-        list.held = held;
-        ui.ctx().request_repaint();
-    }
-    if list.rows.len() > SHOWN {
-        ui.add_space(8.0);
-        let label = if list.all {
-            t::active_fewer()
+        list.pass = pass;
+        let joined = app.call.with_state(session::joined);
+        let mut calls = app.client.with_state(|s| s.active_calls(joined));
+        calls.retain(|call| !elsewhere.contains(&(call.server, call.channel)));
+        list.rows = if list.held {
+            held_rows(std::mem::take(&mut list.rows), calls)
         } else {
-            t::active_all()
+            fresh_rows(calls)
         };
-        if ui.add(Button::new(label).small().ghost()).clicked() {
-            list.all = !list.all;
+        if list.rows.is_empty() {
+            ui.data_mut(|d| d.remove_temp::<List>(id));
         }
+        Self { list }
     }
-    ui.add_space(20.0);
-    ui.data_mut(|d| d.insert_temp(id, list));
 
-    if let Some(ActiveRow { call, ended }) = go {
-        let way = if ended {
-            Entry::Open
-        } else {
-            entry::entry(app, call.server, call.channel, &call.watch).0
-        };
-        entry::enter(ui.ctx(), app, way, call.server, call.channel, &call.watch);
+    pub fn is_empty(&self) -> bool {
+        self.list.rows.is_empty()
+    }
+
+    pub fn show(&self, ui: &mut Ui, app: &mut AppCtx, width: f32) {
+        if self.is_empty() {
+            return;
+        }
+        let mut list = self.list.clone();
+        let shown = if list.all { list.rows.len() } else { SHOWN };
+        let top = ui.cursor().min;
+        let mut focus = false;
+        let mut go: Option<ActiveRow> = None;
+        for row in list.rows.iter().take(shown) {
+            let button = row_ui(ui, app, row, width);
+            focus |= button.has_focus();
+            if button.clicked() {
+                go = Some(row.clone());
+            }
+        }
+        let area = Rect::from_min_max(top, pos2(top.x + width, ui.cursor().min.y));
+        let held = focus || ui.rect_contains_pointer(area);
+        if held != list.held {
+            list.held = held;
+            ui.ctx().request_repaint();
+        }
+        if list.rows.len() > SHOWN {
+            ui.add_space(8.0);
+            let label = if list.all {
+                t::active_fewer()
+            } else {
+                t::active_all()
+            };
+            if ui.add(Button::new(label).small().ghost()).clicked() {
+                list.all = !list.all;
+            }
+        }
+        ui.data_mut(|d| d.insert_temp(list_id(), list));
+
+        if let Some(ActiveRow { call, ended }) = go {
+            let way = if ended {
+                Entry::Open
+            } else {
+                entry::entry(app, call.server, call.channel, &call.watch).0
+            };
+            entry::enter(ui.ctx(), app, way, call.server, call.channel, &call.watch);
+        }
     }
 }
 
@@ -163,7 +184,7 @@ fn row_ui(ui: &mut Ui, app: &AppCtx, row: &ActiveRow, width: f32) -> egui::Respo
             ui,
             // i18n-ok: as on the web, the same in every language.
             "LIVE",
-            TextStyle::new(10.0, 700.0, 1.0).tracking(0.04),
+            text::CAPS,
             c.on_live,
         )
     });
@@ -181,7 +202,7 @@ fn row_ui(ui: &mut Ui, app: &AppCtx, row: &ActiveRow, width: f32) -> egui::Respo
             pos2(left + name.width() + 8.0, mid - 18.0),
             vec2(badge.width() + 12.0, 18.0),
         );
-        painter.rect_filled(tag, corner(4.0), c.live);
+        painter.rect_filled(tag, corner(theme.radius.xs), c.live);
         paint_mid(&painter, badge, tag.left() + 6.0, tag.center().y);
     }
     let count = if *ended {
@@ -189,7 +210,7 @@ fn row_ui(ui: &mut Ui, app: &AppCtx, row: &ActiveRow, width: f32) -> egui::Respo
     } else {
         servers::overview_call_people(call.count as u64)
     };
-    let under = format!("{} · {count}", call.server_name);
+    let under = format!("{}, {count}", call.server_name);
     let detail = line(ui, &under, text::META, c.muted, right - left);
     paint_mid(&painter, &detail, left, mid + 10.0);
     for (part, text, y) in [("name", &call.channel_name, -19.0), ("under", &under, 1.0)] {
@@ -197,7 +218,6 @@ fn row_ui(ui: &mut Ui, app: &AppCtx, row: &ActiveRow, width: f32) -> egui::Respo
         let read = ui.interact(at, id.with(part), Sense::hover());
         crate::widgets::announce(&read, egui::Role::Label, text);
     }
-    hairline_h(&painter, &theme, rect.x_range(), rect.bottom() - 0.5);
     // Its own id: the focus stays on it as rows come and go.
     ui.push_id(id, |ui| ui.put(at, button)).inner
 }
@@ -212,8 +232,8 @@ mod tests {
     use uuid::Uuid;
 
     use crate::app::testkit::{
-        FakeApi, HOME, LENA, Reply, click_role, launcher, wait_for, wait_for_path, wait_until_idle,
-        workspace,
+        FakeApi, HOME, LENA, Reply, add_members, click_role, launcher, wait_for, wait_for_path,
+        wait_until_idle, workspace,
     };
     use crate::platform::paths::testing::TempConfig;
     use crate::screens::shell::overlays;
@@ -227,6 +247,7 @@ mod tests {
     const GARTEN: &str = "00000000-0000-4000-8000-0000000000e2";
     const JONAS: &str = "00000000-0000-4000-8000-00000000007c";
     const MIRA: &str = "00000000-0000-4000-8000-00000000007d";
+    const KIRA: &str = "00000000-0000-4000-8000-00000000007e";
     const DM: &str = "00000000-0000-4000-8000-0000000000f1";
 
     type H = Harness<'static, Launcher>;
@@ -235,7 +256,7 @@ mod tests {
         text.parse().expect("an id")
     }
 
-    /// Two servers with Lena, Jonas and Mira; Mira is a friend, and Jonas
+    /// Two servers with Lena, Jonas, Mira and Kira; Mira is a friend, and Jonas
     /// wrote a direct message. Into Spieleabend Lena may join with
     /// `may_join`.
     fn two_servers(may_join: bool) -> FakeApi {
@@ -256,14 +277,10 @@ mod tests {
                     if p == format!("/servers/{HOME}") || p == format!("/servers/{EVENING}") =>
                 {
                     let mut detail = workspace(method, &format!("/servers/{HOME}"))?.body;
-                    for (id, name) in [(JONAS, "Jonas"), (MIRA, "Mira")] {
-                        let mut member = detail["members"][0].clone();
-                        member["user_id"] = json!(id);
-                        member["name"] = json!(name);
-                        member["username"] = json!(name.to_lowercase());
-                        member["role"] = json!("member");
-                        detail["members"].as_array_mut()?.push(member);
-                    }
+                    add_members(
+                        &mut detail,
+                        [(JONAS, "Jonas"), (MIRA, "Mira"), (KIRA, "Kira")],
+                    );
                     if p.ends_with(EVENING) {
                         as_evening(&mut detail, may_join);
                         let voice = detail["channels"][1].clone();
@@ -321,7 +338,7 @@ mod tests {
     fn open(api: &FakeApi) -> (H, Call) {
         let mut h = launcher(api, "/d/friends");
         wait_for(&mut h, "the friends and both servers' calls", |h| {
-            h.query_by_label("Entfernen").is_some()
+            h.query_by_label("@mira").is_some()
                 && api.gateway.subscribed(HOME, None)
                 && api.gateway.subscribed(EVENING, None)
         });
@@ -338,7 +355,8 @@ mod tests {
         "Hierher wechseln",
     ];
 
-    /// The rows from the top: their channel and their button.
+    /// The rows from the top: their channel and their button. A friend's row
+    /// names the channel after its server.
     fn rows(h: &Harness<'_, Launcher>) -> Vec<(String, String)> {
         let mut buttons: Vec<(f32, &str)> = WAYS_IN
             .iter()
@@ -354,8 +372,17 @@ mod tests {
                 let channel = ["Wohnzimmer", "Kino", "Garten"]
                     .into_iter()
                     .find(|name| {
-                        h.query_all_by_role_and_label(Role::Label, name)
-                            .any(|n| (n.rect().center().y - y).abs() < 28.0)
+                        let friend = |server: &str| format!("{server}, {name}");
+                        [
+                            (*name).to_owned(),
+                            friend("Wohnzimmer"),
+                            friend("Spieleabend"),
+                        ]
+                        .iter()
+                        .any(|said| {
+                            h.query_all_by_role_and_label(Role::Label, said)
+                                .any(|n| (n.rect().center().y - y).abs() < 28.0)
+                        })
                     })
                     .unwrap_or("?");
                 (channel.to_owned(), word.to_owned())
@@ -376,18 +403,19 @@ mod tests {
         let _config = TempConfig::new("active-calls-list");
         let api = two_servers(true);
         let (mut h, call) = open(&api);
-        assert!(h.query_by_label("Gerade aktiv").is_none());
+        assert!(h.query_by_label("Im Anruf").is_none());
         seated(&api, HOME, &[(JONAS, LOUNGE, false)]);
         seated(&api, EVENING, &[(MIRA, KINO, true), (JONAS, KINO, false)]);
         wait_for_rows(
             &mut h,
             &[("Kino", "Zuschauen"), ("Wohnzimmer", "Beitreten")],
         );
-        h.get_by_label("Gerade aktiv");
-        h.get_by_label("Spieleabend · 2 Personen");
-        h.get_by_label("Wohnzimmer · 1 Person");
+        // The buttons come before the server's details with its names.
+        for shown in ["Im Anruf", "Spieleabend, Kino", "Wohnzimmer, 1 Person"] {
+            wait_for(&mut h, shown, |h| h.query_by_label(shown).is_some());
+        }
         let jonas = h.query_all_by_role_and_label(Role::Label, "Jonas").count();
-        assert_eq!(jonas, 2, "among the people of both calls");
+        assert_eq!(jonas, 1, "Mira's row stands for her call");
 
         click_role(&mut h, Role::Button, "Beitreten");
         wait_for_path(&mut h, &format!("/s/{HOME}/c/{LOUNGE}"));
@@ -403,7 +431,7 @@ mod tests {
         seated(&api, HOME, &[]);
         seated(&api, EVENING, &[]);
         wait_for(&mut h, "no call", |h| {
-            h.query_by_label("Entfernen").is_some() && h.query_by_label("Gerade aktiv").is_none()
+            h.query_by_label("@mira").is_some() && h.query_by_label("Im Anruf").is_none()
         });
     }
 
@@ -431,17 +459,17 @@ mod tests {
         let _config = TempConfig::new("active-calls-held");
         let api = two_servers(true);
         let (mut h, _call) = open(&api);
-        seated(&api, HOME, &[(JONAS, LOUNGE, false), (MIRA, LOUNGE, false)]);
+        seated(&api, HOME, &[(JONAS, LOUNGE, false), (KIRA, LOUNGE, false)]);
         seated(&api, EVENING, &[(JONAS, GARTEN, false)]);
         wait_for_rows(
             &mut h,
             &[("Wohnzimmer", "Beitreten"), ("Garten", "Beitreten")],
         );
-        let first = h.get_by_label("Wohnzimmer · 2 Personen").rect().center();
+        let first = h.get_by_label("Wohnzimmer, 2 Personen").rect().center();
         h.hover_at(first);
         h.run_steps(3);
         seated(&api, HOME, &[]);
-        seated(&api, EVENING, &[(JONAS, GARTEN, false), (MIRA, KINO, true)]);
+        seated(&api, EVENING, &[(JONAS, GARTEN, false), (KIRA, KINO, true)]);
         wait_for_rows(
             &mut h,
             &[
@@ -450,7 +478,7 @@ mod tests {
                 ("Kino", "Zuschauen"),
             ],
         );
-        h.get_by_label("Wohnzimmer · Beendet");
+        h.get_by_label("Wohnzimmer, Beendet");
         h.hover_at(egui::pos2(4.0, 4.0));
         wait_for_rows(&mut h, &[("Kino", "Zuschauen"), ("Garten", "Beitreten")]);
     }
@@ -462,8 +490,7 @@ mod tests {
         let (mut h, _call) = open(&api);
         seated(&api, HOME, &[(MIRA, LOUNGE, false)]);
         wait_for(&mut h, "where Mira is", |h| {
-            h.query_by_label("@mira · Online · In Wohnzimmer · Wohnzimmer")
-                .is_some()
+            h.query_by_label("Wohnzimmer, Wohnzimmer").is_some()
         });
     }
 
@@ -476,24 +503,24 @@ mod tests {
         let (mut h, call) = open(&api);
         seated(&api, HOME, &[(JONAS, LOUNGE, false)]);
         overlays::open_user(&h.ctx.clone(), id(JONAS));
-        let place = "In Wohnzimmer · Wohnzimmer";
+        let place = "In Wohnzimmer";
         wait_for(&mut h, place, |h| {
             h.query_by_role_and_label(Role::Link, place).is_some()
         });
         seated(&api, EVENING, &[(JONAS, KINO, true)]);
-        let place = "Live in Kino · Spieleabend";
+        let place = "Live in Kino";
         wait_for(&mut h, place, |h| {
             h.query_by_role_and_label(Role::Link, place).is_some()
         });
         seated(&api, EVENING, &[]);
-        let place = "In Wohnzimmer · Wohnzimmer";
+        let place = "In Wohnzimmer";
         wait_for(&mut h, place, |h| {
             h.query_by_role_and_label(Role::Link, place).is_some()
         });
         wait_until_idle(&mut h);
         let link = h.get_by_role_and_label(Role::Link, place).rect();
         let button = h
-            .query_all_by_role_and_label(Role::Button, "Beitreten")
+            .query_all_by_role_and_label(Role::Button, "Dazukommen")
             .map(|n| n.rect())
             .find(|r| (r.center().y - link.center().y).abs() < 2.0)
             .expect("beside the channel");

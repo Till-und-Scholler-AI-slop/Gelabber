@@ -66,7 +66,7 @@ impl SendDialog {
             chat::forward_empty(query)
         };
         let mut picked = None;
-        let output = Modal::new("send-theme", texts::send_title()).show(
+        let output = Modal::new("send-theme", texts::send_title()).search().show(
             ctx,
             |ui| {
                 picked = picker::show(
@@ -75,7 +75,7 @@ impl SendDialog {
                     "send-theme",
                     &mut self.picker,
                     chat::forward_search(),
-                    chat::forward_search_placeholder(),
+                    chat::forward_search(),
                     &rows,
                     &empty,
                     false,

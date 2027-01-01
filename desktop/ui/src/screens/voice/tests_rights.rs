@@ -7,13 +7,13 @@ use gelabber_call::{CallState, CallStatus};
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::app::testkit::{ALLGEMEIN, FakeApi, HOME, Reply, launcher, lena, wait_for, workspace};
+use crate::app::testkit::{ALLGEMEIN, FakeApi, HOME, launcher, servers_of, wait_for, workspace};
 use crate::platform::paths::testing::TempConfig;
 
 const WOHNZIMMER: &str = "00000000-0000-4000-8000-0000000000c2";
 const MUTE: &str = "Stummschalten";
 const CAMERA: &str = "Kamera";
-const MAY_NOT_SPEAK: &str = "Du darfst in diesem Server nicht sprechen.";
+const MAY_NOT_SPEAK: &str = "Du darfst auf diesem Server nicht sprechen.";
 
 /// In the Wohnzimmer's call, with `flags`: the microphone's control is
 /// locked or not, the camera's shown or not, and push-to-talk holds
@@ -33,12 +33,6 @@ fn the_call_follows_what_the_server_allows() {
         let case = format!("{flags:?}");
         let _config = TempConfig::new("voice-rights");
         let api = FakeApi::start(true, move |method, path, _| {
-            if (method, path) == ("GET", "/auth/session") {
-                return Some(Reply::json(json!({
-                    "user": lena(), "csrf_token": "csrf", "operator": false,
-                    "server_version": env!("CARGO_PKG_VERSION")
-                })));
-            }
             let mut reply = workspace(method, path)?;
             if let Some(list) = reply.body.get_mut("permissions") {
                 *list = json!(flags);
@@ -106,17 +100,8 @@ fn the_call_follows_who_speaks_in_the_channel() {
     let limited = Arc::new(AtomicBool::new(true));
     let list = limited.clone();
     let api = FakeApi::start(true, move |method, path, _| {
-        if (method, path) == ("GET", "/auth/session") {
-            return Some(Reply::json(json!({
-                "user": lena(), "csrf_token": "csrf", "operator": false,
-                "server_version": env!("CARGO_PKG_VERSION")
-            })));
-        }
         let mut reply = workspace(method, path)?;
-        let servers = match reply.body.as_array_mut() {
-            Some(list) => list.iter_mut().collect(),
-            None => vec![&mut reply.body],
-        };
+        let servers = servers_of(&mut reply);
         let limited = list.load(Ordering::SeqCst);
         for server in servers {
             server["role"] = json!("member");
@@ -192,11 +177,7 @@ fn the_afk_channel_locks_the_microphone_until_the_call_moves_on() {
     let _config = TempConfig::new("voice-afk");
     let api = FakeApi::start(true, move |method, path, _| {
         let mut reply = workspace(method, path)?;
-        let servers = match reply.body.as_array_mut() {
-            Some(list) => list.iter_mut().collect(),
-            None => vec![&mut reply.body],
-        };
-        for server in servers {
+        for server in servers_of(&mut reply) {
             server["afk_channel_id"] = json!(WOHNZIMMER);
             server["afk_timeout_s"] = json!(900);
             if let Some(channels) = server.get_mut("channels").and_then(|c| c.as_array_mut()) {
@@ -236,7 +217,10 @@ fn the_afk_channel_locks_the_microphone_until_the_call_moves_on() {
         locked(h, true).is_some() && locked(h, false).is_some()
     });
     let why = locked(&harness, true).unwrap().1;
-    assert_eq!(why.as_deref(), Some("Im AFK-Kanal kann niemand sprechen."));
+    assert_eq!(
+        why.as_deref(),
+        Some("Im Kanal für Abwesende kann niemand sprechen.")
+    );
     for toggled in [
         egui::accesskit::Toggled::False,
         egui::accesskit::Toggled::True,

@@ -9,8 +9,8 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 use crate::app::testkit::{
-    FakeApi, HOME, Reply, STAMMGAESTE, click, click_last, click_role, click_save, launcher, lena,
-    member_workspace, wait_for, wait_for_label, wait_until_idle, workspace,
+    FakeApi, HOME, Reply, STAMMGAESTE, account, click, click_last, click_role, click_save, gone,
+    launcher, lena, member_workspace, wait_for, wait_for_label, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 use crate::screens::auth::tests::{painted, wait_for_painted};
@@ -19,10 +19,9 @@ type Harness = egui_kittest::Harness<'static, crate::Launcher>;
 
 const TITLE: &str = "Regeln von Wohnzimmer";
 const NOTICE: &str = "Akzeptiere die Regeln, um mitzumachen.";
-const SHOW: &str = "Regeln ansehen";
 const ACCEPT: &str = "Akzeptieren";
-const ROLES: &str = "Rollen wählen";
-const REQUIRED: &str = "Mitglieder müssen die Regeln akzeptieren";
+const ROLES: &str = "Was interessiert dich?";
+const REQUIRED: &str = "Regeln müssen akzeptiert werden";
 const ASK_AGAIN: &str = "Alle erneut fragen";
 
 /// The server as the API holds it, and the changes sent to it.
@@ -102,10 +101,7 @@ fn api(user: Value, detail: Value) -> (FakeApi, Arc<Mutex<Held>>) {
                 Some(Reply::json(held.detail["rules"].clone()))
             }
             _ => match (method, path) {
-                ("GET", "/auth/session") => Some(Reply::json(json!({
-                    "user": user, "csrf_token": "csrf", "operator": false,
-                    "server_version": env!("CARGO_PKG_VERSION"),
-                }))),
+                ("GET", "/auth/session") => account(&user, method, path),
                 ("GET", "/servers") => Some(Reply::json(json!([held.detail]))),
                 _ => workspace(method, path),
             },
@@ -122,9 +118,12 @@ fn open(api: &FakeApi) -> Harness {
 
 /// The settings with "Regeln" in sight.
 fn settings(api: &FakeApi) -> Harness {
-    let mut h = launcher(api, &format!("/s/{HOME}/settings"));
-    h.set_size(egui::vec2(1280.0, 4000.0));
-    wait_for_label(&mut h, "Servername");
+    let mut h = launcher(api, &format!("/s/{HOME}/settings#server-settings-regeln"));
+    h.set_size(egui::vec2(1280.0, 2000.0));
+    wait_for(&mut h, "the page", |h| {
+        h.query_by_role_and_label(Role::MultilineTextInput, "Regeln")
+            .is_some()
+    });
     wait_until_idle(&mut h);
     h
 }
@@ -134,16 +133,12 @@ fn reload(h: &mut Harness) {
     client.refresh_server(HOME.parse().unwrap());
 }
 
-fn gone(h: &mut Harness, label: &'static str) {
-    wait_for(h, "it to go", |h| h.query_by_label(label).is_none());
-}
-
 fn menu(h: &mut Harness) {
     click_role(h, Role::DisclosureTriangle, "Wohnzimmer");
     wait_for_label(h, "Serverprofil bearbeiten");
 }
 
-fn field<'t>(h: &'t Harness) -> egui_kittest::Node<'t> {
+fn field<'t>(h: &'t egui_kittest::Harness<'_, crate::Launcher>) -> egui_kittest::Node<'t> {
     h.query_all_by_label("Regeln")
         .find(|n| n.accesskit_node().role() == Role::MultilineTextInput)
         .expect("the field")
@@ -176,8 +171,18 @@ fn a_new_member_accepts_the_rules_and_then_picks_roles() {
     assert!(h.query_by_label(NOTICE).is_none());
 }
 
-/// Closed, they stay closed while the notice asks and leads back to them;
-/// the roles wait.
+/// The top of the overview's first line.
+fn greeting(h: &Harness) -> f32 {
+    let shapes = &h.output().shapes;
+    let top = shapes.iter().find_map(|s| match &s.shape {
+        egui::Shape::Text(t) if t.galley.text().starts_with("Guten ") => Some(t.pos.y),
+        _ => None,
+    });
+    top.expect("the greeting")
+}
+
+/// Closed, they stay closed while the row over the page asks and leads back
+/// to them; the page starts under it, and the roles wait.
 #[test]
 fn whoever_closes_the_rules_can_accept_them_later() {
     let _config = TempConfig::new("rules-later");
@@ -192,7 +197,17 @@ fn whoever_closes_the_rules_can_accept_them_later() {
     assert!(h.query_by_label(TITLE).is_none(), "it stays closed");
     assert!(h.query_by_label(ROLES).is_none());
 
-    click(&mut h, SHOW);
+    let sentence = h.get_by_label(NOTICE).rect();
+    assert!(sentence.bottom() < greeting(&h), "it pushes the page down");
+    let painted = crate::app::testkit::painted_texts(&h);
+    let notices = painted.iter().filter(|(text, _)| text == NOTICE).count();
+    assert_eq!(notices, 1, "it is said once");
+    // The row's button; the room to join has one too.
+    crate::app::testkit::click_node(&mut h, "Regeln", |h| {
+        h.query_all_by_role_and_label(Role::Button, "Regeln")
+            .min_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
+            .map(crate::app::testkit::id_of)
+    });
     wait_for_label(&mut h, TITLE);
     click(&mut h, ACCEPT);
     gone(&mut h, NOTICE);
@@ -285,7 +300,7 @@ fn nothing_shows_without_rules() {
     assert!(h.query_by_label("Regeln").is_none());
     drop(h);
     let h = settings(&api);
-    assert!(h.query_all_by_label("Regeln").count() > 0);
+    field(&h);
     assert!(h.query_by_label(REQUIRED).is_none(), "no rules to accept");
 }
 
@@ -301,12 +316,15 @@ fn the_rules_are_written_in_the_settings() {
     click_save(&mut h);
     wait_until_idle(&mut h);
     assert!(held.lock().sent.is_empty(), "too long");
+    assert!(field(&h).accesskit_node().is_focused(), "it leads there");
     assert!(h.state_mut().app().expect("the app").nav().unsaved());
 
     h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
     h.run_steps(2);
     field(&h).type_text("Kein Spam");
-    wait_for_painted(&mut h, "9 / 4000 Zeichen");
+    wait_for(&mut h, "the short text", |h| {
+        field(h).accesskit_node().value().as_deref() == Some("Kein Spam")
+    });
     click_save(&mut h);
     wait_for_painted(&mut h, REQUIRED);
     assert!(required(&h));

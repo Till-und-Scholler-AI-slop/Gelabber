@@ -4,7 +4,8 @@ import { useFormErrors } from "../auth/useFormErrors.ts";
 import { fieldMessage } from "../auth/rules.ts";
 import { Field } from "../components/Field.tsx";
 import { FormError } from "../components/FormError.tsx";
-import { GhostButton, Modal } from "../components/Modal.tsx";
+import { Modal } from "../components/Modal.tsx";
+import { GhostButton } from "../components/ui/Button.tsx";
 import { SubmitButton } from "../components/SubmitButton.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
@@ -38,12 +39,15 @@ function useSavePost(post: PostCard, onClose: () => void) {
 function PostForm({
   error,
   pending,
+  missing,
   onSubmit,
   onClose,
   children,
 }: {
   error: string | null;
   pending: boolean;
+  /** A required field is empty: Enter still says which. */
+  missing: boolean;
   onSubmit: () => void;
   onClose: () => void;
   children: ReactNode;
@@ -61,9 +65,13 @@ function PostForm({
     >
       {children}
       <FormError message={error} />
-      <div className="new-post__end">
+      <div className="dialog-foot">
         <GhostButton onClick={onClose}>{tc("cancel")}</GhostButton>
-        <SubmitButton pending={pending} pendingLabel={t("post.saving")}>
+        <SubmitButton
+          pending={pending}
+          pendingLabel={t("post.saving")}
+          aria-disabled={missing || undefined}
+        >
           {tc("save")}
         </SubmitButton>
       </div>
@@ -127,6 +135,7 @@ function TitleForm({
     <PostForm
       error={errors.form}
       pending={pending}
+      missing={!optional && !title.trim()}
       onClose={onClose}
       onSubmit={() => {
         const next = title.trim();
@@ -191,6 +200,7 @@ function TagsForm({
     <PostForm
       error={errors.form}
       pending={pending}
+      missing={forum.require_tag === true && ids.length === 0}
       onClose={onClose}
       onSubmit={() => {
         if (forum.require_tag && ids.length === 0)

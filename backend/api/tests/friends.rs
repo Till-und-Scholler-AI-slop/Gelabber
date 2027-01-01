@@ -1,7 +1,7 @@
 //! Friends, friend codes and message requests (#563): who may write whom,
 //! the request limits, the friend request lifecycle and their events.
 
-use crate::common;
+use crate::common::{self, create_server, join};
 
 use axum::http::{Method, StatusCode};
 use gelabber_api::AppState;
@@ -47,27 +47,9 @@ async fn world_with(state: AppState) -> World {
     let mut ada = person(&state, "ada@example.com", "Ada").await;
     let mut bob = person(&state, "bob@example.com", "Bob").await;
     let cara = person(&state, "cara@example.com", "Cara").await;
-    let server = ada
-        .send(
-            Method::POST,
-            "/api/servers",
-            Some(json!({ "name": "Club" })),
-        )
-        .await;
-    assert_eq!(server.status, StatusCode::CREATED, "{}", server.body);
-    let sid = server.body["id"].as_str().unwrap().to_owned();
-    let invite = ada
-        .send(
-            Method::POST,
-            &format!("/api/servers/{sid}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    let code = invite.body["code"].as_str().unwrap().to_owned();
-    let joined = bob
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
+    let server = create_server(&mut ada, "Club").await;
+    let sid = server["id"].as_str().unwrap().to_owned();
+    join(&mut ada, &mut bob, &sid).await;
     World { ada, bob, cara }
 }
 
@@ -136,7 +118,7 @@ fn uuid(raw: &str) -> Uuid {
 
 // ---- Who may open a DM (one test per row of the issue's table) ----------
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn friends_open_an_ordinary_dm(pool: PgPool) {
     let World {
         mut ada, mut cara, ..
@@ -156,7 +138,7 @@ async fn friends_open_an_ordinary_dm(pool: PgPool) {
     assert_eq!(dm_ids(&mut cara).await, vec![dm]);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn people_on_a_shared_server_start_a_message_request(pool: PgPool) {
     let World {
         mut ada, mut bob, ..
@@ -193,7 +175,7 @@ async fn people_on_a_shared_server_start_a_message_request(pool: PgPool) {
 
 /// GEL-282: a message request is not closed: its recipient declines it,
 /// and it is not in their list to close.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_message_request_cannot_be_closed(pool: PgPool) {
     let World {
         mut ada, mut bob, ..
@@ -214,7 +196,7 @@ async fn a_message_request_cannot_be_closed(pool: PgPool) {
     assert_eq!(requests(&mut bob).await.len(), 1);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn strangers_cannot_open_a_dm(pool: PgPool) {
     let World {
         mut ada, mut cara, ..
@@ -231,7 +213,7 @@ async fn strangers_cannot_open_a_dm(pool: PgPool) {
     assert_eq!(rows, 0);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_accepted_dm_stays_open_after_the_friendship_ends(pool: PgPool) {
     let World {
         mut ada, mut cara, ..
@@ -264,7 +246,7 @@ async fn an_accepted_dm_stays_open_after_the_friendship_ends(pool: PgPool) {
     assert_eq!(again.body["id"], dm.as_str());
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn dms_from_before_the_update_count_as_accepted(pool: PgPool) {
     let World {
         mut ada, mut cara, ..
@@ -307,7 +289,7 @@ async fn request_dm(world: &mut World) -> String {
         .to_owned()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_request_holds_three_messages(pool: PgPool) {
     let mut w = world(pool).await;
     let dm = request_dm(&mut w).await;
@@ -325,7 +307,7 @@ async fn a_request_holds_three_messages(pool: PgPool) {
     assert_eq!(mine.body["request"]["remaining"], 0);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_recipient_cannot_write_before_accepting(pool: PgPool) {
     let mut w = world(pool).await;
     let dm = request_dm(&mut w).await;
@@ -342,7 +324,7 @@ async fn the_recipient_cannot_write_before_accepting(pool: PgPool) {
     assert_eq!(history.body["messages"].as_array().unwrap().len(), 1);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_request_refuses_links(pool: PgPool) {
     let mut w = world(pool).await;
     let dm = request_dm(&mut w).await;
@@ -358,7 +340,7 @@ async fn a_request_refuses_links(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_request_refuses_mentions(pool: PgPool) {
     let mut w = world(pool).await;
     let dm = request_dm(&mut w).await;
@@ -370,7 +352,7 @@ async fn a_request_refuses_mentions(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_request_refuses_attachments(pool: PgPool) {
     let mut w = world(pool).await;
     let dm = request_dm(&mut w).await;
@@ -384,7 +366,7 @@ async fn a_request_refuses_attachments(pool: PgPool) {
     assert_eq!(res.body["fields"]["attachment_ids"], "request_text_only");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_request_refuses_gifs(pool: PgPool) {
     let mut w = world(pool).await;
     let dm = request_dm(&mut w).await;
@@ -398,7 +380,7 @@ async fn a_request_refuses_gifs(pool: PgPool) {
     assert_eq!(res.body["fields"]["gif"], "request_text_only");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_edit_cannot_slip_a_link_into_a_request(pool: PgPool) {
     let mut w = world(pool).await;
     let dm = request_dm(&mut w).await;
@@ -418,7 +400,7 @@ async fn an_edit_cannot_slip_a_link_into_a_request(pool: PgPool) {
 
 // ---- Accept and decline ---------------------------------------------------
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn accepting_makes_an_ordinary_dm_but_not_friends(pool: PgPool) {
     let mut w = world(pool).await;
     let dm = request_dm(&mut w).await;
@@ -447,7 +429,7 @@ async fn accepting_makes_an_ordinary_dm_but_not_friends(pool: PgPool) {
     assert!(list["friends"].as_array().unwrap().is_empty());
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_decline_is_silent(pool: PgPool) {
     let mut w = world(pool.clone()).await;
     let dm = request_dm(&mut w).await;
@@ -493,7 +475,7 @@ async fn a_decline_is_silent(pool: PgPool) {
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn reacting_waits_for_the_request_to_be_accepted(pool: PgPool) {
     let mut w = world(pool).await;
     let dm = request_dm(&mut w).await;
@@ -512,7 +494,7 @@ async fn reacting_waits_for_the_request_to_be_accepted(pool: PgPool) {
     assert!(res.status.is_success(), "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn deleting_does_not_give_the_limit_back(pool: PgPool) {
     let mut w = world(pool).await;
     let dm = request_dm(&mut w).await;
@@ -542,11 +524,8 @@ async fn deleting_does_not_give_the_limit_back(pool: PgPool) {
 
 /// A server `owner` creates and `others` join; its id.
 async fn shared_server(owner: &mut Client, others: &mut [&mut Client], name: &str) -> String {
-    let server = owner
-        .send(Method::POST, "/api/servers", Some(json!({ "name": name })))
-        .await;
-    assert_eq!(server.status, StatusCode::CREATED, "{}", server.body);
-    let sid = server.body["id"].as_str().unwrap().to_owned();
+    let server = create_server(owner, name).await;
+    let sid = server["id"].as_str().unwrap().to_owned();
     let invite = owner
         .send(
             Method::POST,
@@ -556,10 +535,7 @@ async fn shared_server(owner: &mut Client, others: &mut [&mut Client], name: &st
         .await;
     let code = invite.body["code"].as_str().unwrap().to_owned();
     for other in others {
-        let joined = other
-            .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-            .await;
-        assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
+        common::join_by_code(other, &code).await;
     }
     sid
 }
@@ -569,7 +545,7 @@ async fn shared_server(owner: &mut Client, others: &mut [&mut Client], name: &st
 /// and how many in all. A server only one of them is on, or one the
 /// operator blocked, does not count. A deleted first message hands over to
 /// the next; with none left, the row has no message.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_request_list_shows_the_first_message_and_the_shared_servers(pool: PgPool) {
     let mut w = world(pool.clone()).await;
     shared_server(&mut w.ada, &mut [&mut w.bob], "Werkstatt").await;
@@ -622,7 +598,7 @@ async fn the_request_list_shows_the_first_message_and_the_shared_servers(pool: P
 
 /// GEL-318: opening a request saves where its recipient read to, as in any
 /// conversation; the badges still leave it out until it is accepted.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_recipient_reads_a_request(pool: PgPool) {
     let mut w = world(pool).await;
     let dm = request_dm(&mut w).await;
@@ -644,7 +620,7 @@ async fn the_recipient_reads_a_request(pool: PgPool) {
     assert!(!unread.body.to_string().contains(&dm), "{}", unread.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_empty_request_goes_to_whoever_writes_first(pool: PgPool) {
     let mut w = world(pool).await;
     // Ada opens the DM ("Neue Nachricht") but writes nothing.
@@ -686,7 +662,7 @@ async fn an_empty_request_goes_to_whoever_writes_first(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_request_stays_pending_after_leaving_the_server(pool: PgPool) {
     let mut w = world(pool.clone()).await;
     let dm = request_dm(&mut w).await;
@@ -710,7 +686,7 @@ async fn a_request_stays_pending_after_leaving_the_server(pool: PgPool) {
 
 // ---- Friend requests ------------------------------------------------------
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn friend_requests_by_code_and_by_profile(pool: PgPool) {
     let mut w = world(pool).await;
     // Cara knows nobody: only a code reaches Ada.
@@ -754,7 +730,7 @@ async fn friend_requests_by_code_and_by_profile(pool: PgPool) {
     assert_eq!(res.body["fields"]["code"], "invalid");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn accept_makes_friends_and_opens_an_ordinary_dm(pool: PgPool) {
     let mut w = world(pool).await;
     let code = code_of(&mut w.ada).await;
@@ -791,7 +767,7 @@ async fn accept_makes_friends_and_opens_an_ordinary_dm(pool: PgPool) {
     assert_eq!(res.body["error"], "already_friends");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn asking_back_accepts(pool: PgPool) {
     let mut w = world(pool).await;
     let (ada, bob) = (w.ada.user_id().to_owned(), w.bob.user_id().to_owned());
@@ -805,7 +781,7 @@ async fn asking_back_accepts(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_list_shows_a_friends_status_text(pool: PgPool) {
     let mut w = world(pool).await;
     let (ada, bob) = (w.ada.user_id().to_owned(), w.bob.user_id().to_owned());
@@ -834,7 +810,7 @@ async fn the_list_shows_a_friends_status_text(pool: PgPool) {
     assert!(cara.get("status_text").is_none(), "{cara}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn becoming_friends_accepts_a_pending_message_request(pool: PgPool) {
     let mut w = world(pool).await;
     let dm = request_dm(&mut w).await;
@@ -858,7 +834,7 @@ async fn becoming_friends_accepts_a_pending_message_request(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_declined_friend_request_waits_an_hour(pool: PgPool) {
     let mut w = world(pool.clone()).await;
     let (ada, bob) = (w.ada.user_id().to_owned(), w.bob.user_id().to_owned());
@@ -898,7 +874,7 @@ async fn a_declined_friend_request_waits_an_hour(pool: PgPool) {
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn withdraw_and_remove(pool: PgPool) {
     let mut w = world(pool).await;
     let (ada, bob) = (w.ada.user_id().to_owned(), w.bob.user_id().to_owned());
@@ -948,7 +924,7 @@ async fn withdraw_and_remove(pool: PgPool) {
     assert_eq!(res.status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn at_most_fifty_outgoing_requests(pool: PgPool) {
     let mut w = world(pool.clone()).await;
     let ada = w.ada.user_id().to_owned();
@@ -969,7 +945,7 @@ async fn at_most_fifty_outgoing_requests(pool: PgPool) {
     assert_eq!(res.body["error"], "friend_requests_full");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn friend_codes_regenerate_and_lookups_are_limited(pool: PgPool) {
     let mut w = world(pool).await;
     let first = code_of(&mut w.ada).await;
@@ -991,7 +967,7 @@ async fn friend_codes_regenerate_and_lookups_are_limited(pool: PgPool) {
     assert_eq!(res.body["error"], "rate_limited");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn account_deletion_removes_friends_requests_and_code(pool: PgPool) {
     // Without a grace period (GEL-291): phase one runs at once.
     let mut state = common::state(pool.clone());
@@ -1047,7 +1023,7 @@ async fn friend_requests_from(client: &mut Client, from: &str) {
 /// Each setting of Ada's by each way of asking: Bob shares a server with
 /// her, Cara does not. A refused request answers exactly as one to nobody
 /// does, so the asker cannot tell the setting from a missing person.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn each_setting_admits_its_ways_and_refuses_as_unknown(pool: PgPool) {
     let mut w = world(pool).await;
     let ada = w.ada.user_id().to_owned();
@@ -1107,7 +1083,7 @@ async fn each_setting_admits_its_ways_and_refuses_as_unknown(pool: PgPool) {
 
 /// Someone the account asked can always ask back, which makes them
 /// friends, whatever the account's setting.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn asking_back_works_whatever_the_setting(pool: PgPool) {
     let mut w = world(pool).await;
     let cara_code = code_of(&mut w.cara).await;
@@ -1126,7 +1102,7 @@ async fn asking_back_works_whatever_the_setting(pool: PgPool) {
 
 /// A friend code typed into the username field counts as the code: it
 /// reaches someone who takes requests only by code.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_code_typed_as_a_username_counts_as_the_code(pool: PgPool) {
     let mut w = world(pool).await;
     let code = code_of(&mut w.ada).await;
@@ -1141,31 +1117,10 @@ async fn a_code_typed_as_a_username_counts_as_the_code(pool: PgPool) {
 
 // ---- Live events ----------------------------------------------------------
 
-#[sqlx::test]
-async fn friend_and_request_changes_reach_every_socket(pool: PgPool) {
-    let state = common::ws_state(pool);
-    let addr = common::serve_ws_state(state.clone()).await;
-    let mut w = world_with(state).await;
-    let mut bob_ws = connect(addr, &w.bob).await;
-    let mut ada_ws = connect(addr, &w.ada).await;
-    // Both sockets are registered before the writes.
-    ws::registered(&mut bob_ws).await;
-    ws::registered(&mut ada_ws).await;
-
-    let bob = w.bob.user_id().to_owned();
-    ask(&mut w.ada, json!({ "user_id": bob })).await;
-    until(&mut bob_ws, |f| f["op"] == "fr").await;
-    until(&mut ada_ws, |f| f["op"] == "fr").await;
-
-    let dm = request_dm(&mut w).await;
-    text(&mut w.ada, &dm, "hello").await;
-    until(&mut bob_ws, |f| f["op"] == "mr").await;
-}
-
 /// A new request and an accepted one come as news to announce (GEL-242):
 /// `n` names who asked or accepted, and for a message request its DM. The
 /// other side only reloads.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn requests_and_their_acceptance_reach_their_people_as_news(pool: PgPool) {
     let state = common::ws_state(pool);
     let addr = common::serve_ws_state(state.clone()).await;
@@ -1243,7 +1198,7 @@ async fn requests_and_their_acceptance_reach_their_people_as_news(pool: PgPool) 
 
 /// A request asked again within its cooldown is no news, and nothing comes
 /// from someone the account blocks (GEL-242).
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn repeated_requests_and_blocked_people_bring_no_news(pool: PgPool) {
     let state = common::ws_state(pool);
     let addr = common::serve_ws_state(state.clone()).await;

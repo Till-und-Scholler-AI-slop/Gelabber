@@ -172,7 +172,7 @@ fn typing_in_a_server_names_the_nickname_there() {
     let mut s = workspace();
     let now = Instant::now();
     s.apply_typing(id(100), id(3), Some(TypingStyle::Dots), now);
-    assert_eq!(s.typing_text(id(100), now), "Kai tippt…");
+    assert_eq!(s.typing_text(id(100), now), "Kai tippt …");
     s.set_server_nickname(id(1), id(3), Some("Kaiser".into()));
-    assert_eq!(s.typing_text(id(100), now), "Kaiser tippt…");
+    assert_eq!(s.typing_text(id(100), now), "Kaiser tippt …");
 }

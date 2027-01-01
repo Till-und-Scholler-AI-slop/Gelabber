@@ -1,6 +1,5 @@
 // What a conversation shared (GEL-148), in the real message pane against a
 // server that answers its lists page by page.
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   afterEach,
   beforeEach,
@@ -11,7 +10,6 @@ import {
   vi,
 } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { render } from "vitest-browser-react";
 
 vi.mock("../blocks/queries.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../blocks/queries.ts")>()),
@@ -20,12 +18,13 @@ vi.mock("../blocks/queries.ts", async (importOriginal) => ({
 
 import { useSession } from "../auth/store.ts";
 import { useInterfacePreferences } from "../interface/preferences.ts";
-import type { ReadState } from "../messages/readState.ts";
 import type { SharedAttachment, SharedLink } from "../messages/sharedLists.ts";
 import type { Message } from "../messages/types.ts";
-import { DetailsTitle } from "./DetailsTitle.tsx";
-import { MessagePane } from "./MessagePane.tsx";
+import { ConversationName } from "./ConversationName.tsx";
 import "./chat.css";
+import { signIn } from "../auth/session.testing.ts";
+import { fakeRead } from "../messages/readState.testing.ts";
+import { renderMessagePane } from "./messagePane.testing.tsx";
 
 // Tailwind does not run in these tests: the utilities that make a list
 // scroll inside the pane. One as tall as its rows has its end in view and
@@ -77,20 +76,7 @@ const message: Message = {
   created_order: 1,
 };
 
-/** Read to its end: no notice moves what a test clicks. */
-const read: ReadState = {
-  channel_id: "c1",
-  server_id: "s1",
-  read_message_id: "m1",
-  read_at: "2026-11-27T08:00:00Z",
-  read_order: 1,
-  membership_at: "2026-11-01T00:00:00Z",
-  latest_order: 1,
-  unread_count: 0,
-  mention_count: 0,
-  suppress_everyone: false,
-  content_hidden: false,
-};
+const read = fakeRead();
 
 type Page = { rows: unknown[]; before?: string };
 /** The pages of each list; `before` is the index of the next one. */
@@ -98,11 +84,7 @@ let lists: Record<"media" | "files" | "links" | "pins", Page[]>;
 let failing = false;
 
 function answer(url: URL): Response {
-  const json = (body: unknown, status = 200) =>
-    new Response(JSON.stringify(body), {
-      status,
-      headers: { "Content-Type": "application/json" },
-    });
+  const json = (body: unknown, status = 200) => Response.json(body, { status });
   const list = url.pathname.replace("/api/channels/c1/", "");
   if (list === "messages")
     return json({ messages: [message], has_more: false });
@@ -127,19 +109,7 @@ beforeEach(() => {
   failing = false;
   const none = [{ rows: [] }];
   lists = { media: none, files: none, links: none, pins: none };
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "u1",
-      email: "ada@example.com",
-      name: "Ada",
-      username: "ada",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("u1", "Ada");
   vi.stubGlobal(
     "fetch",
     vi.fn((input: RequestInfo | URL) =>
@@ -154,35 +124,20 @@ afterEach(() => {
 });
 
 function show({ dm = false } = {}) {
-  return render(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
-      <div style={{ height: 640, display: "flex", flexDirection: "column" }}>
-        <MessagePane
-          title={
-            <h1>
-              <DetailsTitle name="eins" />
-            </h1>
-          }
-          channelId="c1"
-          channelName="eins"
-          path="/servers/s1/c1"
-          canSend
-          canReact
-          peer={
-            dm ? { id: "u2", name: "blocked", avatar_url: null } : undefined
-          }
-        />
-      </div>
-    </QueryClientProvider>,
-  );
+  return renderMessagePane({
+    title: (
+      <h1>
+        <ConversationName name="eins" />
+      </h1>
+    ),
+    channelName: "eins",
+    path: "/servers/s1/c1",
+    peer: dm ? { id: "u2", name: "blocked", avatar_url: null } : undefined,
+  });
 }
 
-const toggle = () => page.getByRole("button", { name: "Details", exact: true });
-const panel = () => page.getByRole("region", { name: "Details" });
+const toggle = () => page.getByRole("button", { name: "Suche", exact: true });
+const panel = () => page.getByRole("complementary", { name: "Suche" });
 const tab = (name: string) => panel().getByRole("tab", { name });
 const highlighted = () =>
   page
@@ -206,6 +161,7 @@ describe("what a conversation shared", () => {
     lists.pins = [{ rows: [{ message, pinned_at: message.created_at }] }];
     await show();
     await toggle().click();
+    await tab("Medien").click();
     await expect
       .element(panel().getByRole("button", { name: "cat.png vergrößern" }))
       .toBeVisible();
@@ -224,24 +180,47 @@ describe("what a conversation shared", () => {
       .element(panel().getByRole("link", { name: "https://b.example/" }))
       .toBeVisible();
 
-    await userEvent.keyboard("{ArrowRight}");
+    await userEvent.keyboard("{Home}{ArrowRight}");
     await expect
       .element(tab("Angepinnt"))
       .toHaveAttribute("aria-selected", "true");
-    await expect.element(panel().getByText("the trip")).toBeVisible();
-
-    await panel().getByRole("button", { name: "Springen" }).click();
-    await expect.element(panel()).not.toBeInTheDocument();
+    await panel()
+      .getByRole("button", { name: /the trip/ })
+      .click();
     await expect.poll(highlighted).toBe(true);
+  });
 
-    // It opens where it was left.
-    await page.getByRole("button", { name: "eins" }).click();
-    await expect.element(tab("Angepinnt")).toHaveFocus();
+  it("shows some of everything first, each part with the way to all of it", async () => {
+    lists.media = [
+      {
+        rows: Array.from({ length: 7 }, (_, n) =>
+          file(`${n}.png`, "image/png", sent(`m${n}`, "Bea")),
+        ),
+      },
+    ];
+    lists.pins = [{ rows: [{ message, pinned_at: message.created_at }] }];
+    await show();
+    await toggle().click();
+    const media = panel().getByRole("region", { name: "Medien" });
+    await expect.element(media.getByRole("listitem")).toHaveLength(6);
+    await expect
+      .element(
+        panel()
+          .getByRole("region", { name: "Angepinnt" })
+          .getByRole("button", { name: /the trip/ }),
+      )
+      .toBeVisible();
+    expect(panel().getByRole("region", { name: "Links" }).query()).toBeNull();
+    await media.getByRole("button", { name: "Alle zeigen: Medien" }).click();
+    await expect
+      .element(tab("Medien"))
+      .toHaveAttribute("aria-selected", "true");
+    await expect
+      .element(panel().getByRole("tabpanel").getByRole("listitem"))
+      .toHaveLength(7);
     await userEvent.keyboard("{Escape}");
     await expect.element(panel()).not.toBeInTheDocument();
-    await expect
-      .element(page.getByRole("button", { name: "eins" }))
-      .toHaveFocus();
+    await expect.element(toggle()).toHaveFocus();
   });
 
   it("opens the viewer, through the pictures of one message", async () => {
@@ -270,7 +249,7 @@ describe("what a conversation shared", () => {
     await viewer
       .getByRole("button", { name: "Zur Nachricht springen" })
       .click();
-    await expect.element(panel()).not.toBeInTheDocument();
+    await expect.element(viewer).not.toBeInTheDocument();
     await expect.poll(highlighted).toBe(true);
   });
 
@@ -297,16 +276,13 @@ describe("what a conversation shared", () => {
     failing = true;
     await show();
     await toggle().click();
+    await tab("Medien").click();
     const alert = panel().getByRole("alert");
-    await expect
-      .element(alert.getByText("Die Liste konnte nicht geladen werden."))
-      .toBeVisible();
+    await expect.element(alert.getByText("Liste nicht geladen.")).toBeVisible();
     failing = false;
     await alert.getByRole("button", { name: "Erneut laden" }).click();
     await expect
-      .element(
-        panel().getByText("Hier wurden noch keine Bilder oder Videos geteilt."),
-      )
+      .element(panel().getByText("Noch keine Bilder oder Videos."))
       .toBeVisible();
   });
 
@@ -327,6 +303,7 @@ describe("what a conversation shared", () => {
     ];
     await show();
     await toggle().click();
+    await tab("Medien").click();
     const cover = panel().getByRole("button", { name: "Spoiler anzeigen" });
     const shown = panel().getByRole("button", { name: "end.png vergrößern" });
     await expect.element(cover).toBeVisible();
@@ -360,6 +337,7 @@ describe("what a conversation shared", () => {
     ];
     const screen = await show();
     await toggle().click();
+    await tab("Medien").click();
     const picture = panel().getByRole("button", { name: "a.png vergrößern" });
     await expect
       .element(panel().getByText("Blockierte Nachricht", { exact: true }))
@@ -370,22 +348,21 @@ describe("what a conversation shared", () => {
     await screen.unmount();
     await show({ dm: true });
     await toggle().click();
+    await tab("Medien").click();
     await expect.element(picture).toBeVisible();
   });
 
-  it("fills the screen of a phone, opened from the name", async () => {
+  it("fills the screen of a phone", async () => {
     await page.viewport(390, 700);
     onTestFinished(() => page.viewport(1280, 720));
     await show();
-    await expect.element(toggle()).not.toBeInTheDocument();
-    const name = page.getByRole("button", { name: "eins" });
-    await name.click();
-    await expect.element(tab("Medien")).toBeVisible();
+    await toggle().click();
+    await expect.element(tab("Alles")).toBeVisible();
     await expect.element(page.getByRole("banner")).not.toBeInTheDocument();
     await expect
       .element(page.getByRole("combobox", { name: "Nachricht an #eins" }))
       .not.toBeInTheDocument();
-    await panel().getByRole("button", { name: "Zurück zum Chat" }).click();
-    await expect.element(name).toHaveFocus();
+    await panel().getByRole("button", { name: "Zurück", exact: true }).click();
+    await expect.element(toggle()).toHaveFocus();
   });
 });

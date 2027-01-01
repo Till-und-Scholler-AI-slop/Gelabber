@@ -1,7 +1,7 @@
 //! "Entdecken" (pages/DiscoverPage.tsx, pages/discover.css; reference
 //! docs/design/v0.10/directory.png): the servers their owners put in the
-//! directory, the language and topic filters in the sidebar column, a search
-//! kept in the address, one row per server with its button and "…" menu, and the
+//! directory, a search kept in the address with a language and a topic
+//! filter beside it, one row per server with its button and "…" menu, and the
 //! request dialog; "Melden" opens the shell's report dialog. A server tag
 //! (GEL-98) opens one of the rows as a card. Only while the
 //! instance runs a directory (`GET /api/directory`).
@@ -18,7 +18,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use egui::{Color32, Id, Rect, Sense, Ui, UiBuilder, pos2, vec2};
+use egui::{Id, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 use gelabber_client::{
     ApiError, DirectoryLanguage, DirectoryStatus, JoinMode, Listing, ListingPage, OpState,
     RequestState,
@@ -35,15 +35,12 @@ use crate::route::{DiscoverSearch, Route};
 use crate::screens::settings::controls;
 use crate::screens::shell::row_menu::{self, Owner};
 use crate::task::{Pending, poll};
-use crate::text::{self, Block, TextStyle};
-use crate::theme::{Theme, corner};
+use crate::text::{self, Block};
+use crate::theme::{Theme, control, corner, space};
 use crate::widgets::{
-    Button, IconButton, Modal, ModalWidth, Tooltip, eased, focus_ring_inset, keyboard_focus, snap,
-    tooltip::Side,
+    Button, IconButton, Modal, ModalWidth, Tooltip, empty, menu, snap, tooltip::Side,
 };
 
-/// `QUERY_MAX` of web/src/discover/rules.ts.
-pub const QUERY_MAX: usize = DiscoverSearch::QUERY_MAX;
 /// `SEARCH_DEBOUNCE_MS`: typing waits this long before the search moves.
 const DEBOUNCE: f64 = 0.25;
 /// `STALE_MS`: the status and the listings are read again after a minute.
@@ -187,6 +184,8 @@ fn poll_status(ctx: &egui::Context, app: &AppCtx, s: &mut State, fresh: bool) {
             http.directory_status().await
         }));
         ctx.request_repaint();
+    } else if let Some(at) = status.read_at.filter(|_| status.failed) {
+        ctx.request_repaint_after(STALE.saturating_sub(at.elapsed()));
     }
 }
 
@@ -215,8 +214,7 @@ pub fn enabled(ctx: &egui::Context, app: &AppCtx) -> Option<bool> {
     });
     with(ctx, |s| {
         follow_account(s, Some(account));
-        // No timer of its own: an idle app stays idle, and the next frame
-        // after the minute reads again.
+        // Read again on focus, or a minute after a read that failed.
         poll_status(ctx, app, s, focused || s.status.failed);
         shown(&s.status)
     })
@@ -275,194 +273,22 @@ pub fn listing_saved(ctx: &egui::Context) {
     ctx.request_repaint();
 }
 
-// -------------------------------------------------------------- sidebar
-
-/// `.sidebar-brand`: 700 16px, letter-spacing −0.3px.
-const BRAND: TextStyle = TextStyle::new(16.0, 700.0, 1.5).tracking(-0.3 / 16.0);
-
-/// `DiscoverSidebar`: the brand line, then "SPRACHE" and "THEMA", each with
-/// "Alle" and what has listings, in the settings sidebar's rows. Beside the
-/// own requests (no `search`) none is chosen; each leads to the listings.
-pub fn sidebar(ui: &mut Ui, app: &mut AppCtx, search: Option<&DiscoverSearch>) {
-    let theme = Theme::of(ui.ctx());
-    let c = &theme.c;
-    let column = ui.max_rect();
-    let status = with(ui.ctx(), |s| s.status.value.clone());
-    let (languages, topics) = status.map_or_else(Default::default, |v| (v.languages, v.topics));
-    let languages: Vec<(&str, &str)> = languages
-        .iter()
-        .filter(|l| l.listings > 0)
-        .map(|l| (l.code.as_str(), l.name.as_str()))
-        .collect();
-    let has_listings = |key: &str| topics.iter().any(|t| t.key == key && t.listings > 0);
-    let shown_topics: Vec<(&str, &str)> = texts::TOPICS
-        .into_iter()
-        .filter(|key| has_listings(key))
-        .filter_map(|key| Some((key, texts::topic(key)?)))
-        .collect();
-    let fill = Rect::from_min_max(column.min, pos2(column.right() - 1.0, column.bottom()));
-    // The <nav aria-label>; hover-only, so its rows keep their clicks.
-    let region = ui.interact(
-        fill,
-        Id::unique("gelabber-discover-sidebar"),
-        Sense::hover(),
-    );
-    crate::widgets::announce(&region, egui::Role::Navigation, texts::sidebar_label());
-    crate::widgets::rule_h(
-        ui.painter(),
-        c.border,
-        column.left()..=column.right() - 1.0,
-        column.top() + 51.0,
-    );
-    controls::paint(
-        ui,
-        pos2(column.left() + 16.0, column.top() + 13.5),
-        texts::page_title(),
-        BRAND,
-        c.text,
-    );
-    // `.settings-sidebar-scroll`: padding 4 8 12.
-    let body = Rect::from_min_max(pos2(fill.left(), column.top() + 52.0), fill.max);
-    let mut next = search.cloned().unwrap_or_default();
-    let (picked, _) = controls::scroll(ui, body, "discover-filters", None, |ui| {
-        ui.add_space(4.0);
-        let lang = search.map(|search| search.lang.as_deref());
-        let mut picked = false;
-        if let Some(code) = filter(ui, "language", texts::sidebar_language(), &languages, lang) {
-            next.lang = code;
-            picked = true;
-        }
-        ui.add_space(8.0);
-        let topic = search.map(|search| search.topic.as_deref());
-        if let Some(key) = filter(ui, "topic", texts::sidebar_topic(), &shown_topics, topic) {
-            next.topic = key;
-            picked = true;
-        }
-        ui.add_space(12.0);
-        picked
-    });
-    if picked {
-        let path = Route::Discover(next).path();
-        match search {
-            Some(_) => app.nav.replace(&path),
-            None => app.nav.navigate(&path),
-        }
-    }
-}
-
-/// One filter: its heading, "Alle" and its `options` (value, label), one at
-/// a time. `chosen` is `None` where not even "Alle" is. What was picked.
-fn filter(
-    ui: &mut Ui,
-    name: &'static str,
-    heading: &str,
-    options: &[(&str, &str)],
-    chosen: Option<Option<&str>>,
-) -> Option<Option<String>> {
-    let c = Theme::of(ui.ctx()).c;
-    let size = vec2(ui.available_width() - 16.0, 34.0);
-    let row = |ui: &mut Ui| {
-        let rect = Rect::from_min_size(ui.cursor().min + vec2(8.0, 0.0), size);
-        ui.advance_cursor_after_rect(rect);
-        rect
-    };
-    let rect = row(ui);
-    controls::paint(
-        ui,
-        pos2(
-            rect.left() + 10.0,
-            rect.bottom() - 7.0 - text::CAPS.line_px(),
-        ),
-        &heading.to_uppercase(),
-        text::CAPS,
-        c.muted,
-    );
-    // The <h2> the list is labelled by.
-    let id = Id::unique(("gelabber-discover-heading", name));
-    let title = ui.interact(rect, id, Sense::hover());
-    crate::widgets::announce(&title, egui::Role::Heading, heading);
-    let all = (None, texts::sidebar_all());
-    let options = options.iter().map(|(value, label)| (Some(*value), *label));
-    let mut picked = None;
-    for (value, label) in std::iter::once(all).chain(options) {
-        let on = chosen == Some(value);
-        let id = Id::unique(("gelabber-discover-filter", name, value));
-        let rect = row(ui);
-        if filter_row(ui, rect, id, label, on) && !on {
-            picked = Some(value.map(str::to_owned));
-        }
-    }
-    picked
-}
-
-/// One button of a filter (`aria-pressed`), drawn as a settings nav row.
-fn filter_row(ui: &mut Ui, rect: Rect, id: Id, label: &str, on: bool) -> bool {
-    let theme = Theme::of(ui.ctx());
-    let c = &theme.c;
-    let response = ui.interact(rect, id, Sense::click());
-    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, label));
-    let hover = eased(
-        ui.ctx(),
-        id.with("hover"),
-        response.hovered(),
-        Color32::TRANSPARENT,
-        c.hover,
-    );
-    let painter = ui.painter();
-    painter.rect_filled(
-        rect,
-        corner(theme.radius.md),
-        if on { c.selected } else { hover },
-    );
-    if on {
-        let bar = Rect::from_min_max(
-            pos2(rect.left(), rect.top() + 7.0),
-            pos2(rect.left() + 3.0, rect.bottom() - 7.0),
-        );
-        painter.rect_filled(
-            bar,
-            egui::CornerRadius {
-                nw: 0,
-                sw: 0,
-                ne: 3,
-                se: 3,
-            },
-            c.accent,
-        );
-    }
-    if response.has_focus() && keyboard_focus(ui.ctx()) {
-        focus_ring_inset(painter, rect, theme.radius.md, &theme);
-    }
-    let style = if on {
-        text::BODY.weight(600.0)
-    } else {
-        text::BODY
-    };
-    let color = if on || response.hovered() {
-        c.text
-    } else {
-        c.muted
-    };
-    Block::single(ui, label, style, color)
-        .paint(painter, pos2(rect.left() + 10.0, rect.top() + 6.5));
-    if response.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    response.clicked()
-}
-
 // ----------------------------------------------------------------- page
 
-/// `.discover-page-head h1`: 650 20px, letter-spacing −0.2px.
-const TITLE: TextStyle = TextStyle::new(20.0, 650.0, 1.5).tracking(-0.2 / 20.0);
-/// `.discover-row-text h2`: 600 16px / 20px.
-const NAME: TextStyle = TextStyle::new(16.0, 600.0, 20.0 / 16.0);
-/// `.discover-row-description`: 13px / 18px.
-const DESCRIPTION: TextStyle = TextStyle::new(13.0, 400.0, 18.0 / 13.0);
-/// `.discover-row-meta`: `--lr-type-meta` at 16px.
-const META: TextStyle = TextStyle::new(12.0, 400.0, 16.0 / 12.0);
-/// `.discover-tile`: 600 18px.
-const LETTERS: TextStyle = TextStyle::new(18.0, 600.0, 1.0);
+/// The page's widest column, its insets included.
+const MEASURE: f32 = 940.0;
+/// Under this width the page's insets shrink.
+const NARROW: f32 = 560.0;
+/// Under this width a row's button stands under its text.
+const STACKED: f32 = 520.0;
+/// A row's picture, and in a narrow row.
+const TILE: f32 = 72.0;
+const TILE_SMALL: f32 = 48.0;
+/// The search beside the filters is this wide.
+const SEARCH_MIN: f32 = 180.0;
+const SEARCH_MAX: f32 = 320.0;
+/// The least room an empty page's sentence and buttons take.
+const EMPTY_MIN: f32 = 140.0;
 
 /// What a row's button offers (`listingAction`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -494,10 +320,10 @@ pub fn action(listing: &Listing) -> Action {
     }
 }
 
-/// `validateQuery`: one line of at most [`QUERY_MAX`] characters.
+/// `validateQuery`: one line of at most [`DiscoverSearch::QUERY_MAX`] characters.
 fn query_ok(raw: &str) -> bool {
     let value = raw.trim();
-    value.chars().count() <= QUERY_MAX && !value.chars().any(char::is_control)
+    value.chars().count() <= DiscoverSearch::QUERY_MAX && !value.chars().any(char::is_control)
 }
 
 /// Rewrites one server's row, on the page and on the card.
@@ -558,8 +384,8 @@ fn follow_search(ui: &Ui, app: &mut AppCtx, s: &mut State, search: &DiscoverSear
     }
 }
 
-/// The page column (`DiscoverPage`): the empty header line, the title,
-/// the search and the rows; the dialogs over it.
+/// The page column (`DiscoverPage`): the search with its filters and the
+/// rows; the dialogs over it.
 pub fn page(ui: &mut Ui, app: &mut AppCtx, search: &DiscoverSearch) {
     let ctx = ui.ctx().clone();
     let state = shared(&ctx);
@@ -595,25 +421,30 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, search: &DiscoverSearch) {
         .as_ref()
         .map(|v| v.languages.clone())
         .unwrap_or_default();
-    column(ui, "discover", |ui| {
-        content(ui, app, s, &languages, search);
+    let page = ui.max_rect();
+    column(ui, "discover", texts::page_title(), |ui| {
+        content(ui, app, s, &languages, search, page);
     });
     dialogs::show(&ctx, app, s);
 }
 
-/// The page's column (`.discover-page`) under the shell's header line,
-/// which is empty as in the reference.
-fn column(ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui)) {
+/// The page's column (`.discover-page`) under its `title`.
+fn column(ui: &mut Ui, id: &str, title: &str, add: impl FnOnce(&mut Ui)) {
     let rect = ui.max_rect();
-    controls::header(ui, rect, "", None);
-    let body = Rect::from_min_max(pos2(rect.left(), rect.top() + 52.0), rect.max);
+    controls::titled(ui, rect, title);
+    let body = below_header(rect);
+    let inset = if rect.width() < NARROW {
+        space::S4
+    } else {
+        space::S10
+    };
     controls::scroll(ui, body, id, None, |ui| {
         let left = ui.cursor().min.x;
-        let width = (ui.available_width().min(940.0) - 80.0).max(0.0);
+        let width = (ui.available_width().min(MEASURE) - 2.0 * inset).max(0.0);
         let mut child = ui.new_child(
             UiBuilder::new()
                 .max_rect(Rect::from_min_size(
-                    pos2(left + 40.0, ui.cursor().min.y + 27.0),
+                    pos2(left + inset, ui.cursor().min.y + space::S4),
                     vec2(width, f32::INFINITY),
                 ))
                 .layout(egui::Layout::top_down(egui::Align::Min)),
@@ -623,30 +454,22 @@ fn column(ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui)) {
         let used = child.min_rect();
         ui.advance_cursor_after_rect(Rect::from_min_max(
             pos2(left, body.top()),
-            pos2(left + width + 80.0, used.bottom() + 40.0),
+            pos2(left + width + 2.0 * inset, used.bottom() + space::S10),
         ));
     });
 }
 
-/// `.discover-page-head`: the title and what the page shows.
-fn head(ui: &mut Ui, title: &str, lead: &str) {
-    let c = &Theme::of(ui.ctx()).c;
-    let width = ui.available_width();
-    let block = Block::single(ui, title, TITLE, c.text);
-    let (at, response) = ui.allocate_exact_size(vec2(width, block.height()), Sense::hover());
-    block.paint(ui.painter(), at.min);
-    crate::widgets::announce(&response, egui::Role::Heading, title);
-    ui.add_space(4.0);
-    controls::paragraph(ui, lead, text::BODY, c.muted, width);
+fn below_header(page: Rect) -> Rect {
+    Rect::from_min_max(pos2(page.left(), page.top() + 52.0), page.max)
 }
 
-/// `.discover-empty`.
-fn nothing(ui: &mut Ui, text: &str) {
-    let c = &Theme::of(ui.ctx()).c;
-    let block = Block::wrapped(ui, text, text::BODY, c.muted, ui.available_width());
-    let (rect, response) = ui.allocate_exact_size(block.size(), Sense::hover());
-    block.paint(ui.painter(), rect.min);
-    crate::widgets::announce(&response, egui::Role::Label, text);
+/// The room an empty page's sentence has: the page under what is drawn.
+fn rest(ui: &Ui, page: Rect) -> Rect {
+    let top = ui.cursor().top();
+    Rect::from_min_max(
+        pos2(page.left(), top),
+        pos2(page.right(), page.bottom().max(top + EMPTY_MIN)),
+    )
 }
 
 /// The rows, once they are read.
@@ -846,14 +669,13 @@ fn content(
     s: &mut State,
     languages: &[DirectoryLanguage],
     search: &DiscoverSearch,
+    page: Rect,
 ) {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
     let width = ui.available_width();
-    head(ui, texts::page_title(), texts::page_lead());
-    ui.add_space(20.0);
-    tools(ui, app, s, width);
-    ui.add_space(18.0);
+    tools(ui, app, s, search, width);
+    ui.add_space(space::S4);
 
     let loading = s.list.request.as_ref().is_some_and(|(_, o, _)| *o == 0);
     match (&s.list.rows, s.list.failed) {
@@ -863,7 +685,7 @@ fn content(
             }
         }
         (None, None) => crate::widgets::skeleton::rows(ui, 4),
-        (Some(rows), _) if rows.is_empty() => nothing(ui, texts::page_empty()),
+        (Some(rows), _) if rows.is_empty() => nothing_found(ui, app, s, search, page),
         (Some(rows), _) => {
             let rows = rows.clone();
             let top = ui.cursor().min.y;
@@ -924,19 +746,180 @@ fn content(
     }
 }
 
-/// `.discover-tools`: the search and the way to the account's own requests
-/// (GEL-150).
-fn tools(ui: &mut Ui, app: &mut AppCtx, s: &mut State, width: f32) {
-    let button = Button::new(texts::own_title());
-    let button_w = button.natural_width(ui);
+/// Without a server to show: how to see more of them.
+fn nothing_found(
+    ui: &mut Ui,
+    app: &mut AppCtx,
+    s: &mut State,
+    search: &DiscoverSearch,
+    page: Rect,
+) {
+    enum Way {
+        ClearSearch,
+        AllTopics,
+        AllLanguages,
+        Create,
+    }
+    let mut ways = Vec::new();
+    if search.q.is_some() {
+        ways.push((Way::ClearSearch, texts::search_clear()));
+    }
+    if search.topic.is_some() {
+        ways.push((Way::AllTopics, texts::filter_all_topics()));
+    }
+    if search.lang.is_some() {
+        ways.push((Way::AllLanguages, texts::filter_all_languages()));
+    }
+    if ways.is_empty() {
+        ways.push((Way::Create, gelabber_i18n::servers::create_title()));
+    }
+    let buttons = ways.iter().map(|(_, label)| Button::new(label)).collect();
+    let rest = rest(ui, page);
+    let Some(pressed) = empty(ui, rest, texts::page_empty(), buttons) else {
+        return;
+    };
+    let mut next = search.clone();
+    match ways[pressed].0 {
+        Way::ClearSearch => {
+            s.input.clear();
+            s.typed.clear();
+            next.q = None;
+        }
+        Way::AllTopics => next.topic = None,
+        Way::AllLanguages => next.lang = None,
+        Way::Create => {
+            crate::screens::shell::dialogs::open_create(ui.ctx(), app);
+            return;
+        }
+    }
+    app.nav.replace(&Route::Discover(next).path());
+}
+
+/// One row over the list: the search, the filters and the way to the
+/// account's own requests (GEL-150). In a narrow page the search has a row
+/// of its own.
+fn tools(ui: &mut Ui, app: &mut AppCtx, s: &mut State, search: &DiscoverSearch, width: f32) {
+    let status = s.status.value.clone();
+    let (languages, topics) = status.map_or_else(Default::default, |v| (v.languages, v.topics));
+    let languages: Vec<(&str, &str)> = languages
+        .iter()
+        .filter(|l| l.listings > 0)
+        .map(|l| (l.code.as_str(), l.name.as_str()))
+        .collect();
+    let has_listings = |key: &str| topics.iter().any(|t| t.key == key && t.listings > 0);
+    let topics: Vec<(&str, &str)> = texts::TOPICS
+        .into_iter()
+        .filter(|key| has_listings(key))
+        .filter_map(|key| Some((key, texts::topic(key)?)))
+        .collect();
+    // Without a choice there is nothing to filter by.
+    let filters: Vec<Filter<'_>> = [
+        Filter {
+            name: texts::filter_language(),
+            all: texts::filter_all_languages(),
+            options: languages,
+            chosen: search.lang.as_deref(),
+        },
+        Filter {
+            name: texts::filter_topic(),
+            all: texts::filter_all_topics(),
+            options: topics,
+            chosen: search.topic.as_deref(),
+        },
+    ]
+    .into_iter()
+    .filter(|f| !f.options.is_empty() || f.chosen.is_some())
+    .collect();
+    let own = Button::new(texts::own_title()).ghost();
+    let widths: Vec<f32> = filters
+        .iter()
+        .map(|f| f.button().natural_width(ui))
+        .collect();
+    let beside = widths.iter().sum::<f32>() + own.natural_width(ui) + 3.0 * space::S2;
     let at = ui.cursor().min;
-    let search_w = (width - 12.0 - button_w).clamp(40.0, 420.0);
+    let narrow = width - beside < SEARCH_MIN;
+    let search_w = if narrow {
+        width
+    } else {
+        (width - beside).min(SEARCH_MAX)
+    };
     search_field(ui, s, search_w);
-    let rect = Rect::from_min_size(at + vec2(search_w + 12.0, 2.0), vec2(button_w, 36.0));
-    if ui.put(rect, button).clicked() {
+    let (mut x, y) = if narrow {
+        ui.add_space(space::S2);
+        (at.x, ui.cursor().top())
+    } else {
+        (at.x + search_w + space::S2, at.y + 2.0)
+    };
+    let mut next = search.clone();
+    for (filter, w) in filters.iter().zip(widths) {
+        let rect = Rect::from_min_size(pos2(x, y), vec2(w, control::MD));
+        x = rect.right() + space::S2;
+        if let Some(picked) = filter.show(ui, rect) {
+            if filter.name == texts::filter_language() {
+                next.lang = picked;
+            } else {
+                next.topic = picked;
+            }
+        }
+    }
+    let own_w = own.natural_width(ui);
+    // At the row's end where there is room, else under the filters.
+    let own_at = if x + own_w > at.x + width {
+        pos2(at.x, y + control::MD + space::S1)
+    } else {
+        pos2(at.x + width - own_w, y)
+    };
+    let rect = Rect::from_min_size(own_at, vec2(own_w, control::MD));
+    if ui.put(rect, own).clicked() {
         app.nav.navigate(&Route::OwnRequests.path());
     }
-    ui.advance_cursor_after_rect(Rect::from_min_size(at, vec2(width, 40.0)));
+    let used = Rect::from_min_max(at, pos2(at.x + width, rect.bottom().max(at.y + 40.0)));
+    ui.advance_cursor_after_rect(used);
+    if next != *search {
+        app.nav.replace(&Route::Discover(next).path());
+    }
+}
+
+/// A filter of the list: a button with what is chosen, and its menu.
+struct Filter<'a> {
+    name: &'a str,
+    /// What the button says while nothing is chosen, and the menu's first
+    /// entry.
+    all: &'a str,
+    /// Value and label.
+    options: Vec<(&'a str, &'a str)>,
+    chosen: Option<&'a str>,
+}
+
+impl<'a> Filter<'a> {
+    fn button(&self) -> Button<'a> {
+        let label = self
+            .options
+            .iter()
+            .find(|(value, _)| Some(*value) == self.chosen)
+            .map_or(self.all, |(_, label)| label);
+        Button::new(label).dropdown()
+    }
+
+    /// The new choice, once one was made.
+    fn show(&self, ui: &mut Ui, rect: Rect) -> Option<Option<String>> {
+        let button = ui.put(rect, self.button());
+        ui.ctx().accesskit_node_builder(button.id, |node| {
+            node.set_description(self.name.to_owned());
+        });
+        menu(ui, &button, |ui| {
+            let all = std::iter::once((None, self.all));
+            let options = self.options.iter().map(|(v, label)| (Some(*v), *label));
+            let mut picked = None;
+            for (value, label) in all.chain(options) {
+                let icon = (value == self.chosen).then_some(Icon::Check);
+                if menu::entry(ui, icon, label).clicked() {
+                    picked = Some(value.map(str::to_owned));
+                }
+            }
+            picked
+        })
+    }
 }
 
 /// `.discover-search`: 40px, the magnifier 12px in, the text after 38px.
@@ -980,7 +963,7 @@ fn search_field(ui: &mut Ui, s: &mut State, width: f32) {
         .desired_width(inner.width())
         .min_size(inner.size())
         .align(egui::Align2::LEFT_TOP)
-        .char_limit(QUERY_MAX)
+        .char_limit(DiscoverSearch::QUERY_MAX)
         .layouter(&mut layouter)
         .hint_text(egui::text::LayoutJob::single_section(
             texts::page_search().to_owned(),
@@ -1065,15 +1048,6 @@ pub fn preview(ui: &mut Ui, app: &AppCtx, listing: &Listing, languages: &[Direct
     });
 }
 
-/// What members read about their own server while strangers find it in the
-/// directory (GEL-168).
-pub fn listed_notice(mode: JoinMode) -> &'static str {
-    match mode {
-        JoinMode::Open => texts::listed_open(),
-        JoinMode::Request => texts::listed_request(),
-    }
-}
-
 /// The languages `GET /api/directory` names, once it answered.
 pub fn languages(ctx: &egui::Context, app: &AppCtx) -> Vec<DirectoryLanguage> {
     enabled(ctx, app);
@@ -1096,29 +1070,27 @@ struct Parts {
 }
 
 /// A server's tile as in the rail, but square (`.discover-tile`).
-fn tile(ui: &Ui, app: &AppCtx, at: egui::Pos2, server: Uuid, name: &str, icon: Option<&str>) {
+fn tile(ui: &Ui, app: &AppCtx, tile: Rect, server: Uuid, name: &str, icon: Option<&str>) {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
     let painter = ui.painter();
-    let tile = Rect::from_min_size(at, vec2(56.0, 56.0));
     let texture = icon.and_then(|url| match app.images.get(ui.ctx(), url) {
         ImageState::Ready(texture) => Some(texture),
         _ => None,
     });
     match texture {
         Some(texture) => {
-            painter.add(
-                egui::epaint::RectShape::filled(tile, corner(theme.radius.lg), Color32::WHITE)
-                    .with_texture(
-                        texture.id(),
-                        crate::images::cover_uv(texture.resolution_vec2(), tile.size()),
-                    ),
-            );
+            crate::images::paint_cover(painter, tile, corner(theme.radius.lg), &texture);
         }
         None => {
             let id = server.to_string();
             painter.rect_filled(tile, corner(theme.radius.lg), theme.tile(tile_tone(&id)));
-            let letters = Block::single(ui, &tile_initials(name), LETTERS, c.text);
+            let letters = Block::single(
+                ui,
+                &tile_initials(name),
+                text::glyph(tile.width() / 3.0),
+                c.text,
+            );
             letters.paint(
                 painter,
                 pos2(
@@ -1155,17 +1127,23 @@ fn draw_row(
     };
     let mut widget = Button::new(label);
     widget = match action {
-        Action::Join => widget
-            .primary()
-            .pending(joining.then_some(texts::actions_joining())),
+        Action::Join => widget.pending(joining.then_some(texts::actions_joining())),
         Action::Requested => widget.disabled(true),
         // Focusable, so its tooltip shows on keyboard focus too.
         Action::Declined => widget.unavailable_focusable(),
         _ => widget,
     };
     let button_w = widget.natural_width(ui);
-    let menu_w = if menu { 16.0 + 32.0 } else { 0.0 };
-    let text_w = (width - 56.0 - 16.0 - 16.0 - button_w - menu_w).max(40.0);
+    let menu_w = if menu { space::S2 + 32.0 } else { 0.0 };
+    let stacked = width < STACKED;
+    let picture = if stacked { TILE_SMALL } else { TILE };
+    let x = left + picture + space::S4;
+    let text_w = if stacked {
+        width - picture - space::S4
+    } else {
+        width - picture - 2.0 * space::S4 - button_w - menu_w
+    }
+    .max(40.0);
     let language = languages
         .iter()
         .find(|l| l.code == listing.language)
@@ -1173,12 +1151,17 @@ fn draw_row(
     let members = texts::row_members(listing.member_count.max(0) as u64);
     let topic = texts::topic(&listing.topic).unwrap_or(&listing.topic);
     let meta = texts::row_meta(language, topic, &members);
-    let name = Block::wrapped(ui, &listing.name, NAME, c.text, text_w);
-    let description = Block::wrapped(ui, &listing.description, DESCRIPTION, c.text, text_w);
-    let meta = Block::wrapped(ui, &meta, META, c.muted, text_w);
+    let name = Block::wrapped(ui, &listing.name, text::TITLE_SM, c.text, text_w);
+    let description = Block::wrapped(ui, &listing.description, text::BODY, c.text, text_w);
+    let meta = Block::wrapped(ui, &meta, text::META, c.muted, text_w);
     let text_h = name.height() + 1.0 + description.height() + 1.0 + meta.height();
-    let inner_h = text_h.max(56.0);
-    let height = 14.0 + inner_h + 13.0 + 1.0;
+    let inner_h = text_h.max(picture);
+    let buttons_h = if stacked {
+        space::S2 + control::MD
+    } else {
+        0.0
+    };
+    let height = 14.0 + inner_h + buttons_h + 13.0 + 1.0;
     let rect = Rect::from_min_size(pos2(left, top), vec2(width, height));
     let mid = top + 14.0 + inner_h / 2.0;
     let painter = ui.painter().clone();
@@ -1186,12 +1169,13 @@ fn draw_row(
         crate::widgets::rule_h(&painter, c.border, left..=left + width, rect.bottom() - 1.0);
     }
 
-    let at = pos2(left, mid - 28.0);
+    // Beside text of many lines the picture stands at its top.
+    let at = pos2(left, top + 14.0);
+    let at = Rect::from_min_size(at, egui::Vec2::splat(picture));
     let icon = listing.icon_url.as_deref();
     tile(ui, app, at, listing.server_id, &listing.name, icon);
 
-    let x = left + 56.0 + 16.0;
-    let mut y = mid - text_h / 2.0;
+    let mut y = top + 14.0 + (picture - text_h).max(0.0) / 2.0;
     let heading = ui.interact(
         Rect::from_min_size(pos2(x, y), name.size()),
         Id::unique(("gelabber-discover-name", listing.server_id)),
@@ -1204,9 +1188,15 @@ fn draw_row(
     y += description.height() + 1.0;
     meta.paint(&painter, pos2(x, y));
 
-    // The "…" at the right edge, the button 16px before it.
+    // The button and the "…" at the right edge, or under the text.
+    let (button_x, mid) = if stacked {
+        (x, rect.bottom() - 14.0 - control::MD / 2.0)
+    } else {
+        (left + width - menu_w - button_w, mid)
+    };
     let more = menu.then(|| {
-        let more = Rect::from_min_size(pos2(left + width - 32.0, mid - 16.0), vec2(32.0, 32.0));
+        let more_x = button_x + button_w + space::S2;
+        let more = Rect::from_min_size(pos2(more_x, mid - 16.0), vec2(32.0, 32.0));
         let menu_label = texts::actions_more(&listing.name);
         let response = ui.add(
             IconButton::new(Icon::More, &menu_label)
@@ -1216,10 +1206,13 @@ fn draw_row(
         );
         (more, response)
     });
-    let button = Rect::from_min_size(
-        pos2(left + width - menu_w - button_w, mid - 18.0),
-        vec2(button_w, 36.0),
-    );
+    let button = Rect::from_min_size(pos2(button_x, mid - 18.0), vec2(button_w, 36.0));
+    // Calm in a list of many; under the pointer it is the main one.
+    let widget = if action == Action::Join && ui.rect_contains_pointer(button) {
+        widget.primary()
+    } else {
+        widget
+    };
     let response = ui.put(button, widget.width(button_w));
     if action == Action::Declined
         && let Some(at) = listing.retry_at

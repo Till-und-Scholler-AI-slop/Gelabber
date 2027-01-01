@@ -1,4 +1,8 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  QueryClient,
+  QueryClientProvider,
+  useQuery,
+} from "@tanstack/react-query";
 import {
   afterEach,
   beforeEach,
@@ -36,7 +40,6 @@ vi.mock("../messages/types.ts", async (original) => ({
   asPreviewList: (value: unknown) => (Array.isArray(value) ? value : []),
 }));
 
-import { useSession } from "../auth/store.ts";
 import { useForwardTarget } from "./forwardTarget.ts";
 import { useReportTarget } from "../reports/reportTarget.ts";
 import {
@@ -51,6 +54,7 @@ import {
   useDisplaySettings,
 } from "../messages/displaySettings.ts";
 import { bindDraftAccount, loadDraft } from "../messages/drafts.ts";
+import { mentionMembers } from "../messages/mentions.ts";
 import { replyTo, type Message } from "../messages/types.ts";
 import {
   resetPendingMessages,
@@ -69,15 +73,26 @@ import {
   FlagsToModerators,
   OpenProfile,
 } from "./messagePaneContext.ts";
+import { InServer } from "../people/InServer.tsx";
 import { PanePersonPlace } from "../people/panePlace.ts";
 import { ServerPeople } from "../people/shownPerson.ts";
 import { PLAIN_NAME, type NameStyle } from "../people/nameStyle.ts";
 import { closeListingCard, useListingCardTarget } from "../people/requests.ts";
+import {
+  applyMemberJoined,
+  applyMemberProfile,
+  applyMemberRemoved,
+  applyServerLook,
+  serverKeys,
+} from "../servers/queries.ts";
+import type { Member, ServerDetail } from "../servers/types.ts";
 import { MessageRow } from "./MessageRow.tsx";
 import { avatarFrames } from "./profileStyle.ts";
 import { typed } from "./shortcutSheet.testing.ts";
 import { OpenViewer } from "./openViewer.ts";
 import { releaseUnreadHold } from "../messages/unreadHold.ts";
+import { signIn } from "../auth/session.testing.ts";
+import { typeAcrossFrame } from "../messages/typing.testing.ts";
 
 const message: Message = {
   id: "m1",
@@ -113,19 +128,7 @@ beforeEach(() => {
   // Both outlive the row, as they do when it scrolls out of view.
   bindDraftAccount(null);
   resetEditDrafts();
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "u1",
-      email: "ada@example.com",
-      name: "Ada",
-      username: "ada",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("u1", "Ada");
 });
 
 type RowProps = {
@@ -233,6 +236,10 @@ describe("the line that someone joined", () => {
       .toHaveTextContent("Bobist dem Server beigetreten");
   });
 });
+
+/** What is wanted less often stands behind "Mehr". */
+const unfold = (menu: ReturnType<typeof page.getByRole>) =>
+  userEvent.click(menu.getByRole("menuitem", { name: "Mehr" }));
 
 describe("message menu", () => {
   it("opens at „Weitere Aktionen“ with focus inside, moves by arrow keys, and Esc hands focus back", async () => {
@@ -382,6 +389,7 @@ describe("message menu", () => {
       screen.getByRole("button", { name: "Weitere Aktionen" }),
     );
     const menu = page.getByRole("menu", { name: "Nachricht von Bea" });
+    await unfold(menu);
     await userEvent.click(
       menu.getByRole("menuitem", { name: "Link kopieren" }),
     );
@@ -518,16 +526,18 @@ describe("message menu", () => {
       kind: "message",
       id: "m1",
       author: { id: "u2", name: "Bea" },
+      excerpt: "Treffen wir uns um acht?",
+      to: ["operator"],
     });
   });
 
-  it("flags someone else's message in a server channel to its moderators (GEL-136)", async () => {
-    useReportTarget.setState({ target: null });
+  it("asks who gets the report of a message in a server channel (GEL-136)", async () => {
     const bea = {
       ...message,
       author: { id: "u2", name: "Bea", avatar_url: null },
     };
-    const menuOf = async (inServer: boolean) => {
+    const reported = async (inServer: boolean) => {
+      useReportTarget.setState({ target: null });
       const row = rowElement(bea, () => {}, { mine: false, canDelete: false });
       const screen = await render(
         <FlagsToModerators.Provider value={inServer}>
@@ -537,32 +547,22 @@ describe("message menu", () => {
       await userEvent.click(
         screen.getByRole("button", { name: "Weitere Aktionen" }),
       );
-      const menu = page.getByRole("menu", { name: "Nachricht von Bea" });
-      await expect.element(menu).toBeVisible();
-      return { screen, menu };
+      await userEvent.click(
+        page
+          .getByRole("menu", { name: "Nachricht von Bea" })
+          .getByRole("menuitem", { name: "Nachricht melden" }),
+      );
+      await screen.unmount();
+      return useReportTarget.getState().target;
     };
-    // A DM has no moderators: only the operator's report.
-    const dm = await menuOf(false);
-    await expect
-      .element(dm.menu.getByRole("menuitem", { name: "Nachricht melden" }))
-      .toBeVisible();
-    await expect
-      .element(dm.menu.getByRole("menuitem", { name: "An Moderation melden" }))
-      .not.toBeInTheDocument();
-    await dm.screen.unmount();
-
-    const channel = await menuOf(true);
-    await expect
-      .element(channel.menu.getByRole("menuitem", { name: "Nachricht melden" }))
-      .toBeVisible();
-    await userEvent.click(
-      channel.menu.getByRole("menuitem", { name: "An Moderation melden" }),
-    );
-    expect(useReportTarget.getState().target).toEqual({
-      kind: "flag",
+    // A DM has no moderators.
+    expect(await reported(false)).toMatchObject({ to: ["operator"] });
+    expect(await reported(true)).toEqual({
+      kind: "message",
       id: "m1",
       author: { id: "u2", name: "Bea" },
       excerpt: "Treffen wir uns um acht?",
+      to: ["moderators", "operator"],
     });
   });
 
@@ -832,23 +832,13 @@ describe("emoji by name in the editor (GEL-344)", () => {
       .element(screen.getByRole("listbox", { name: "Emojis" }))
       .toBeVisible();
     // No frame is drawn between the pick and the next key.
-    const held: FrameRequestCallback[] = [];
-    const frame = vi
-      .spyOn(window, "requestAnimationFrame")
-      .mockImplementation((callback) => held.push(callback));
-    try {
-      await userEvent.keyboard("{Tab}a");
-    } finally {
-      frame.mockRestore();
-    }
-    for (const callback of held) callback(performance.now());
-    await userEvent.keyboard("b");
+    await typeAcrossFrame("{Tab}a", "b");
     await expect.element(editor).toHaveValue("Treffen wir uns um acht? 😀 ab");
   });
 });
 
 describe("the editor's emoji button (GEL-188)", () => {
-  const picker = page.getByRole("dialog", { name: "Emoji einfügen" });
+  const picker = page.getByRole("group", { name: "Emoji einfügen" });
 
   async function renderEditor() {
     const row = await renderRow();
@@ -915,6 +905,12 @@ describe("the editor's emoji button (GEL-188)", () => {
     await pick("grinsendes Gesicht", true);
     await expect.element(editor).toHaveValue("Treffen😀 wir uns um acht?");
     await expect.element(picker).toBeVisible();
+    // Esc in the text closes the picker first, not the edit.
+    (editor.element() as HTMLTextAreaElement).focus();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(picker).not.toBeInTheDocument();
+    await expect.element(editor).toBeVisible();
+    await openPicker();
     await pick("grinsendes Gesicht mit großen Augen", false);
     await expect.element(picker).not.toBeInTheDocument();
     await expect.element(editor).toHaveValue("Treffen😀😃 wir uns um acht?");
@@ -974,7 +970,7 @@ describe("a row that cannot be drawn", () => {
     const failed = screen.getByText(notice);
     await expect.element(failed).toBeVisible();
     // Who wrote it and when, as far as they are readable.
-    await expect.element(screen.getByText(/^Bea · \d/)).toBeVisible();
+    await expect.element(screen.getByText(/^Bea, \d/)).toBeVisible();
     await expect
       .element(screen.getByRole("button", { name: "Erneut versuchen" }))
       .toBeVisible();
@@ -1047,6 +1043,9 @@ describe("reactions (GEL-181)", () => {
     const add = screen.getByRole("button", { name: "Reaktion hinzufügen" });
     await userEvent.click(add);
     const dialog = page.getByRole("dialog", { name: "Reaktion auswählen" });
+    await userEvent.click(
+      dialog.getByRole("button", { name: "Andere Reaktion auswählen" }),
+    );
     await expect
       .element(dialog.getByRole("searchbox", { name: "Emoji suchen" }))
       .toBeVisible();
@@ -1643,7 +1642,7 @@ describe("a message that was not sent (GEL-216)", () => {
     try {
       const screen = await render(failedRow(queued));
       await expect
-        .element(screen.getByText("Wird gesendet, sobald die Verbindung steht"))
+        .element(screen.getByText("Wartet auf die Verbindung"))
         .toBeVisible();
       for (const name of ["Erneut senden", "Bearbeiten", "Verwerfen"])
         await expect
@@ -1756,6 +1755,111 @@ describe("the author's avatar frame (GEL-335)", () => {
     await screen.rerender(rowElement(message, () => {}));
     expect(avatar().closest(".gel-deco")).toBeNull();
     expect(avatar().getBoundingClientRect().width).toBe(framed);
+  });
+});
+
+describe("mentions of a server's members", () => {
+  const userId = (n: number) =>
+    `0190f7a2-0000-7000-8000-${String(n).padStart(12, "0")}`;
+  const mentioning = (n: number): Message => ({
+    ...message,
+    id: `m${n}`,
+    // Left the server: looked for among all members, found nowhere.
+    author: { id: userId(1000 + n), name: "Ada", avatar_url: null },
+    content: `Hallo <@${userId(1)}>, Nachricht ${n}`,
+  });
+  const context = (members: ReturnType<typeof mentionMembers>) => ({
+    members,
+    mentionable: members,
+    roles: [],
+    channels: [],
+    me: "u1",
+    keywords: false,
+  });
+
+  it("reads a big server's members once, however many messages show", async () => {
+    const SIZE = 300;
+    let reads = 0;
+    const members = Array.from({ length: SIZE }, (_, n) => ({
+      get id() {
+        reads++;
+        return userId(n);
+      },
+      name: `Mitglied ${n}`,
+    }));
+    const screen = await render(
+      <MentionContext.Provider value={context(members)}>
+        <BanAuthor.Provider value={vi.fn()}>
+          {Array.from({ length: 10 }, (_, n) => (
+            <div key={n}>
+              {rowElement(mentioning(n), () => {}, { mine: false })}
+            </div>
+          ))}
+        </BanAuthor.Provider>
+      </MentionContext.Provider>,
+    );
+    expect(
+      screen.getByText("@Mitglied 1", { exact: true }).elements(),
+    ).toHaveLength(10);
+    // Once for all, and a few of the one person whose name shows.
+    expect(reads).toBeLessThan(2 * SIZE);
+  });
+
+  it("follows a member's names, their leaving and coming back in a message already shown", async () => {
+    const client = new QueryClient();
+    const key = serverKeys.detail("u1", 1, "s1");
+    const bob = {
+      user_id: userId(1),
+      name: "Bob",
+      username: "bob",
+      role_ids: [],
+    } as unknown as Member;
+    client.setQueryData(key, { id: "s1", members: [bob] });
+    const shown = mentioning(2);
+    function Channel() {
+      const { data } = useQuery<ServerDetail>({
+        queryKey: key,
+        enabled: false,
+      });
+      const { members } = data!;
+      return (
+        <InServer server={{ members }}>
+          <MentionContext.Provider value={context(mentionMembers(members))}>
+            {rowElement(shown, () => {}, { mine: false })}
+          </MentionContext.Provider>
+        </InServer>
+      );
+    }
+    const screen = await render(
+      <QueryClientProvider client={client}>
+        <Channel />
+      </QueryClientProvider>,
+    );
+    const text = screen.getByText(/Nachricht 2$/).first();
+    const says = (name: string) =>
+      expect.element(text).toHaveTextContent(`Hallo @${name}, Nachricht 2`);
+    await says("Bob");
+    applyServerLook(client, "u1", 1, "s1", bob.user_id, { nickname: "Bobby" });
+    await says("Bobby");
+    applyServerLook(client, "u1", 1, "s1", bob.user_id, { nickname: null });
+    applyMemberProfile(client, "u1", 1, {
+      user_id: bob.user_id,
+      name: "Robert $& (Bob)",
+      username: "bob",
+      avatar_url: null,
+      status_text: null,
+      status_emoji: null,
+      accent_color: null,
+      avatar_decoration: null,
+      name_font: null,
+      name_color: null,
+      tag: null,
+    });
+    await says("Robert $& (Bob)");
+    applyMemberRemoved(client, "u1", 1, "s1", bob.user_id);
+    await says("Unbekannt");
+    applyMemberJoined(client, "u1", 1, "s1", bob);
+    await says("Bob");
   });
 });
 
@@ -1991,7 +2095,7 @@ describe("forwarding (GEL-151)", () => {
   it("says where a forwarded message is from and leads there", async () => {
     const screen = await render(inPane({ ...message, forward }));
     await expect
-      .element(screen.getByText(/^Weitergeleitet · #spiele · /))
+      .element(screen.getByText(/^Weitergeleitet, #spiele, /))
       .toBeVisible();
     await expect
       .element(screen.getByRole("button", { name: "Zum Original" }))
@@ -2004,7 +2108,7 @@ describe("forwarding (GEL-151)", () => {
       inPane({ ...message, forward: { created_at } }),
     );
     await expect
-      .element(screen.getByText(/^Weitergeleitet · \d/))
+      .element(screen.getByText(/^Weitergeleitet, \d/))
       .toBeVisible();
     expect(
       screen.getByRole("button", { name: "Zum Original" }).query(),

@@ -1,7 +1,7 @@
-// The figures the connection views draw from the diagnostics samples: the
-// ping of the last samples, and the flows grouped the way people think of
-// them (everyone's voice in one row, a camera's layers in one row). Shared
-// by the call bar's connection popover and the diagnostics tab.
+// What the connection views draw from the diagnostics samples: the verdict,
+// and the flows grouped the way people think of them (everyone's voice in
+// one row, a camera's layers in one row). Shared by the call bar's
+// connection popover and the diagnostics.
 
 import { translate } from "../i18n/catalog.ts";
 import { diagnostics } from "../i18n/catalogs/diagnostics.ts";
@@ -9,24 +9,14 @@ import {
   CALL_QUALITY_LIMITS,
   SOURCE_LABEL,
   callQuality,
+  sumKnown,
+  useVoiceDiagnostics,
+  worst,
+  type CallQuality,
   type ConnectionRole,
   type ConnectionSnapshot,
-  type DiagnosticSample,
   type FlowStats,
 } from "./diagnostics.ts";
-
-/** The ping of the last `count` samples, oldest first, padded with null at
- * the start until that many were taken; null also where a sample measured
- * none. */
-export function pingHistory(
-  samples: readonly DiagnosticSample[],
-  count: number,
-): (number | null)[] {
-  const recent = samples
-    .slice(-count)
-    .map((sample) => callQuality(sample.voice)?.rttMs ?? null);
-  return [...Array<null>(count - recent.length).fill(null), ...recent];
-}
 
 export type QualityTone = "good" | "weak" | "bad";
 
@@ -35,15 +25,38 @@ function tone(value: number, limits: readonly number[]): QualityTone {
   return value >= bad! ? "bad" : value >= weak! ? "weak" : "good";
 }
 
-/** The call bar's colours for a ping: weak and bad where the quality drops
+/** The colour of an audio loss, 0–1: weak and bad where the quality drops
  * to two bars and one bar. */
-export function pingTone(ms: number): QualityTone {
-  return tone(ms, CALL_QUALITY_LIMITS.rttMs);
-}
-
-/** The same for audio loss, 0–1. */
 export function lossTone(ratio: number): QualityTone {
   return tone(ratio, CALL_QUALITY_LIMITS.loss);
+}
+
+/** How the call's connection does, in one of a few plain sentences. */
+export type ConnectionVerdict = "measuring" | "good" | "loss" | "delay";
+
+export const VERDICT_TEXT = {
+  measuring: "flows.waiting",
+  good: "verdict.good",
+  loss: "verdict.loss",
+  delay: "verdict.delay",
+} as const;
+
+/** From two bars down something is worth saying: sound that goes missing
+ * before sound that comes late. */
+export function connectionVerdict(
+  quality: CallQuality | null,
+): ConnectionVerdict {
+  if (!quality) return "measuring";
+  if (quality.level > 2) return "good";
+  return quality.loss !== null && lossTone(quality.loss) !== "good"
+    ? "loss"
+    : "delay";
+}
+
+export function useConnectionVerdict(): ConnectionVerdict {
+  const sample = useVoiceDiagnostics((state) => state.latest?.voice ?? null);
+  const measuring = useVoiceDiagnostics((state) => state.polling.voice);
+  return connectionVerdict(measuring ? callQuality(sample) : null);
 }
 
 export type FlowGroup = {
@@ -80,13 +93,6 @@ function flowName(role: ConnectionRole, flow: FlowStats): string {
   return translate(diagnostics, SOURCE_LABEL[flow.source]);
 }
 
-function worst(values: (number | null)[]): number | null {
-  const known = values.filter(
-    (value): value is number => value !== null && Number.isFinite(value),
-  );
-  return known.length > 0 ? Math.max(...known) : null;
-}
-
 function limitOf(flow: FlowStats): FlowGroup["limitedBy"] {
   const reason = flow.qualityLimitationReason;
   return reason === "cpu" || reason === "bandwidth" || reason === "other"
@@ -111,11 +117,6 @@ export function flowGroups(
     .map(([key, flows]): FlowGroup => {
       const first = flows[0]!;
       const codecs = new Set(flows.map((flow) => flow.codec));
-      const rates = flows
-        .map((flow) => flow.measuredBitrateBps)
-        .filter(
-          (value): value is number => value !== null && Number.isFinite(value),
-        );
       const largest = flows.reduce((best, flow) =>
         (flow.width ?? 0) * (flow.height ?? 0) >
         (best.width ?? 0) * (best.height ?? 0)
@@ -129,7 +130,7 @@ export function flowGroups(
         name: flowName(role, first),
         count: flows.length,
         codec: codecs.size === 1 ? first.codec : null,
-        bitrateBps: rates.length > 0 ? rates.reduce((a, b) => a + b, 0) : null,
+        bitrateBps: sumKnown(flows.map((flow) => flow.measuredBitrateBps)),
         loss: worst(flows.map((flow) => flow.packetLoss)),
         jitterMs: worst(flows.map((flow) => flow.jitterMs)),
         width: largest.width,
@@ -147,12 +148,10 @@ export function directionTotal(
   snapshots: readonly (ConnectionSnapshot | null)[],
   direction: "send" | "recv",
 ): number | null {
-  const rates = snapshots
-    .flatMap((snapshot) => snapshot?.flows ?? [])
-    .filter((flow) => flow.direction === direction)
-    .map((flow) => flow.measuredBitrateBps)
-    .filter(
-      (value): value is number => value !== null && Number.isFinite(value),
-    );
-  return rates.length > 0 ? rates.reduce((a, b) => a + b, 0) : null;
+  return sumKnown(
+    snapshots
+      .flatMap((snapshot) => snapshot?.flows ?? [])
+      .filter((flow) => flow.direction === direction)
+      .map((flow) => flow.measuredBitrateBps),
+  );
 }

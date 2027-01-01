@@ -1,6 +1,7 @@
 //! The mentions inbox, `GET /api/me/mentions` (GEL-221): the last 30 days
 //! of mentions across servers and DMs, as the caller reads them.
-use crate::common;
+use crate::common::{self, create_server, text_channel_id};
+use crate::roles::user;
 
 use axum::http::{Method, StatusCode};
 use common::Client;
@@ -22,47 +23,17 @@ struct Server {
     channel: String,
 }
 
-async fn user(pool: &PgPool, email: &str, name: &str) -> Client {
-    let mut client = Client::new(pool.clone());
-    client.bootstrap().await;
-    let r = client.register(email, "test-pass-123", name).await;
-    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
-    client
-}
-
 async fn server(owner: &mut Client, name: &str) -> Server {
-    let r = owner
-        .send(Method::POST, "/api/servers", Some(json!({"name": name})))
-        .await;
-    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
-    let channel = r.body["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["kind"] == "text")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let r = create_server(owner, name).await;
+    let channel = text_channel_id(&r);
     Server {
-        id: r.body["id"].as_str().unwrap().to_owned(),
+        id: r["id"].as_str().unwrap().to_owned(),
         channel,
     }
 }
 
 async fn join(owner: &mut Client, member: &mut Client, server: &Server) {
-    let invite = owner
-        .send(
-            Method::POST,
-            &format!("/api/servers/{}/invites", server.id),
-            Some(json!({})),
-        )
-        .await;
-    let code = invite.body["code"].as_str().unwrap();
-    let joined = member
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
+    common::join(owner, member, &server.id).await;
 }
 
 async fn setup(pool: &PgPool) -> World {
@@ -125,7 +96,7 @@ fn texts(page: &Value) -> Vec<String> {
         .collect()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn lists_mentions_across_servers_and_dms_newest_first(pool: PgPool) {
     let World {
         mut ada,
@@ -196,7 +167,7 @@ async fn lists_mentions_across_servers_and_dms_newest_first(pool: PgPool) {
     assert_eq!(entries[1]["message"]["reply"]["excerpt"], "Wer kocht?");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn leaves_out_what_bob_cannot_read_or_wrote(pool: PgPool) {
     let World {
         mut ada,
@@ -302,7 +273,7 @@ async fn leaves_out_what_bob_cannot_read_or_wrote(pool: PgPool) {
 /// `@everyone` reaches whoever was a member when it was written, unless
 /// they ignore crowds in that server (GEL-207), as does `@here`; a personal
 /// mention still counts there.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn crowds_count_from_joining_until_ignored(pool: PgPool) {
     let World {
         mut ada,
@@ -349,7 +320,7 @@ async fn crowds_count_from_joining_until_ignored(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn pages_walk_every_mention_once(pool: PgPool) {
     let World {
         mut ada,

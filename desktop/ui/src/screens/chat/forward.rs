@@ -5,7 +5,7 @@
 use std::cmp::Reverse;
 use std::collections::HashMap;
 
-use egui::{Context, Rect, Sense, Ui, pos2, vec2};
+use egui::{Context, Rect, Ui, pos2, vec2};
 use gelabber_client::store::SendStage;
 use gelabber_client::{
     ApiError, AuthorKind, Badge, ChannelKind, Client, ForwardTarget, Message, OpState, Permission,
@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use super::{clipboard, composer, mentions, poll};
 use crate::app::AppCtx;
-use crate::bot_label::{self, BotLabel};
+use crate::bot_label;
 use crate::icons::Icon;
 use crate::images::Images;
 use crate::rules;
@@ -223,7 +223,11 @@ impl ForwardDialog {
         let sending = self.sending;
         let (mut copy, mut send) = (false, false);
         let mut picked = None;
+        let author = bot_label::spoken(&self.author, self.kind);
+        let what = format!("{author}: {}", self.excerpt);
         let output = Modal::new("forward", texts::forward_title())
+            .about(&what)
+            .search()
             .dirty(!sending && !self.comment.trim().is_empty())
             .show(
                 ctx,
@@ -232,7 +236,7 @@ impl ForwardDialog {
                     let label = texts::composer_notifies_send();
                     let button = Button::new(label)
                         .primary()
-                        .disabled(!ready)
+                        .needs(ready)
                         .pending(sending.then_some(texts::row_sending()));
                     send |= ui.add(button).clicked() && !sending;
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -282,23 +286,6 @@ impl ForwardDialog {
         let c = Theme::of(ui.ctx()).c;
         ui.spacing_mut().item_spacing.y = 0.0;
 
-        let width = ui.available_width();
-        let who = line(ui, &self.author, text::UI.weight(600.0), c.text, width);
-        let bot = BotLabel::of(ui, self.kind);
-        let end = who.width() + bot_label::width(bot.as_ref());
-        let room = (width - end - 6.0).max(0.0);
-        let what = line(ui, &self.excerpt, text::UI, c.muted, room);
-        let (quote, response) = ui.allocate_exact_size(vec2(width, who.height()), Sense::hover());
-        who.paint(ui.painter(), quote.min);
-        if let Some(bot) = &bot {
-            bot.paint(ui, quote.min + vec2(who.width(), who.height() / 2.0));
-        }
-        what.paint(ui.painter(), quote.min + vec2(end + 6.0, 0.0));
-        let author = bot_label::spoken(&self.author, self.kind);
-        let said = format!("{author} {}", self.excerpt);
-        announce(&response, egui::Role::Label, &said);
-
-        ui.add_space(GAP);
         let query = self.picker.query.trim();
         let empty = if query.is_empty() {
             texts::forward_none().to_owned()
@@ -311,7 +298,7 @@ impl ForwardDialog {
             "forward",
             &mut self.picker,
             texts::forward_search(),
-            texts::forward_search_placeholder(),
+            texts::forward_search(),
             rows,
             &empty,
             self.sending,
@@ -329,16 +316,15 @@ impl ForwardDialog {
         }
 
         ui.add_space(GAP);
-        text::label(ui, texts::forward_comment(), text::UI, c.text);
-        ui.add_space(space::S1_5);
         controls::textarea_with(
             ui,
             "forward-comment",
             texts::forward_comment(),
             &mut self.comment,
-            60.0,
+            64.0,
             refused.is_some(),
             TextareaExtras {
+                placeholder: Some(texts::forward_comment()),
                 read_only: self.sending,
                 ..TextareaExtras::default()
             },
@@ -370,7 +356,7 @@ impl ForwardDialog {
             }
             let chip = Rect::from_min_size(at, vec2(w, CHIP));
             ui.painter()
-                .rect_filled(chip, corner(CHIP / 2.0), c.selected);
+                .rect_filled(chip, corner(theme.radius.sm), c.selected);
             let text = pos2(chip.left() + 10.0, chip.center().y - name.height() / 2.0);
             name.paint(ui.painter(), text);
             let close = Rect::from_min_max(pos2(chip.right() - CHIP, chip.top()), chip.max);

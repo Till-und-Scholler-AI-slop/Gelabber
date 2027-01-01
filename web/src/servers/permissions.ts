@@ -1,8 +1,4 @@
-// The nineteen coarse flags (issue #4, `moderate_members` since v0.10,
-// `administrator` since GEL-319, `create_invites` since GEL-327,
-// `add_reactions`, `embed_links` and `read_history` since GEL-329, `speak`,
-// `camera` and `voice_activity` since GEL-84, `view_channels` since
-// GEL-103, `pin_messages` since GEL-116), in the API's canonical order, with the key of the copy the
+// The coarse flags in the API's canonical order, with the key of the copy the
 // settings page shows (`serverSettings` `permission.<key>.label` / `.hint`).
 // Mirrors `backend/api/src/servers/permissions.rs`.
 

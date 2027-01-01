@@ -1,28 +1,33 @@
-//! "Datenschutz" (pages/PrivacyArea.tsx): who may send the account message
-//! and friend requests (GEL-320) and who sees its whole profile card
-//! (GEL-102), kept in the account, then the domains whose links open
-//! without the question before another site, on this device (GEL-161).
+//! "Privatsphäre": who may send the account requests (GEL-320) and who sees
+//! its whole profile (GEL-102), whom it blocks, the domains whose links open
+//! without a question (GEL-161), and whether notifications say what was
+//! written.
 
 use egui::Ui;
-use gelabber_client::{FriendRequestsFrom, PrivacyPatch, SET_PRIVACY};
-use gelabber_i18n::{common, settings as texts};
+use gelabber_client::{FriendRequestsFrom, NotificationPrivacy, PrivacyPatch, SET_PRIVACY};
+use gelabber_i18n::{common, notifications, settings as texts};
 
-use super::controls::{self, RowButton, Scope};
-use super::{Section, op_pending, prefs, settled};
+use super::controls::{self, Named, RowButton};
+use super::notifications::{Part, State as Notices};
+use super::{op_pending, prefs, settled};
 use crate::app::AppCtx;
-use crate::text::{self, Block};
-use crate::theme::Theme;
 
 #[derive(Default)]
 pub struct State {
     saving: bool,
     /// The last save failed: its note shows under the group.
     failed: bool,
+    notices: Notices,
 }
 
 pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     requests(ui, app, s);
+    controls::group_legend(ui, texts::privacy_blocked_title());
+    crate::screens::shell::blocks::list(ui, app);
+    controls::group_gap(ui);
     trusted(ui);
+    controls::group_gap(ui);
+    messages(ui, app, &mut s.notices);
 }
 
 /// The account's settings, each saved at once.
@@ -38,108 +43,41 @@ fn requests(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         return;
     };
     let busy = s.saving || op_pending(app, SET_PRIVACY);
-    let save = |s: &mut State, patch: PrivacyPatch| {
-        s.saving = true;
-        s.failed = false;
-        app.client.set_privacy(patch);
-    };
-    let c = Theme::of(ui.ctx()).c;
-    controls::section_legend(
-        ui,
-        Section::Requests,
-        texts::privacy_requests_title(),
-        Scope::Account,
-    );
+    let mut patch = PrivacyPatch::default();
+    controls::group_legend(ui, texts::privacy_requests_title());
     let mut messages = stored.message_requests;
-    if controls::switch_row(
-        ui,
-        "message-requests",
-        texts::privacy_requests_messages(),
-        Some(texts::privacy_requests_messages_hint()),
-        &mut messages,
-        busy,
-    ) {
-        save(
-            s,
-            PrivacyPatch {
-                message_requests: Some(messages),
-                ..PrivacyPatch::default()
-            },
-        );
+    let named = Named::new(texts::privacy_requests_messages())
+        .hint(texts::privacy_requests_messages_hint());
+    if controls::switch_row(ui, "message-requests", named, &mut messages, busy) {
+        patch.message_requests = Some(messages);
     }
-
-    // Stacked row: label, hint, the select.
-    let row_top = ui.cursor().min;
-    ui.add_space(12.0);
-    let name = texts::privacy_requests_friends();
-    controls::paint(ui, ui.cursor().min, name, text::UI, c.text);
-    ui.add_space(text::UI.line_px() + 4.0);
-    controls::hint(ui, texts::privacy_requests_friends_hint());
-    ui.add_space(10.0);
     let options: Vec<(String, String)> = FriendRequestsFrom::ALL
         .iter()
         .map(|from| (key(*from).to_owned(), label(*from).to_owned()))
         .collect();
-    let widest = options
-        .iter()
-        .map(|(_, shown)| Block::single(ui, shown, text::BODY, c.text).width())
-        .fold(0.0, f32::max);
     let mut chosen = key(stored.friend_requests).to_owned();
-    let changed = controls::column(ui, widest + 12.0 + 34.0, |ui| {
-        controls::select_named(ui, "friend-requests", Some(name), &options, &mut chosen)
-    });
-    if let Some(from) = FriendRequestsFrom::ALL
-        .into_iter()
-        .find(|from| key(*from) == chosen)
-        .filter(|from| changed && !busy && *from != stored.friend_requests)
-    {
-        save(
-            s,
-            PrivacyPatch {
-                friend_requests: Some(from),
-                ..PrivacyPatch::default()
-            },
-        );
+    let name = texts::privacy_requests_friends();
+    if controls::select_row(ui, "friend-requests", name, &options, &mut chosen) && !busy {
+        patch.friend_requests = FriendRequestsFrom::ALL
+            .into_iter()
+            .find(|from| key(*from) == chosen);
     }
-    ui.add_space(12.0);
-    crate::widgets::rule_h(
-        ui.painter(),
-        c.border,
-        row_top.x..=row_top.x + ui.available_width(),
-        ui.cursor().min.y,
-    );
-    ui.add_space(1.0);
     let mut friends_only = stored.card_friends_only;
-    if controls::switch_row(
-        ui,
-        "card-friends-only",
-        texts::privacy_card_friends_only(),
-        Some(texts::privacy_card_friends_only_hint()),
-        &mut friends_only,
-        busy,
-    ) {
-        save(
-            s,
-            PrivacyPatch {
-                card_friends_only: Some(friends_only),
-                ..PrivacyPatch::default()
-            },
-        );
+    let named =
+        Named::new(texts::privacy_card_friends_only()).tip(texts::privacy_card_friends_only_hint());
+    if controls::switch_row(ui, "card-friends-only", named, &mut friends_only, busy) {
+        patch.card_friends_only = Some(friends_only);
+    }
+    if patch != PrivacyPatch::default() {
+        s.saving = true;
+        s.failed = false;
+        app.client.set_privacy(patch);
     }
     if s.failed {
-        ui.add_space(6.0);
-        let w = ui.available_width();
-        controls::read_paragraph(
-            ui,
-            "gelabber-privacy-requests-failed",
-            egui::Role::Alert,
-            texts::privacy_requests_failed(),
-            text::META,
-            c.danger,
-            w,
-        );
+        let id = "gelabber-privacy-requests-failed";
+        controls::failed(ui, id, texts::privacy_requests_failed());
     }
-    ui.add_space(32.0);
+    controls::group_gap(ui);
 }
 
 fn key(from: FriendRequestsFrom) -> &'static str {
@@ -162,20 +100,10 @@ fn label(from: FriendRequestsFrom) -> &'static str {
 
 fn trusted(ui: &mut Ui) {
     let ctx = ui.ctx().clone();
-    let c = Theme::of(&ctx).c;
-    controls::section_legend(
-        ui,
-        Section::TrustedDomains,
-        texts::privacy_trusted_title(),
-        Scope::Device,
-    );
-    controls::hint(ui, texts::privacy_trusted_hint());
-    ui.add_space(12.0);
+    controls::group_legend(ui, texts::privacy_trusted_title());
     let trusted = prefs::get(&ctx).trusted_domains;
     if trusted.is_empty() {
-        let empty = texts::privacy_trusted_empty();
-        let shown = text::label(ui, empty, text::BODY.line_height(1.6), c.muted);
-        crate::widgets::announce(&shown, egui::Role::Label, empty);
+        controls::empty(ui, texts::privacy_trusted_empty());
         return;
     }
     for domain in &trusted {
@@ -183,6 +111,24 @@ fn trusted(ui: &mut Ui) {
             prefs::update(&ctx, |p| p.trusted_domains.retain(|d| d != domain));
         }
     }
+}
+
+/// What a notification gives away, on every device of the account.
+fn messages(ui: &mut Ui, app: &AppCtx, s: &mut Notices) {
+    s.poll(app);
+    let (stored, busy) = s.stored(app);
+    controls::group_legend(ui, notifications::privacy_title());
+    let mut hide = stored.hide_content;
+    let named = Named::new(notifications::privacy_hide_content())
+        .hint(notifications::privacy_hide_content_hint());
+    if controls::switch_row(ui, "hide-content", named, &mut hide, busy) {
+        let next = NotificationPrivacy {
+            hide_content: hide,
+            ..stored
+        };
+        s.save(app, Part::HideContent, next);
+    }
+    s.failed_note(ui, Part::HideContent);
 }
 
 #[cfg(test)]
@@ -203,9 +149,9 @@ mod tests {
 
     type Harness<'a> = egui_kittest::Harness<'a, Launcher>;
 
-    const MESSAGES: &str = "Nachrichtenanfragen von Mitgliedern gemeinsamer Server";
+    const MESSAGES: &str = "Nachrichtenanfragen von Servermitgliedern";
     const FRIENDS: &str = "Freundschaftsanfragen von";
-    const CARD: &str = "Vollständige Profilkarte nur Freunden zeigen";
+    const CARD: &str = "Ganzes Profil nur Freunden";
 
     fn switch(h: &Harness<'_>, label: &str) -> Option<Toggled> {
         h.query_all_by_role_and_label(Role::Switch, label)
@@ -247,7 +193,7 @@ mod tests {
         })
     }
 
-    /// GEL-320: Datenschutz shows the account's stored choices; a change
+    /// GEL-320: the page shows the account's stored choices; a change
     /// saves only itself at once, and a failed one comes back with a note.
     #[test]
     fn the_request_settings_show_the_stored_values_and_save_a_change() {
@@ -284,11 +230,8 @@ mod tests {
         click_role(&mut harness, Role::ComboBox, FRIENDS);
         click_role(&mut harness, Role::ListBoxOption, "Niemandem");
         wait_for(&mut harness, "the note", |h| {
-            h.query_by_role_and_label(
-                Role::Alert,
-                "Die Einstellung konnte nicht gespeichert werden. Versuche es erneut.",
-            )
-            .is_some()
+            h.query_by_role_and_label(Role::Alert, "Nicht gespeichert. Versuche es noch einmal.")
+                .is_some()
         });
         wait_until_idle(&mut harness);
         assert_eq!(puts.lock()[1..], [json!({"friend_requests": "none"})]);
@@ -334,7 +277,7 @@ mod tests {
         let api = privacy_api(kept, Arc::default());
         let mut harness = launcher(&api, "/settings/privacy#requests");
         wait_for(&mut harness, "the section with the focus", |h| {
-            h.query_by_role_and_label(Role::Heading, "Anfragen und Profil")
+            h.query_by_role_and_label(Role::Heading, "Wer dich erreicht")
                 .is_some_and(|heading| heading.accesskit_node().is_focused())
         });
     }

@@ -47,7 +47,7 @@ use uuid::Uuid;
 use crate::auth::oidc::routes::Peer;
 use crate::auth::session::CurrentUser;
 use crate::directory::own::{self, OwnState, RequestBody};
-use crate::directory::{RequestState, requests};
+use crate::directory::{RequestState, is_member, requests};
 use crate::error::{ApiError, FieldErrors};
 use crate::json::Body;
 use crate::limits::{self, INVITE_PICTURE_PER_MIN, INVITE_PREVIEW_PER_MIN};
@@ -86,7 +86,7 @@ pub fn router() -> Router<AppState> {
 
 /// Lower-case only and without 0/o, 1/l/i: links get read aloud, typed and
 /// retyped from screenshots, so no character may be confusable with another.
-/// 30 symbols × 12 places ≈ 5·10¹⁷ codes. Same alphabet as media tickets.
+/// 31 symbols × 12 places ≈ 8·10¹⁷ codes. Same alphabet as media tickets.
 pub const CODE_LEN: usize = 12;
 
 pub fn generate_code() -> String {
@@ -257,6 +257,9 @@ async fn usable_invites(
     .bind(creator)
     .fetch_all(db)
     .await?;
+    if invites.is_empty() {
+        return Ok(invites);
+    }
     // The rule of `admits`, for every creator at once.
     let admitting = access::holders(db, server_id, Permission::ModerateMembers).await?;
     for view in &mut invites {
@@ -667,13 +670,7 @@ async fn join(
         return Err(ApiError::InviteInvalid);
     }
 
-    let already: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM server_members WHERE server_id = $1 AND user_id = $2)",
-    )
-    .bind(invite.server_id)
-    .bind(user.id)
-    .fetch_one(&mut *tx)
-    .await?;
+    let already = is_member(&mut tx, invite.server_id, user.id).await?;
 
     moderation::require_not_banned(&mut *tx, invite.server_id, user.id).await?;
     let mut waited = false;

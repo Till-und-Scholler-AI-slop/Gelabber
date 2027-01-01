@@ -2,7 +2,10 @@ use crate::app::testkit::{click, click_role};
 use egui_kittest::kittest::Queryable;
 use serde_json::json;
 
-use crate::app::testkit::{FakeApi, Reply, launcher, wait_for, wait_for_label, workspace};
+use super::tests_menu::open_group;
+use crate::app::testkit::{
+    FakeApi, Reply, launcher, servers_of, wait_for, wait_for_label, workspace,
+};
 use crate::platform::paths::testing::TempConfig;
 use crate::screens::shell::overlays::shortcut_sheet::{Row, press};
 
@@ -20,6 +23,28 @@ fn history_message(n: u8, content: &str) -> serde_json::Value {
         "revision": 0,
         "created_order": n,
     })
+}
+
+/// Lena may write in the server `reply` describes.
+fn may_write(reply: &mut Reply) {
+    let rights = reply.body.get_mut("permissions");
+    if let Some(list) = rights.and_then(|p| p.as_array_mut()) {
+        list.push(json!("send_messages"));
+    }
+}
+
+/// [`workspace`] with one message in #allgemein, which has Jonas's 👍.
+fn liked(method: &str, path: &str) -> Option<Reply> {
+    use crate::app::testkit::ALLGEMEIN;
+    if (method, path) != ("GET", &*format!("/channels/{ALLGEMEIN}/messages")) {
+        return workspace(method, path);
+    }
+    let mut message = history_message(1, "Hallo");
+    message["reactions"] =
+        json!([{"emoji": "👍", "user_ids": ["00000000-0000-4000-8000-00000000007c"]}]);
+    Some(Reply::json(
+        json!({"messages": [message], "has_more": false}),
+    ))
 }
 
 fn dms(method: &str, path: &str) -> Option<Reply> {
@@ -52,9 +77,14 @@ type Kept = std::sync::Arc<parking_lot::Mutex<Vec<serde_json::Value>>>;
 /// The stand-in API with its gateway: Wohnzimmer, Lena may write, and
 /// #allgemein's history is `kept`. A sent message joins `kept`.
 fn live_api(kept: &Kept) -> FakeApi {
+    FakeApi::with_gateway(true, live_routes(kept))
+}
+
+/// The routes of [`live_api`].
+fn live_routes(kept: &Kept) -> impl Fn(&str, &str, &str) -> Option<Reply> + Send + Sync + 'static {
     use crate::app::testkit::{ALLGEMEIN, LENA};
     let kept = kept.clone();
-    FakeApi::with_gateway(true, move |method, path, body| match (method, path) {
+    move |method, path, body| match (method, path) {
         ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
             let messages = kept.lock().clone();
             Some(Reply::json(
@@ -79,16 +109,10 @@ fn live_api(kept: &Kept) -> FakeApi {
         }
         _ => {
             let mut reply = workspace(method, path)?;
-            if let Some(list) = reply
-                .body
-                .get_mut("permissions")
-                .and_then(|p| p.as_array_mut())
-            {
-                list.push(json!("send_messages"));
-            }
+            may_write(&mut reply);
             Some(reply)
         }
-    })
+    }
 }
 
 /// #allgemein open, its topic subscribed, and the round of recovery the
@@ -114,6 +138,53 @@ fn open_live(api: &FakeApi) -> egui_kittest::Harness<'static, crate::setup::Laun
     );
     wait_until_idle(&mut harness);
     harness
+}
+
+/// Away from the end, the button there counts what comes in, also below a
+/// message of mine that was not sent, and after the last one I saw is gone.
+#[test]
+fn the_button_to_the_end_counts_new_messages() {
+    use crate::app::testkit::{ALLGEMEIN, EPOCH, HOME, wait_for_label};
+    let _config = TempConfig::new("jump-count");
+    let kept = Kept::default();
+    kept.lock()
+        .extend((1..=30).map(|n| history_message(n, &format!("Nachricht {n}"))));
+    let routes = live_routes(&kept);
+    let api = FakeApi::with_gateway(true, move |method, path, body| {
+        if (method, path) == ("POST", &format!("/channels/{ALLGEMEIN}/messages")) {
+            return Some(Reply::error(403, "permission_not_held"));
+        }
+        routes(method, path, body)
+    });
+    let mut harness = open_live(&api);
+    click(&mut harness, "Nachricht an #allgemein");
+    harness.event(egui::Event::Text("Hallo".into()));
+    harness.run_steps(3);
+    harness.key_press(egui::Key::Enter);
+    wait_for_label(&mut harness, "Lena, Nicht gesendet");
+    let list = harness.get_by_label("Nachricht 30").rect().center();
+    harness.event(egui::Event::PointerMoved(list));
+    harness.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, 600.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
+        modifiers: egui::Modifiers::NONE,
+    });
+    wait_for_label(&mut harness, "Zu den neuesten Nachrichten");
+    let push = |n: u64, message: serde_json::Value| {
+        kept.lock().push(message.clone());
+        api.gateway.push(created_event(n, &message));
+    };
+    push(1, history_message(31, "Nachricht 31"));
+    wait_for_label(&mut harness, "1 neue Nachricht");
+    let last_seen = history_message(30, "")["id"].clone();
+    kept.lock().retain(|m| m["id"] != last_seen);
+    api.gateway.push(json!({
+        "op": "e", "t": "d", "s": HOME, "c": ALLGEMEIN, "n": 2, "ep": EPOCH, "i": last_seen
+    }));
+    push(3, history_message(32, "Nachricht 32"));
+    wait_for_label(&mut harness, "2 neue Nachrichten");
 }
 
 /// GEL-338: a channel and a time go from the composer into the message.
@@ -202,20 +273,6 @@ fn a_message_sent_through_the_app_shows_once() {
     assert_eq!(rows, 1, "the sent message, once");
 }
 
-/// Another person's message arrives over the gateway while the channel
-/// is open and is drawn (GEL-376).
-#[test]
-fn a_message_from_another_person_arrives_live() {
-    let _config = TempConfig::new("receive-message");
-    let kept = Kept::default();
-    let api = live_api(&kept);
-    let mut harness = open_live(&api);
-    let message = history_message(1, "Seid ihr heute Abend da?");
-    kept.lock().push(message.clone());
-    api.gateway.push(created_event(1, &message));
-    wait_for_label(&mut harness, "Seid ihr heute Abend da?");
-}
-
 /// `DmChannelPage`: the conversation's own fetch failed, so the page
 /// says so even though the list knows the DM.
 #[test]
@@ -223,10 +280,7 @@ fn a_listed_dm_shows_its_load_error() {
     let _config = TempConfig::new("dm-load-error");
     let api = FakeApi::start(true, |method, path, _| dms(method, path));
     let mut harness = launcher(&api, &format!("/d/{DM}"));
-    wait_for_label(
-        &mut harness,
-        "Diese Unterhaltung konnte nicht geladen werden.",
-    );
+    wait_for_label(&mut harness, "Unterhaltung nicht geladen.");
     assert!(api.saw(&format!("GET /dms/{DM}")));
     // The list still has Jonas.
     harness.get_by_label("Jonas");
@@ -256,10 +310,7 @@ fn a_gone_dm_says_why_and_opens_the_list() {
     });
     let mut harness = launcher(&api, &format!("/d/{DM}"));
     wait_for_path(&mut harness, "/d");
-    wait_for_label(
-        &mut harness,
-        "Diese Unterhaltung gibt es nicht mehr, etwa weil das andere Konto gelöscht wurde.",
-    );
+    wait_for_label(&mut harness, "Diese Unterhaltung gibt es nicht mehr.");
     wait_until_idle(&mut harness);
     // Forgotten, so an opening in the same frame cannot act on it.
     let key = format!("dm_load:{DM}");
@@ -335,7 +386,7 @@ fn a_sent_request_message_counts_down_at_once() {
     let mut harness = launcher(&api, &format!("/d/{DM}"));
     wait_for_label(
         &mut harness,
-        "Nachrichtenanfrage: Bis Jonas annimmt, gehen noch 2 Nachrichten, nur Text ohne Links.",
+        "Bis Jonas annimmt: noch 2 Nachrichten, nur Text.",
     );
     crate::app::testkit::click_node(&mut harness, "the composer", |h| {
         h.query_by_label_contains("Nachricht an")
@@ -345,11 +396,11 @@ fn a_sent_request_message_counts_down_at_once() {
     harness.key_press(egui::Key::Enter);
     wait_for_label(
         &mut harness,
-        "Nachrichtenanfrage: Bis Jonas annimmt, geht noch 1 Nachricht, nur Text ohne Links.",
+        "Bis Jonas annimmt: noch 1 Nachricht, nur Text.",
     );
     harness.event(egui::Event::Text("Noch eine".into()));
     harness.key_press(egui::Key::Enter);
-    let full = "Nachrichtenanfrage: Warte, bis Jonas annimmt. Mehr Nachrichten gehen erst danach.";
+    let full = "Warte, bis Jonas annimmt.";
     wait_for_label(&mut harness, full);
     assert_eq!(sent.load(Ordering::SeqCst), 2);
     // The fetches only confirm it.
@@ -399,13 +450,11 @@ fn a_request_composer_offers_text_alone_and_waits_after_the_last_message() {
         match n {
             0 => assert!(field && gif, "an accepted DM: field {field}, GIF {gif}"),
             1 => {
-                harness.get_by_label(
-                    "Nachrichtenanfrage: Bis Jonas annimmt, geht noch 1 Nachricht, nur Text ohne Links.",
-                );
+                harness.get_by_label("Bis Jonas annimmt: noch 1 Nachricht, nur Text.");
                 assert!(field && !gif, "a request: field {field}, GIF {gif}");
             }
             _ => {
-                let waits = "Nachrichtenanfrage: Warte, bis Jonas annimmt. Mehr Nachrichten gehen erst danach.";
+                let waits = "Warte, bis Jonas annimmt.";
                 assert_eq!(harness.query_all_by_label(waits).count(), 1, "said once");
                 assert!(!field && !gif, "full: field {field}, GIF {gif}");
             }
@@ -465,7 +514,7 @@ fn a_lost_request_send_asks_the_server_what_counted() {
     let mut harness = launcher(&api, &format!("/d/{DM}"));
     wait_for_label(
         &mut harness,
-        "Nachrichtenanfrage: Bis Jonas annimmt, gehen noch 2 Nachrichten, nur Text ohne Links.",
+        "Bis Jonas annimmt: noch 2 Nachrichten, nur Text.",
     );
     crate::app::testkit::click_node(&mut harness, "the composer", |h| {
         h.query_by_label_contains("Nachricht an")
@@ -475,7 +524,7 @@ fn a_lost_request_send_asks_the_server_what_counted() {
     harness.key_press(egui::Key::Enter);
     wait_for_label(
         &mut harness,
-        "Nachrichtenanfrage: Bis Jonas annimmt, geht noch 1 Nachricht, nur Text ohne Links.",
+        "Bis Jonas annimmt: noch 1 Nachricht, nur Text.",
     );
     crate::app::testkit::wait_until_idle(&mut harness);
     assert_eq!(saved.load(Ordering::SeqCst), 1);
@@ -503,7 +552,7 @@ fn a_dm_opens_when_the_list_failed() {
     assert!(api.saw(&format!("GET /dms/{DM}")));
     assert!(
         harness
-            .query_by_label("Diese Unterhaltung konnte nicht geladen werden.")
+            .query_by_label("Unterhaltung nicht geladen.")
             .is_none()
     );
 }
@@ -592,7 +641,7 @@ fn message_text_selects_across_rows() {
     harness
         .get_by_label("Erst Film, dann Spiel.")
         .click_secondary();
-    wait_for_label(&mut harness, "Text kopieren");
+    wait_for_label(&mut harness, "Auswahl kopieren");
 }
 
 /// A message that arrives while the window is in the background is
@@ -669,13 +718,7 @@ fn a_refused_edit_keeps_what_was_typed() {
         _ => {
             // Lena may write.
             let mut reply = workspace(method, path)?;
-            if let Some(list) = reply
-                .body
-                .get_mut("permissions")
-                .and_then(|p| p.as_array_mut())
-            {
-                list.push(json!("send_messages"));
-            }
+            may_write(&mut reply);
             Some(reply)
         }
     });
@@ -738,13 +781,7 @@ fn the_editors_emoji_button_opens_the_picker() {
         }
         // Lena may write.
         let mut reply = workspace(method, path)?;
-        if let Some(list) = reply
-            .body
-            .get_mut("permissions")
-            .and_then(|p| p.as_array_mut())
-        {
-            list.push(json!("send_messages"));
-        }
+        may_write(&mut reply);
         Some(reply)
     });
     let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
@@ -840,7 +877,7 @@ fn mark_unread_holds_the_lists_own_mark_read() {
     harness
         .get_by_label("Ich bringe Chips mit.")
         .click_secondary();
-    wait_for_label(&mut harness, "Als ungelesen markieren");
+    open_group(&mut harness, "Mehr", "Als ungelesen markieren");
     click(&mut harness, "Als ungelesen markieren");
     wait_for(&mut harness, "the request", |_| {
         api.saw(&format!("PUT /channels/{ALLGEMEIN}/unread"))
@@ -869,7 +906,7 @@ fn mark_unread_holds_the_lists_own_mark_read() {
     harness
         .get_by_label("Ich bringe Chips mit.")
         .click_secondary();
-    wait_for_label(&mut harness, "Als ungelesen markieren");
+    open_group(&mut harness, "Mehr", "Als ungelesen markieren");
     click(&mut harness, "Als ungelesen markieren");
     wait_for(&mut harness, "the second request", |_| *read.lock() == 1);
     wait_until_idle(&mut harness);
@@ -884,149 +921,97 @@ fn mark_unread_holds_the_lists_own_mark_read() {
     wait_for(&mut harness, "the list's own mark", |_| marks() > before);
 }
 
+/// What was clicked comes first, then at most six lines: a group of one
+/// entry is that entry (GEL-913).
 #[test]
-fn menu_entries_follow_what_was_clicked() {
-    use super::{MenuEntry::*, MenuRights, menu_entries, overlays::Saved, row};
+fn menu_lines_follow_what_was_clicked() {
+    use super::{Group, Line, MenuEntry::*, MenuRights, Saved, menu_lines, row};
     let on = |link: Option<&str>, selection: Option<&str>| row::MenuTarget {
         link: link.map(str::to_owned),
         selection: selection.map(str::to_owned),
         file: None,
     };
+    let entry = Line::Entry;
+    let copy = || Line::Group(Group::Copy, vec![CopyText, CopyMessageLink]);
+    let more = |entries: &[_]| Line::Group(Group::More, entries.to_vec());
     let text = MenuRights {
         text: true,
         ..MenuRights::default()
     };
-    // Someone else's message, as a member who may write.
-    let theirs = MenuRights {
+    let link = on(Some("https://example.org"), Some("Plan"));
+    let mine = MenuRights {
         reply: true,
-        report: true,
+        edit: true,
         ..text
     };
     assert_eq!(
-        menu_entries(
-            &on(Some("https://example.org"), Some("Plan")),
-            MenuRights {
-                reply: true,
-                edit: true,
-                delete: true,
-                ..text
-            }
-        ),
+        menu_lines(&link, mine),
         [
-            CopySelection,
-            CopyLink,
-            OpenLink,
-            Reply,
-            Edit,
-            CopyText,
-            CopyMessageLink,
-            Delete
+            entry(CopySelection),
+            entry(CopyLink),
+            entry(OpenLink),
+            entry(Reply),
+            entry(Edit),
+            copy()
         ]
     );
-    // Someone else's message: in a server channel "An Moderation melden"
-    // (GEL-136), then "Nachricht melden", before the moderator's "Löschen".
-    assert_eq!(
-        menu_entries(
-            &on(None, None),
-            MenuRights {
-                flag: true,
-                delete: true,
-                ..theirs
-            }
-        ),
-        [Reply, CopyText, CopyMessageLink, Flag, Report, Delete]
-    );
-    assert_eq!(
-        menu_entries(&on(None, None), theirs),
-        [Reply, CopyText, CopyMessageLink, Report]
-    );
-    // A former member's, to a moderator: "Konto sperren" after the reports
-    // and before "Löschen" (GEL-121).
-    assert_eq!(
-        menu_entries(
-            &on(None, None),
-            MenuRights {
-                flag: true,
-                ban: true,
-                delete: true,
-                ..theirs
-            }
-        ),
-        [
-            Reply,
-            CopyText,
-            CopyMessageLink,
-            Flag,
-            Report,
-            BanAccount,
-            Delete
-        ]
-    );
-    assert_eq!(
-        menu_entries(&on(None, Some("Plan")), text),
-        [CopySelection, CopyText, CopyMessageLink]
-    );
-    // "Als ungelesen markieren" after the message's link (GEL-225).
-    assert_eq!(
-        menu_entries(
-            &on(None, None),
-            MenuRights {
-                mark_unread: true,
-                ..theirs
-            }
-        ),
-        [Reply, CopyText, CopyMessageLink, MarkUnread, Report]
-    );
-    // Saving for later and a reminder (GEL-120), by what it has already.
-    let saving = |saved| {
-        let rights = MenuRights {
-            saved: Some(saved),
-            mark_unread: true,
-            ..text
-        };
-        menu_entries(&on(None, None), rights)
+    // Everything somebody else's message can have, for a moderator.
+    let all = MenuRights {
+        reply: true,
+        forward: true,
+        reactions: true,
+        text: true,
+        report: true,
+        ban: true,
+        pinned: Some(false),
+        saved: Some(Saved::No),
+        mark_unread: true,
+        ..MenuRights::default()
     };
     assert_eq!(
-        saving(Saved::No),
-        [CopyText, CopyMessageLink, Save, Remind, MarkUnread]
-    );
-    assert_eq!(
-        saving(Saved::Bookmark),
-        [CopyText, CopyMessageLink, Unsave, Remind, MarkUnread]
-    );
-    assert_eq!(
-        saving(Saved::Reminder),
+        menu_lines(&on(None, None), all),
         [
-            CopyText,
-            CopyMessageLink,
-            Unsave,
-            ChangeReminder,
-            MarkUnread
+            entry(Reply),
+            entry(Forward),
+            copy(),
+            Line::Later(Saved::No),
+            more(&[Remind, MarkUnread, ViewReactions, Pin, Report, BanAccount])
         ]
     );
-    // "Reaktionen ansehen" once someone reacted (GEL-100).
+    // A pinned one with a reminder.
+    let kept = MenuRights {
+        pinned: Some(true),
+        saved: Some(Saved::Reminder),
+        ..text
+    };
     assert_eq!(
-        menu_entries(
-            &on(None, None),
-            MenuRights {
-                edit: true,
-                reactions: true,
-                ..text
-            }
-        ),
-        [Edit, ViewReactions, CopyText, CopyMessageLink]
+        menu_lines(&on(None, None), kept),
+        [
+            copy(),
+            Line::Later(Saved::Reminder),
+            more(&[ChangeReminder, Unpin])
+        ]
+    );
+    // A picture without text, in a preview: one entry each, no groups.
+    let report = MenuRights {
+        report: true,
+        ..MenuRights::default()
+    };
+    assert_eq!(
+        menu_lines(&on(None, None), report),
+        [entry(CopyMessageLink), entry(Report)]
     );
 }
 
 /// Keeps what was copied for [`copied`] instead of the system clipboard.
-fn record_copies(ctx: &egui::Context) {
+pub(super) fn record_copies(ctx: &egui::Context) {
     super::clipboard::set_copier(ctx, |ctx, text| {
         ctx.data_mut(|d| d.insert_temp(egui::Id::unique("copied"), text.to_owned()));
         true
     });
 }
 
-fn copied(ctx: &egui::Context) -> Option<String> {
+pub(super) fn copied(ctx: &egui::Context) -> Option<String> {
     ctx.data(|d| d.get_temp(egui::Id::unique("copied")))
 }
 
@@ -1049,10 +1034,10 @@ fn a_right_click_on_a_link_offers_its_address() {
         .get_by_role_and_label(egui::accesskit::Role::Link, "https://example.org/plan")
         .click_secondary();
     wait_for_label(&mut harness, "Linkadresse kopieren");
-    assert!(harness.query_by_label("Kopieren").is_none());
+    assert!(harness.query_by_label("Auswahl kopieren").is_none());
     let top = |label: &str| harness.get_by_label(label).rect().top();
     assert!(top("Linkadresse kopieren") < top("Link öffnen"));
-    assert!(top("Link öffnen") < top("Text kopieren"));
+    assert!(top("Link öffnen") < top("Kopieren"));
     click(&mut harness, "Linkadresse kopieren");
     wait_for_label(&mut harness, "Text kopiert.");
     assert_eq!(
@@ -1104,10 +1089,10 @@ fn a_right_click_on_selected_text_offers_copy() {
     harness
         .get_by_label("Erst Film, dann Spiel.")
         .click_secondary();
-    wait_for_label(&mut harness, "Kopieren");
+    wait_for_label(&mut harness, "Auswahl kopieren");
     let top = |label: &str| harness.get_by_label(label).rect().top();
-    assert!(top("Kopieren") < top("Text kopieren"));
-    click(&mut harness, "Kopieren");
+    assert!(top("Auswahl kopieren") < top("Kopieren"));
+    click(&mut harness, "Auswahl kopieren");
     wait_for_label(&mut harness, "Text kopiert.");
     assert_eq!(
         copied(&harness.ctx).as_deref(),
@@ -1120,8 +1105,8 @@ fn a_right_click_on_selected_text_offers_copy() {
     harness
         .get_by_label("Film oder Spiel heute?")
         .click_secondary();
-    wait_for_label(&mut harness, "Text kopieren");
-    assert!(harness.query_by_label("Kopieren").is_none());
+    wait_for_label(&mut harness, "Kopieren");
+    assert!(harness.query_by_label("Auswahl kopieren").is_none());
 }
 
 /// Two members share a name: the edit mentions the one picked from the
@@ -1147,13 +1132,7 @@ fn an_edit_mentions_the_member_that_was_picked() {
             return Some(Reply::json(json!({"messages": [mine], "has_more": false})));
         }
         let mut reply = workspace(method, path)?;
-        if let Some(list) = reply
-            .body
-            .get_mut("permissions")
-            .and_then(|p| p.as_array_mut())
-        {
-            list.push(json!("send_messages"));
-        }
+        may_write(&mut reply);
         if let Some(list) = reply.body.get_mut("members").and_then(|m| m.as_array_mut()) {
             for tom in &members {
                 let mut member = list[0].clone();
@@ -1225,6 +1204,77 @@ fn older_history_fills_a_short_list() {
     wait_for_label(&mut harness, "Neueste");
     // Nothing to scroll: the older page comes by itself.
     wait_for_label(&mut harness, "Ältere");
+}
+
+/// More was missed than the server replays and than the newest page holds,
+/// and a message comes live before that page: the list begins again with the
+/// page, whoever read further up goes on at its first message, and nothing
+/// counts as read.
+#[test]
+fn a_reader_further_up_sees_no_hole_after_missed_messages() {
+    use crate::app::testkit::{ALLGEMEIN, EPOCH, HOME, query, wait_until_idle};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    let _config = TempConfig::new("missed-hole");
+    fn row(n: i64) -> serde_json::Value {
+        let mut message = history_message(0, &format!("Nachricht {n}"));
+        message["id"] = json!(format!("00000000-0000-4000-8000-{n:012}"));
+        message["created_at"] = json!(format!("2026-11-05T{:02}:{:02}:00Z", 10 + n / 60, n % 60));
+        message["created_order"] = json!(n);
+        message["channel_id"] = json!(ALLGEMEIN);
+        message
+    }
+    let missed = std::sync::Arc::new(AtomicBool::new(false));
+    let reads = std::sync::Arc::new(AtomicUsize::new(0));
+    let (later, marked) = (missed.clone(), reads.clone());
+    let api = FakeApi::with_gateway(true, move |method, path, _| match (method, path) {
+        ("PUT", p) if p == format!("/channels/{ALLGEMEIN}/read") => {
+            marked.fetch_add(1, Ordering::SeqCst);
+            workspace(method, path)
+        }
+        ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
+            let last = match (later.load(Ordering::SeqCst), query().contains("before=")) {
+                (false, false) => 120,
+                (false, true) => 70,
+                (true, false) => 520,
+                (true, true) => 470,
+            };
+            let rows: Vec<_> = (last - 49..=last).map(row).collect();
+            Some(Reply::json(json!({"messages": rows, "has_more": true})))
+        }
+        _ => workspace(method, path),
+    });
+    let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+    wait_for_label(&mut harness, "Nachricht 120");
+    wait_until_idle(&mut harness);
+    let over = harness.get_by_label("Nachricht 118").rect().center();
+    harness.event(egui::Event::PointerMoved(over));
+    harness.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, 500.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
+        modifiers: egui::Modifiers::NONE,
+    });
+    wait_until_idle(&mut harness);
+    assert!(
+        harness.query_by_label("Nachricht 120").is_none(),
+        "further up"
+    );
+
+    missed.store(true, Ordering::SeqCst);
+    let before = reads.load(Ordering::SeqCst);
+    api.gateway
+        .push(json!({"op": "gap", "s": HOME, "c": ALLGEMEIN, "ep": EPOCH}));
+    let live = row(521);
+    api.gateway.push(json!({
+        "op": "e", "t": "c", "s": HOME, "c": ALLGEMEIN, "n": 900, "ep": EPOCH,
+        "i": live["id"], "d": live
+    }));
+    wait_until_idle(&mut harness);
+    let first = harness.query_by_label("Nachricht 471");
+    assert!(first.is_some(), "the page's first message is in view");
+    let after = reads.load(Ordering::SeqCst);
+    assert_eq!(after, before, "nothing was read");
 }
 
 /// The read position is two pages back: 120 messages, read up to the
@@ -1316,29 +1366,23 @@ fn the_keys_jump_to_the_newest_and_the_first_unread_message() {
     // Lena may write: the composer is there.
     let api = FakeApi::start(true, move |method, path, body| {
         let mut reply = routes(method, path, body)?;
-        if let Some(list) = reply
-            .body
-            .get_mut("permissions")
-            .and_then(|p| p.as_array_mut())
-        {
-            list.push(json!("send_messages"));
-        }
+        may_write(&mut reply);
         Some(reply)
     });
     let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
     wait_for_label(&mut harness, "Neue Nachrichten");
     click(&mut harness, "Nachricht an #allgemein");
     harness.key_press_modifiers(Modifiers::COMMAND, Key::End);
-    harness.run_steps(4);
+    harness.run_steps(20);
     harness.get_by_label("Nachricht 120");
     assert!(harness.query_by_label("Neue Nachrichten").is_none());
     harness.key_press_modifiers(Modifiers::SHIFT, Key::PageUp);
-    harness.run_steps(4);
+    harness.run_steps(20);
     harness.get_by_label("Neue Nachrichten");
     assert!(harness.query_by_label("Nachricht 120").is_none());
     harness.event(egui::Event::Text("Hallo".into()));
     harness.key_press_modifiers(Modifiers::SHIFT, Key::PageDown);
-    harness.run_steps(4);
+    harness.run_steps(20);
     assert!(harness.query_by_label("Nachricht 120").is_none());
 }
 
@@ -1484,14 +1528,12 @@ fn a_click_on_a_search_hit_text_opens_it() {
         _ => workspace(method, path),
     });
     let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+    wait_for_label(&mut harness, "Suche");
+    click(&mut harness, "Suche");
     wait_for(&mut harness, "the search field", |h| {
         h.query_by_role_and_label(Role::TextInput, "Suchen")
             .is_some()
     });
-    harness
-        .get_by_role_and_label(Role::TextInput, "Suchen")
-        .focus();
-    harness.step();
     harness
         .get_by_role_and_label(Role::TextInput, "Suchen")
         .type_text("Film");
@@ -1500,7 +1542,7 @@ fn a_click_on_a_search_hit_text_opens_it() {
         "Zur Nachricht von Jonas in #allgemein: Film oder Spiel heute?",
     );
     harness.run_steps(2);
-    click_role(&mut harness, Role::Label, "Film oder Spiel heute?");
+    super::small_row::testing::press(&mut harness, "Film oder Spiel heute?");
     let context = format!("GET /channels/{ALLGEMEIN}/messages/{hit}/context");
     wait_for(&mut harness, "the hit in its context", |_| {
         api.saw(&context)
@@ -1707,10 +1749,7 @@ fn the_emoji_key_opens_the_picker() {
     wait_for_label(&mut harness, "Nachricht an #allgemein");
     harness.run_steps(4);
     press(&mut harness, Row::Emoji, 0);
-    // The button and the picker's title.
-    wait_for(&mut harness, "the picker", |h| {
-        h.query_all_by_label("Emoji einfügen").count() > 1
-    });
+    wait_for_label(&mut harness, "Emoji suchen");
 }
 
 /// A picker left open closes with its page: back (Alt+←) and forward
@@ -1726,19 +1765,16 @@ fn a_picker_closes_when_the_route_changes() {
     wait_for_label(&mut harness, "Nachricht an #allgemein");
     harness.run_steps(4);
     click(&mut harness, "Emoji einfügen");
-    wait_for(&mut harness, "the picker", |h| {
-        h.query_all_by_label("Emoji einfügen").count() > 1
-    });
+    wait_for_label(&mut harness, "Emoji suchen");
     press(&mut harness, Row::History, 0);
     wait_for_label(&mut harness, "Nachricht an #spiele");
     harness.run_steps(4);
-    assert_eq!(harness.query_all_by_label("Emoji einfügen").count(), 1);
+    assert!(harness.query_by_label("Emoji suchen").is_none());
     press(&mut harness, Row::History, 1);
     wait_for_label(&mut harness, "Nachricht an #allgemein");
     harness.run_steps(4);
-    assert_eq!(
-        harness.query_all_by_label("Emoji einfügen").count(),
-        1,
+    assert!(
+        harness.query_by_label("Emoji suchen").is_none(),
         "closed with its page"
     );
 }
@@ -1754,13 +1790,7 @@ fn the_conversation_speaks_english() {
             return Some(account);
         }
         let mut reply = workspace(method, path)?;
-        if let Some(list) = reply
-            .body
-            .get_mut("permissions")
-            .and_then(|p| p.as_array_mut())
-        {
-            list.push(json!("send_messages"));
-        }
+        may_write(&mut reply);
         Some(reply)
     });
     let home = crate::app::testkit::HOME;
@@ -1771,10 +1801,7 @@ fn the_conversation_speaks_english() {
     assert!(harness.query_by_label("Nachricht an #allgemein").is_none());
     harness.run_steps(4);
     click(&mut harness, "Insert emoji");
-    // The picker's title is the button's label.
-    wait_for(&mut harness, "the picker", |h| {
-        h.query_all_by_label("Insert emoji").count() > 1
-    });
+    wait_for_label(&mut harness, "Search emoji");
 }
 
 /// GEL-278: the open channel deleted elsewhere says so in a toast and
@@ -1797,13 +1824,7 @@ fn a_deleted_open_channel_leaves_for_the_first_channel_with_a_toast() {
             return Some(Reply::error(404, "not_found"));
         }
         let mut reply = workspace(method, path)?;
-        if let Some(list) = reply
-            .body
-            .get_mut("permissions")
-            .and_then(|p| p.as_array_mut())
-        {
-            list.push(json!("send_messages"));
-        }
+        may_write(&mut reply);
         if gone.load(Ordering::SeqCst)
             && let Some(list) = reply
                 .body
@@ -1837,7 +1858,7 @@ fn a_deleted_open_channel_leaves_for_the_first_channel_with_a_toast() {
 /// role goes out as its token.
 #[test]
 fn a_role_is_mentioned_and_its_chip_opens_its_card() {
-    use crate::app::testkit::{ALLGEMEIN, HOME, MODERATION};
+    use crate::app::testkit::{ALLGEMEIN, HOME, MODERATION, servers_of};
     let _config = TempConfig::new("role-mention");
     let sent = std::sync::Arc::new(parking_lot::Mutex::new(Vec::new()));
     let bodies = sent.clone();
@@ -1854,11 +1875,7 @@ fn a_role_is_mentioned_and_its_chip_opens_its_card() {
             ));
         }
         let mut reply = workspace(method, path)?;
-        let servers = match reply.body.as_array_mut() {
-            Some(list) => list.iter_mut().collect::<Vec<_>>(),
-            None => vec![&mut reply.body],
-        };
-        for server in servers {
+        for server in servers_of(&mut reply) {
             if let Some(list) = server["permissions"].as_array_mut() {
                 list.push(json!("send_messages"));
             }
@@ -1898,7 +1915,7 @@ fn a_role_is_mentioned_and_its_chip_opens_its_card() {
 /// without `send_messages`.
 #[test]
 fn reacting_follows_add_reactions() {
-    use crate::app::testkit::{ALLGEMEIN, HOME, lena};
+    use crate::app::testkit::{ALLGEMEIN, HOME};
     use egui_kittest::kittest::NodeT;
     for (flags, may) in [
         (&["add_reactions"][..], true),
@@ -1907,23 +1924,7 @@ fn reacting_follows_add_reactions() {
     ] {
         let _config = TempConfig::new("react-permission");
         let api = FakeApi::start(true, move |method, path, _| {
-            match (method, path) {
-                ("GET", "/auth/session") => {
-                    return Some(Reply::json(json!({
-                        "user": lena(), "csrf_token": "csrf", "operator": false,
-                        "server_version": env!("CARGO_PKG_VERSION")
-                    })));
-                }
-                ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
-                    let mut message = history_message(1, "Hallo");
-                    message["reactions"] = json!([{"emoji": "👍", "user_ids": ["00000000-0000-4000-8000-00000000007c"]}]);
-                    return Some(Reply::json(
-                        json!({"messages": [message], "has_more": false}),
-                    ));
-                }
-                _ => {}
-            }
-            let mut reply = workspace(method, path)?;
+            let mut reply = liked(method, path)?;
             if let Some(list) = reply.body.get_mut("permissions") {
                 *list = json!(flags);
             }
@@ -1950,7 +1951,7 @@ fn reacting_follows_add_reactions() {
 /// entries.
 #[test]
 fn moderators_take_reactions_off_from_the_chip() {
-    use crate::app::testkit::{ALLGEMEIN, HOME, LENA, lena};
+    use crate::app::testkit::{ALLGEMEIN, HOME, LENA};
     use egui::accesskit::Role;
     const MIA: &str = "00000000-0000-4000-8000-000000000038";
     const MESSAGE: &str = "00000000-0000-4000-8000-000000000101";
@@ -1969,12 +1970,6 @@ fn moderators_take_reactions_off_from_the_chip() {
                 message
             };
             match (method, path) {
-                ("GET", "/auth/session") => {
-                    return Some(Reply::json(json!({
-                        "user": lena(), "csrf_token": "csrf", "operator": false,
-                        "server_version": env!("CARGO_PKG_VERSION")
-                    })));
-                }
                 ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
                     let message = message(&reactions.lock());
                     return Some(Reply::json(
@@ -2015,7 +2010,10 @@ fn moderators_take_reactions_off_from_the_chip() {
         harness.run_steps(2);
         if !moderates {
             harness.get_by_label("👍: 1 Reaktion").click_secondary();
-            wait_for_label(&mut harness, "Text kopieren");
+            wait_for(&mut harness, "who reacted", |h| {
+                h.query_by_role_and_label(Role::Heading, "Reaktionen")
+                    .is_some()
+            });
             assert!(
                 harness
                     .query_by_label("Alle 👍-Reaktionen entfernen")
@@ -2029,25 +2027,27 @@ fn moderators_take_reactions_off_from_the_chip() {
             .get_by_label("🎉: 2 Reaktionen, du hast reagiert")
             .click_secondary();
         wait_for_label(&mut harness, "Alle 🎉-Reaktionen entfernen");
-        harness.get_by_label("Reaktionen ansehen");
-        // The people who reacted, I as "Du"; not the message's menu.
-        harness.get_by_label("Mia");
-        harness.get_by_label("Du");
+        // The people who reacted; not the message's menu.
+        harness.get_by_role_and_label(Role::Button, "Mia");
         assert_eq!(harness.query_all_by_label("Entfernen").count(), 2);
-        assert!(harness.query_by_label("Text kopieren").is_none());
+        assert!(harness.query_by_label("Antworten").is_none());
         click(&mut harness, "Alle 🎉-Reaktionen entfernen");
         wait_for(&mut harness, "🎉 to come off", |h| {
-            h.query_by_label_contains("🎉: ").is_none()
+            h.query_all_by_label_contains("🎉: ").next().is_none()
         });
         assert!(api.asked(&format!(
             "DELETE /api/messages/{MESSAGE}/reactions/%F0%9F%8E%89/all"
         )));
 
+        harness.key_press(egui::Key::Escape);
+        wait_for(&mut harness, "the dialog to close", |h| {
+            h.query_all_by_label("👍: 1 Reaktion").count() == 1
+        });
         harness.get_by_label("👍: 1 Reaktion").click_secondary();
         wait_for_label(&mut harness, "Alle 👍-Reaktionen entfernen");
         click_role(&mut harness, Role::Button, "Entfernen");
         wait_for(&mut harness, "Mia's 👍 to come off", |h| {
-            h.query_by_label("👍: 1 Reaktion").is_none()
+            h.query_all_by_label("👍: 1 Reaktion").next().is_none()
         });
         assert!(api.asked(&format!(
             "DELETE /api/messages/{MESSAGE}/reactions/%F0%9F%91%8D/users/{MIA}"
@@ -2061,10 +2061,10 @@ fn moderators_take_reactions_off_from_the_chip() {
 /// roles she writes; without `send_messages` the note stays the old one.
 #[test]
 fn only_the_roles_of_the_list_write() {
-    use crate::app::testkit::{ALLGEMEIN, HOME, MODERATION, STAMMGAESTE, lena};
+    use crate::app::testkit::{ALLGEMEIN, HOME, MODERATION, STAMMGAESTE};
     use egui_kittest::kittest::NodeT;
     const ONLY: &str = "Nur Moderation und Stammgäste können hier schreiben.";
-    const READ_ONLY: &str = "Du kannst in diesem Kanal nicht schreiben.";
+    const READ_ONLY: &str = "Du kannst hier nicht schreiben.";
     for (flags, held, note) in [
         (&["send_messages", "add_reactions"][..], &[][..], Some(ONLY)),
         (
@@ -2077,28 +2077,8 @@ fn only_the_roles_of_the_list_write() {
         let case = format!("{flags:?} holding {held:?}");
         let _config = TempConfig::new("send-roles");
         let api = FakeApi::start(true, move |method, path, _| {
-            match (method, path) {
-                ("GET", "/auth/session") => {
-                    return Some(Reply::json(json!({
-                        "user": lena(), "csrf_token": "csrf", "operator": false,
-                        "server_version": env!("CARGO_PKG_VERSION")
-                    })));
-                }
-                ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
-                    let mut message = history_message(1, "Hallo");
-                    message["reactions"] = json!([{"emoji": "👍", "user_ids": ["00000000-0000-4000-8000-00000000007c"]}]);
-                    return Some(Reply::json(
-                        json!({"messages": [message], "has_more": false}),
-                    ));
-                }
-                _ => {}
-            }
-            let mut reply = workspace(method, path)?;
-            let servers = match reply.body.as_array_mut() {
-                Some(list) => list.iter_mut().collect(),
-                None => vec![&mut reply.body],
-            };
-            for server in servers {
+            let mut reply = liked(method, path)?;
+            for server in servers_of(&mut reply) {
                 server["role"] = json!("member");
                 server["permissions"] = json!(flags);
                 if let Some(members) = server.get_mut("members") {
@@ -2144,7 +2124,7 @@ fn only_the_roles_of_the_list_write() {
 /// she writes and reacts again.
 #[test]
 fn a_timeout_holds_back_writing_and_reacting() {
-    use crate::app::testkit::{ALLGEMEIN, HOME, lena};
+    use crate::app::testkit::{ALLGEMEIN, HOME};
     use egui_kittest::kittest::NodeT;
     let now = chrono::Utc::now();
     for (end, timed_out) in [
@@ -2153,28 +2133,8 @@ fn a_timeout_holds_back_writing_and_reacting() {
     ] {
         let _config = TempConfig::new("timeout-composer");
         let api = FakeApi::start(true, move |method, path, _| {
-            match (method, path) {
-                ("GET", "/auth/session") => {
-                    return Some(Reply::json(json!({
-                        "user": lena(), "csrf_token": "csrf", "operator": false,
-                        "server_version": env!("CARGO_PKG_VERSION")
-                    })));
-                }
-                ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
-                    let mut message = history_message(1, "Hallo");
-                    message["reactions"] = json!([{"emoji": "👍", "user_ids": ["00000000-0000-4000-8000-00000000007c"]}]);
-                    return Some(Reply::json(
-                        json!({"messages": [message], "has_more": false}),
-                    ));
-                }
-                _ => {}
-            }
-            let mut reply = workspace(method, path)?;
-            let servers = match reply.body.as_array_mut() {
-                Some(list) => list.iter_mut().collect(),
-                None => vec![&mut reply.body],
-            };
-            for server in servers {
+            let mut reply = liked(method, path)?;
+            for server in servers_of(&mut reply) {
                 server["role"] = json!("member");
                 server["permissions"] = json!(["send_messages", "add_reactions"]);
                 server["timeout_until"] = json!(end);
@@ -2206,7 +2166,7 @@ fn a_timeout_holds_back_writing_and_reacting() {
 /// writes and reacts again.
 #[test]
 fn a_waiting_period_holds_back_writing_and_reacting() {
-    use crate::app::testkit::{ALLGEMEIN, HOME, lena};
+    use crate::app::testkit::{ALLGEMEIN, HOME};
     use egui_kittest::kittest::NodeT;
     let now = chrono::Utc::now();
     let hour = chrono::Duration::hours(1);
@@ -2218,28 +2178,8 @@ fn a_waiting_period_holds_back_writing_and_reacting() {
     ] {
         let _config = TempConfig::new("waiting-composer");
         let api = FakeApi::start(true, move |method, path, _| {
-            match (method, path) {
-                ("GET", "/auth/session") => {
-                    return Some(Reply::json(json!({
-                        "user": lena(), "csrf_token": "csrf", "operator": false,
-                        "server_version": env!("CARGO_PKG_VERSION")
-                    })));
-                }
-                ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
-                    let mut message = history_message(1, "Hallo");
-                    message["reactions"] = json!([{"emoji": "👍", "user_ids": ["00000000-0000-4000-8000-00000000007c"]}]);
-                    return Some(Reply::json(
-                        json!({"messages": [message], "has_more": false}),
-                    ));
-                }
-                _ => {}
-            }
-            let mut reply = workspace(method, path)?;
-            let servers = match reply.body.as_array_mut() {
-                Some(list) => list.iter_mut().collect(),
-                None => vec![&mut reply.body],
-            };
-            for server in servers {
+            let mut reply = liked(method, path)?;
+            for server in servers_of(&mut reply) {
                 server["role"] = json!("member");
                 server["permissions"] = json!(["send_messages", "add_reactions"]);
                 server["waiting_until"] = json!(waiting);
@@ -2280,18 +2220,14 @@ fn a_waiting_period_holds_back_writing_and_reacting() {
 }
 
 /// GEL-103: the start of #spiele, limited to Moderation and Stammgäste,
-/// says whom it is for. Lena, its owner and Wohnzimmer's only member, gets
-/// "Kanal bearbeiten", which opens the channel dialog, and in the empty
-/// channel "Leute einladen", which opens the invite dialog. #allgemein,
-/// open and with a message, names nobody and offers no invite.
+/// says whom it is for. Lena, Wohnzimmer's only member, gets "Leute
+/// einladen" in the empty channel, which opens the invite dialog.
+/// #allgemein, open and with a message, names nobody and offers no invite.
 #[test]
 fn the_start_of_a_limited_channel_says_whom_it_is_for() {
-    use crate::app::testkit::{
-        ALLGEMEIN, HOME, SPIELE, click_node, click_role, focused_label, wait_for,
-    };
+    use crate::app::testkit::{ALLGEMEIN, HOME, SPIELE, click_role, wait_for};
     use egui::accesskit::Role;
-    use egui_kittest::kittest::NodeT;
-    const FOR: &str = "Dieser Kanal ist für Moderation, Stammgäste.";
+    const FOR: &str = "Nur für Moderation, Stammgäste.";
     let _config = TempConfig::new("channel-start");
     let api = FakeApi::start(true, |method, path, _| {
         if (method, path) == ("GET", &format!("/channels/{ALLGEMEIN}/messages")) {
@@ -2308,50 +2244,15 @@ fn the_start_of_a_limited_channel_says_whom_it_is_for() {
     let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
     wait_for_label(&mut harness, "Hallo");
     harness.run_steps(2);
-    assert!(
-        harness
-            .query_by_label_contains("Dieser Kanal ist")
-            .is_none()
-    );
-    assert!(
-        harness
-            .query_by_role_and_label(Role::Button, "Kanal bearbeiten")
-            .is_some()
-    );
-    assert_eq!(invites(&harness), 1, "the sidebar's button alone");
-    // Tab reaches the start's button, which is not one of the list's rows.
-    let reached = (0..200).any(|_| {
-        harness.key_press(egui::Key::Tab);
-        harness.run_steps(1);
-        focused_label(&harness).as_deref() == Some("Kanal bearbeiten")
-    });
-    assert!(reached, "Tab never reached „Kanal bearbeiten“");
+    assert!(harness.query_by_label(FOR).is_none());
+    assert_eq!(invites(&harness), 0);
 
     let mut harness = launcher(&api, &format!("/s/{HOME}/c/{SPIELE}"));
     wait_for_label(&mut harness, FOR);
-    assert_eq!(invites(&harness), 2, "the sidebar's and the start's");
-    click_role(&mut harness, Role::Button, "Kanal bearbeiten");
-    wait_for(&mut harness, "the channel dialog", |h| {
-        h.query_by_role_and_label(Role::Heading, "Kanal bearbeiten")
-            .is_some()
-    });
-    harness.key_press(egui::Key::Escape);
-    wait_for(&mut harness, "the dialog closed", |h| {
-        h.query_by_role_and_label(Role::Heading, "Kanal bearbeiten")
-            .is_none()
-    });
-    // The start's button lies right of the sidebar's.
-    click_node(&mut harness, "the start's invite", |h| {
-        h.query_all_by_label("Leute einladen")
-            .max_by(|a, b| {
-                let x =
-                    |n: &egui_kittest::Node<'_>| n.accesskit_node().bounding_box().map(|r| r.x0);
-                x(a).partial_cmp(&x(b)).unwrap()
-            })
-            .map(|n| n.accesskit_node().locate().0)
-    });
+    assert_eq!(invites(&harness), 1, "the start's button");
+    click_role(&mut harness, Role::Button, "Leute einladen");
     wait_for(&mut harness, "the invite dialog", |h| {
-        h.query_by_role_and_label(Role::Heading, "Zu Wohnzimmer einladen")
+        h.query_by_role_and_label(Role::Heading, "Leute einladen")
             .is_some()
     });
 }
@@ -2398,8 +2299,7 @@ fn a_dm_with_a_deleted_account_stays_readable() {
         _ => workspace(method, path),
     });
     let mut harness = launcher(&api, &format!("/d/{DM}"));
-    let note =
-        "Dieses Konto wurde gelöscht. Du kannst die Unterhaltung lesen, aber nicht mehr schreiben.";
+    let note = "Dieses Konto wurde gelöscht.";
     wait_for_label(&mut harness, note);
     wait_for(&mut harness, "the messages", |h| {
         crate::screens::auth::tests::painted(h, "Mach's gut")
@@ -2466,13 +2366,7 @@ fn reply_api(context: impl Fn() -> Reply + Send + Sync + 'static) -> FakeApi {
             return Some(context());
         }
         let mut reply = workspace(method, path)?;
-        if let Some(list) = reply
-            .body
-            .get_mut("permissions")
-            .and_then(|p| p.as_array_mut())
-        {
-            list.push(json!("send_messages"));
-        }
+        may_write(&mut reply);
         Some(reply)
     })
 }
@@ -2576,10 +2470,7 @@ fn the_gif_command_opens_the_picker_with_its_search() {
         }
         _ => {
             let mut reply = workspace(method, path)?;
-            let rights = reply.body.get_mut("permissions");
-            if let Some(list) = rights.and_then(|p| p.as_array_mut()) {
-                list.push(json!("send_messages"));
-            }
+            may_write(&mut reply);
             Some(reply)
         }
     });

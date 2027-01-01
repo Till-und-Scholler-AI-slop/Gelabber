@@ -11,6 +11,13 @@ import { promisify } from "node:util";
 import { chromium } from "playwright";
 import { withUdpLoss } from "./smoke-netem.mjs";
 import { missing } from "./prerequisite.mjs";
+import {
+  createServer,
+  joinButton,
+  openInvite,
+  openNewChannel,
+  register,
+} from "./page-flows.mjs";
 
 const base = process.env.GELABBER_SMOKE_URL ?? "http://127.0.0.1";
 const suffix = `${Date.now()}-${process.pid}`;
@@ -87,18 +94,12 @@ async function participant(name) {
   const page = await context.newPage();
   pages.push(page);
   await page.goto(`${base}/register`);
-  await page.getByLabel("Name", { exact: true }).fill(name);
-  await page
-    .getByLabel("Benutzername")
-    .fill(`user.${crypto.randomUUID().slice(0, 8)}`);
-  await page
-    .getByLabel("E-Mail-Adresse")
-    .fill(
-      `smoke-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${suffix}@example.test`,
-    );
-  await page.getByLabel("Passwort", { exact: true }).fill(password);
-  await page.getByRole("button", { name: "Registrieren" }).click();
-  await page.waitForURL((url) => !url.pathname.includes("register"));
+  await register(page, {
+    name,
+    username: `user.${crypto.randomUUID().slice(0, 8)}`,
+    email: `smoke-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${suffix}@example.test`,
+    password,
+  });
   return { context, page };
 }
 
@@ -251,19 +252,11 @@ async function selectedSfuPorts(page) {
 
 try {
   const a = await participant("Smoke A");
-  await a.page
-    .getByRole("button", { name: "Server erstellen" })
-    .first()
-    .click();
-  const serverDialog = a.page.getByRole("dialog", { name: "Server erstellen" });
-  await serverDialog.getByLabel("Name").fill(`Smoke ${suffix}`);
-  await serverDialog.getByRole("button", { name: "Erstellen" }).click();
-  // A new server opens on its overview, with an invite link already made.
-  await a.page.waitForURL(/\/s\/[^/]+$/);
-  const inviteDialog = a.page.getByRole("dialog", { name: /einladen$/ });
+  await createServer(a.page, `Smoke ${suffix}`);
+  const inviteDialog = await openInvite(a.page);
   await a.page.waitForFunction(() =>
     document
-      .querySelector('input[aria-label="Einladungslink"]')
+      .querySelector('dialog[open] input[aria-label="Einladungslink"]')
       ?.value.includes("/invite/"),
   );
   const invite = await inviteDialog
@@ -279,9 +272,7 @@ try {
     .click();
   await a.page.waitForURL(/\/s\/[^/]+\/c\//);
   const textUrl = a.page.url();
-  await a.page.locator("summary.server-sidebar-menu-button").click();
-  await a.page.getByRole("button", { name: "Kanal erstellen" }).click();
-  const channelDialog = a.page.getByRole("dialog", { name: "Kanal erstellen" });
+  const channelDialog = await openNewChannel(a.page);
   await channelDialog.getByText("Sprache", { exact: true }).click();
   await channelDialog.getByLabel("Name").fill("Smoke Voice");
   await channelDialog.getByRole("button", { name: "Erstellen" }).click();
@@ -294,15 +285,9 @@ try {
   await b.page.waitForURL(/\/s\//);
   await b.page.goto(voiceUrl);
 
-  await a.page
-    .locator(".voice-room")
-    .getByRole("button", { name: "Beitreten", exact: true })
-    .click();
-  await b.page
-    .locator(".voice-room")
-    .getByRole("button", { name: "Beitreten", exact: true })
-    .click();
-  // The camera and Live profiles are in Settings → Video (#570); the call
+  await joinButton(a.page).click();
+  await joinButton(b.page).click();
+  // The camera and Live profiles are in Settings → Ton & Video (#570); the call
   // goes on meanwhile.
   await a.page
     .locator(".user-panel")
@@ -310,9 +295,10 @@ try {
     .click();
   await a.page
     .getByRole("navigation", { name: "Einstellungsbereiche" })
-    .getByRole("link", { name: "Video", exact: true })
+    .getByRole("link", { name: "Ton & Video", exact: true })
     .click();
-  const settings = a.page.locator(".settings-area--video");
+  const settings = a.page.locator(".settings-area--media");
+  await settings.locator('[data-setting="video-quality"]').click();
   await settings
     .locator("#camera-stream-profile-resolution")
     .selectOption("480");
@@ -324,13 +310,13 @@ try {
   await settings.getByLabel("Ton mitsenden", { exact: true }).check();
   // Video is uncapped by default; camera and Live share a budget only under
   // an explicit limit (or the data saver). The sender check below needs it.
-  await settings.getByLabel("Eigenes Limit", { exact: true }).check();
+  await settings.getByRole("radio", { name: "Eigenes Limit" }).check();
   await settings
     .getByLabel("Eigenes gemeinsames Video-Limit (Mbit/s)", { exact: true })
     .fill("4");
-  // Back to the voice room, past the settings' two pages.
+  // Back to the voice room.
   await a.page.goBack();
-  await a.page.goBack();
+  await a.page.waitForURL(voiceUrl);
 
   await a.page
     .getByRole("button", { name: "Kamera", exact: true })
@@ -378,14 +364,9 @@ try {
     );
   }
 
-  // "Live gehen" in the call bar opens the Live menu where a Live can carry
-  // sound.
   await a.page
     .getByRole("button", { name: "Live gehen", exact: true })
     .first()
-    .click();
-  await a.page
-    .getByRole("menuitem", { name: "Live gehen", exact: true })
     .click();
   const liveTile = b.page
     .locator("figure")
@@ -438,10 +419,15 @@ try {
     null,
     { timeout: 20_000 },
   );
-  // The diagnostics close Settings → Audio, where the gear leads in a call.
+  // The diagnostics are a page behind Settings → Ton & Video, where the gear
+  // leads in a call.
   await a.page
     .locator(".user-panel")
     .getByRole("link", { name: "Einstellungen", exact: true })
+    .click();
+  await a.page
+    .locator(".settings-area--media")
+    .getByRole("link", { name: /Diagnose/ })
     .click();
   await a.page.getByRole("region", { name: "Sprachdiagnose" }).waitFor();
   await a.page.goBack();

@@ -3,7 +3,7 @@
 //! (web servers/DeleteServerDialog.tsx): the danger zone's, a blocked
 //! server's and the account deletion's.
 
-use egui::{Color32, Sense, Ui, Vec2};
+use egui::{Color32, Sense, Ui};
 use gelabber_i18n::{common, server_settings as texts};
 use uuid::Uuid;
 
@@ -77,25 +77,18 @@ impl DeleteDialog {
                     ui.add_space(20.0);
                     let submitted = field(ui, &mut self.typed, name, true);
                     let named = matches(&self.typed, name);
-                    ui.add_space(20.0);
-                    ui.allocate_ui_with_layout(
-                        Vec2::new(ui.available_width(), 36.0),
-                        egui::Layout::right_to_left(egui::Align::Center),
-                        |ui| {
-                            ui.spacing_mut().item_spacing.x = 8.0;
-                            let delete = ui
-                                .add(
-                                    Button::new(texts::danger_delete())
-                                        .danger()
-                                        .disabled(!named)
-                                        .pending(pending),
-                                )
-                                .clicked();
-                            let cancel = ui.add(Button::new(common::cancel()).ghost()).clicked();
-                            (cancel, named && (delete || submitted))
-                        },
-                    )
-                    .inner
+                    crate::widgets::modal::footer(ui, |ui| {
+                        let delete = ui
+                            .add(
+                                Button::new(texts::danger_delete())
+                                    .danger()
+                                    .needs(named)
+                                    .pending(pending),
+                            )
+                            .clicked();
+                        let cancel = ui.add(Button::new(common::cancel()).ghost()).clicked();
+                        (cancel, named && (delete || submitted))
+                    })
                 },
                 None,
             );

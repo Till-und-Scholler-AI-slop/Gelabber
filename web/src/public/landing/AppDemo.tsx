@@ -54,7 +54,6 @@ export function Avatar({ id }: { id: PersonId }) {
   return (
     <img
       className="ga-avatar"
-      data-of={id}
       src={pictureOf(id)}
       width={96}
       height={96}
@@ -163,7 +162,7 @@ function Stage({
   ] as const;
   return (
     <section
-      className="ga-pane ga-stage"
+      className="ga-pane"
       data-pane={room.id}
       data-room={room.name}
       data-of-server={server.id}

@@ -53,7 +53,7 @@ describe("install panel", () => {
     expect(mac).toContain("in Chrome oder Edge");
     expect(mac).not.toContain("Desktop-App");
     expect(render({ browser: "other" })).toContain(
-      "in der Adressleiste oder im Browsermenü",
+      "In der Adressleiste oder im Browsermenü.",
     );
   });
 
@@ -67,12 +67,10 @@ describe("install panel", () => {
 
   it("reports the states in which nothing can be installed", () => {
     const insecure = render({ secure: false, browser: "chromium" });
-    expect(insecure).toContain(
-      "Zum Installieren braucht es HTTPS. Bitte die Person, die diese Instanz betreibt, das einzurichten.",
-    );
+    expect(insecure).toContain("Dafür muss dein Betreiber HTTPS einrichten.");
     expect(insecure).not.toContain("Adressleiste");
     const installed = render({ installed: true, available: true });
-    expect(installed).toContain("bereits als App");
+    expect(installed).toContain("schon installiert");
     expect(installed).not.toContain("<button");
     expect(render({ accepted: true, mobile: true })).not.toContain(
       "Browsermenü",

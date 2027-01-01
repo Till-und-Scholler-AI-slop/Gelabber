@@ -1,5 +1,5 @@
 //! Requests to join a server, for those who answer them (GEL-146): the
-//! number on the server's tile, in its menu and on its overview, and the
+//! number in its menu and on its overview, and the
 //! queue in the server settings.
 
 use std::sync::Arc;
@@ -22,6 +22,7 @@ type Sent = Arc<Mutex<Vec<(String, Value)>>>;
 const KAI: &str = "00000000-0000-4000-8000-000000000044";
 const MIA: &str = "00000000-0000-4000-8000-000000000045";
 const NOAH: &str = "00000000-0000-4000-8000-000000000046";
+const BEN: &str = "00000000-0000-4000-8000-000000000047";
 const DM: &str = "00000000-0000-4000-8000-0000000000d1";
 
 fn settings() -> String {
@@ -42,13 +43,14 @@ fn decided(id: u32, user: &str, name: &str, decision: &str, by: Value) -> Value 
            "decision": decision, "by": by, "decided_at": "2026-12-20T10:00:00Z"})
 }
 
-/// Wohnzimmer, whose directory is switched off, with the requests of Kai
-/// and Mia; Noah asks once "Alle ablehnen" went through.
+/// Wohnzimmer, whose directory is switched off, with the requests of Kai,
+/// Mia and Ben; Noah asks once "Alle ablehnen" went through.
 fn api(sent: &Sent) -> FakeApi {
     let sent = sent.clone();
     let queue = Mutex::new(vec![
         request(KAI, "Kai", "Darf ich mitmachen?"),
         request(MIA, "Mia", ""),
+        request(BEN, "Ben", ""),
     ]);
     FakeApi::with_gateway(true, move |method, path, body| {
         let requests = format!("/servers/{HOME}/join-requests");
@@ -63,7 +65,7 @@ fn api(sent: &Sent) -> FakeApi {
             ("GET", p) if p == requests => Some(Reply::json(json!(*queue.lock()))),
             ("POST", p) if p == format!("{requests}/decline-all") => {
                 *queue.lock() = vec![request(NOAH, "Noah", "")];
-                Some(Reply::json(json!({"declined": 2})))
+                Some(Reply::json(json!({"declined": 3})))
             }
             ("GET", p) if p == format!("{requests}/history") => {
                 let lena = json!({"id": lena()["id"], "name": "Lena", "avatar_url": null});
@@ -92,11 +94,10 @@ fn api(sent: &Sent) -> FakeApi {
 }
 
 /// What a screen reader hears after the server's tile.
-fn tile(h: &Harness<'_>) -> String {
-    h.query_all_by_role_and_label(Role::Link, "Wohnzimmer")
-        .find(|n| n.rect().left() < 64.0)
-        .and_then(|n| n.accesskit_node().description())
-        .unwrap_or_default()
+/// The server menu's line about the requests.
+fn in_menu<'a>(h: &'a Harness<'_>) -> Option<egui_kittest::Node<'a>> {
+    use egui_kittest::kittest::By;
+    h.query(By::new().role(Role::MenuItem).label_contains("beitreten"))
 }
 
 fn shown(h: &Harness<'_>, label: &str) -> bool {
@@ -104,8 +105,8 @@ fn shown(h: &Harness<'_>, label: &str) -> bool {
 }
 
 /// The number comes with the connection, without the settings opened; the
-/// tile, the overview and the menu say it, and lead to the queue. Once
-/// nothing waits they are gone.
+/// overview and the menu say it, and lead to the queue. Once nothing waits
+/// they are gone.
 #[test]
 fn whoever_answers_requests_sees_how_many_wait() {
     let _config = TempConfig::new("join-requests-count");
@@ -113,22 +114,19 @@ fn whoever_answers_requests_sees_how_many_wait() {
     api.gateway.push(count(2));
     let mut h = launcher(&api, &format!("/s/{HOME}"));
     wait_for_label(&mut h, "2 Personen möchten beitreten");
-    assert!(tile(&h).contains("2 offene Beitrittsanfragen"));
     assert!(!api.saw(&format!("GET /servers/{HOME}/join-requests")));
     click_role(&mut h, Role::DisclosureTriangle, "Wohnzimmer");
-    wait_for_label(&mut h, "Beitrittsanfragen (2)");
+    wait_for(&mut h, "the menu's line", |h| in_menu(h).is_some());
     h.key_press(egui::Key::Escape);
     h.run_steps(4);
 
     api.gateway.push(count(0));
-    // The rail reads the number before the page does: one that changes in
-    // between leaves the card a frame before it leaves the tile (GEL-724).
-    wait_for(&mut h, "the card and the tile's number to go", |h| {
-        h.query_by_label("Beitrittsanfragen").is_none() && !tile(h).contains("Beitrittsanfrage")
+    wait_for(&mut h, "the line to go", |h| {
+        h.query_by_label_contains("beitreten").is_none()
     });
     click_role(&mut h, Role::DisclosureTriangle, "Wohnzimmer");
     wait_for_label(&mut h, "Servereinstellungen");
-    assert!(h.query_by_label_contains("Beitrittsanfragen").is_none());
+    assert!(in_menu(&h).is_none());
     h.key_press(egui::Key::Escape);
     h.run_steps(4);
 
@@ -148,131 +146,40 @@ fn a_member_sees_no_requests() {
     let mut h = launcher(&api, &format!("/s/{HOME}"));
     wait_for_label(&mut h, "allgemein");
     wait_until_idle(&mut h);
-    assert!(h.query_by_label("Beitrittsanfragen").is_none());
-    assert!(!tile(&h).contains("Beitrittsanfrage"));
+    assert!(h.query_by_label_contains("beitreten").is_none());
 }
 
-/// A link to the queue scrolls there also while the settings are open, as
-/// often as it is followed.
+/// With requests waiting the settings open on them, and the list of pages
+/// says how many. The way there and back keeps what is typed elsewhere.
 #[test]
-fn a_link_to_the_queue_scrolls_there_on_the_open_page() {
-    let _config = TempConfig::new("join-requests-link");
+fn the_settings_open_on_the_requests() {
+    let _config = TempConfig::new("join-requests-page");
     let api = api(&Sent::default());
-    api.gateway.push(count(2));
+    api.gateway.push(count(3));
     let mut h = launcher(&api, &format!("/s/{HOME}/settings"));
-    let top = |h: &Harness<'_>| {
-        h.query_by_role_and_label(Role::Heading, "Beitrittsanfragen")
-            .map(|n| n.rect().top())
-    };
-    wait_for(&mut h, "the page", |h| top(h).is_some());
-    wait_until_idle(&mut h);
-    for _ in 0..2 {
-        click_role(&mut h, Role::Link, "Allgemein");
-        wait_until_idle(&mut h);
-        let before = top(&h).unwrap();
-        click_role(&mut h, Role::DisclosureTriangle, "Wohnzimmer");
-        click_role(&mut h, Role::Button, "Beitrittsanfragen (2)");
-        wait_for(&mut h, "the queue", |h| top(h).unwrap() < before - 100.0);
-        wait_until_idle(&mut h);
-    }
-}
+    wait_for(&mut h, "the queue", |h| shown(h, "Alle ablehnen"));
+    let page = h.get_by_role_and_label(Role::Link, "Offen");
+    assert_eq!(
+        page.accesskit_node().description().as_deref(),
+        Some("3 offene Anfragen")
+    );
 
-/// Lena's listed server: her settings show the listing form above the
-/// queue. The form's answer waits for `listing`.
-fn owners_api(listing: Arc<Mutex<()>>) -> FakeApi {
-    FakeApi::with_gateway(true, move |method, path, _| match (method, path) {
-        ("GET", "/directory") => Some(Reply::json(json!({
-            "enabled": true, "languages": [{"code": "de", "name": "Deutsch", "listings": 1}],
-            "topics": []
-        }))),
-        ("GET", p) if p == format!("/servers/{HOME}/listing") => {
-            drop(listing.lock());
-            Some(Reply::json(json!({
-                "listed": true, "description": "Wir bauen Modelle.", "language": "de",
-                "topic": "tech", "message_required": false,
-                "join_mode": "request", "delisted": false,
-                "listed_at": "2026-11-11T10:00:00Z", "tag": null, "tag_emoji": null
-            })))
-        }
-        ("GET", p) if p == format!("/servers/{HOME}/join-requests") => {
-            Some(Reply::json(json!([request(KAI, "Kai", "")])))
-        }
-        _ => workspace(method, path),
-    })
-}
-
-/// Whether Kai's request can be answered without scrolling.
-fn answerable(h: &Harness<'_>) -> bool {
-    h.query_by_role_and_label(Role::Button, "Annehmen")
-        .is_some_and(|n| n.rect().top() > 101.0 && n.rect().bottom() < 800.0)
-}
-
-const FORM: &str = "Im Verzeichnis zeigen";
-
-/// The owner of a listed server sees the requests, not the form above them.
-#[test]
-fn a_link_to_the_queue_goes_past_the_owners_form() {
-    let _config = TempConfig::new("join-requests-owner");
-    let api = owners_api(Arc::default());
-    api.gateway.push(count(1));
-    let mut h = launcher(&api, &format!("/s/{HOME}/settings"));
-    wait_for(&mut h, "the form", |h| h.query_by_label(FORM).is_some());
-    wait_until_idle(&mut h);
-    for _ in 0..2 {
-        assert!(!answerable(&h));
-        click_role(&mut h, Role::DisclosureTriangle, "Wohnzimmer");
-        click_role(&mut h, Role::Button, "Beitrittsanfragen (1)");
-        wait_for(&mut h, "the queue", answerable);
-        wait_until_idle(&mut h);
-        assert!(answerable(&h));
-        // The reader goes on by themselves.
-        click_role(&mut h, Role::Link, "Allgemein");
-        wait_for(&mut h, "the page's top", |h| !answerable(h));
-        wait_until_idle(&mut h);
-    }
-}
-
-/// A link to the queue keeps the page that is open and what is typed there.
-#[test]
-fn a_link_to_the_queue_keeps_what_is_typed_on_the_page() {
-    let _config = TempConfig::new("join-requests-draft");
-    let api = owners_api(Arc::default());
-    api.gateway.push(count(1));
-    let mut h = launcher(&api, &format!("/s/{HOME}/settings"));
+    click_role(&mut h, Role::Link, "Auftritt");
+    click_role(&mut h, Role::TextInput, "Servername");
+    h.event(egui::Event::Text(" am See".into()));
     let name = |h: &Harness<'_>| {
         h.query_by_role_and_label(Role::TextInput, "Servername")
             .and_then(|n| n.accesskit_node().value())
     };
-    click_role(&mut h, Role::TextInput, "Servername");
-    h.event(egui::Event::Text(" am See".into()));
     wait_for(&mut h, "the text", |h| {
         name(h).is_some_and(|name| name.contains(" am See"))
     });
     let typed = name(&h);
-    click_role(&mut h, Role::DisclosureTriangle, "Wohnzimmer");
-    click_role(&mut h, Role::Button, "Beitrittsanfragen (1)");
-    wait_for(&mut h, "the queue", answerable);
-    assert!(h.query_by_label("Änderungen verwerfen?").is_none());
-    click_role(&mut h, Role::Link, "Allgemein");
+    click_role(&mut h, Role::Link, "Offen");
+    wait_for(&mut h, "the queue", |h| shown(h, "Alle ablehnen"));
+    click_role(&mut h, Role::Link, "Auftritt");
     wait_until_idle(&mut h);
     assert_eq!(name(&h), typed);
-}
-
-/// Opened from a notification, the page stays with the requests while the
-/// form above them comes in.
-#[test]
-fn the_queue_stays_in_view_while_the_form_loads() {
-    let _config = TempConfig::new("join-requests-late");
-    let listing = Arc::new(Mutex::new(()));
-    let held = listing.lock();
-    let api = owners_api(listing.clone());
-    let mut h = launcher(&api, &settings());
-    wait_for(&mut h, "the queue", answerable);
-    assert!(h.query_by_label(FORM).is_none());
-    drop(held);
-    wait_for(&mut h, "the form", |h| h.query_by_label(FORM).is_some());
-    wait_until_idle(&mut h);
-    assert!(answerable(&h));
 }
 
 /// A request opens the person's profile and the conversation with them.
@@ -283,16 +190,15 @@ fn a_request_leads_to_the_person() {
     let api = api(&sent);
     let mut h = launcher(&api, &settings());
     click_role(&mut h, Role::Button, "Kai Darf ich mitmachen?");
+    // How old the account is helps to decide.
+    crate::screens::shell::overlays::person_card::testing::whole(&mut h);
     wait_for_label(&mut h, "Konto erstellt");
     h.key_press(egui::Key::Escape);
     wait_for(&mut h, "the profile to close", |h| {
         h.query_by_label("Konto erstellt").is_none()
     });
-    let ask = h
-        .query_all_by_role_and_label(Role::Button, "Rückfrage stellen")
-        .find(|n| n.accesskit_node().description().as_deref() == Some("Kai"))
-        .expect("Kai's button");
-    ask.click();
+    click_role(&mut h, Role::Button, "Weitere Aktionen für Kai");
+    click_role(&mut h, Role::Button, "Rückfrage stellen");
     wait_for_path(&mut h, &format!("/d/{DM}"));
     assert_eq!(*sent.lock(), [("/dms".to_owned(), json!({"user_id": KAI}))]);
 }
@@ -306,7 +212,7 @@ fn decline_all_answers_the_requests_on_screen() {
     let api = api(&sent);
     let mut h = launcher(&api, &settings());
     click_role(&mut h, Role::Button, "Alle ablehnen");
-    wait_for_label(&mut h, "2 Anfragen ablehnen?");
+    wait_for_label(&mut h, "3 Anfragen ablehnen?");
     assert!(sent.lock().is_empty());
     click_last(&mut h, Role::Button, "Alle ablehnen");
     wait_for(&mut h, "Noah alone", |h| {
@@ -316,27 +222,26 @@ fn decline_all_answers_the_requests_on_screen() {
         *sent.lock(),
         [(
             format!("/servers/{HOME}/join-requests/decline-all"),
-            json!({"user_ids": [KAI, MIA]})
+            json!({"user_ids": [KAI, MIA, BEN]})
         )]
     );
 }
 
-/// "Verlauf" says who decided, and reads older entries on request.
+/// "Frühere Anfragen" says who decided, and reads older entries on request.
 #[test]
 fn the_history_names_who_decided() {
     let _config = TempConfig::new("join-requests-history");
     let api = api(&Sent::default());
     let mut h = launcher(&api, &settings());
-    // The roles' colours have a "Verlauf", too.
-    click_last(&mut h, Role::RadioButton, "Verlauf");
+    click_role(&mut h, Role::RadioButton, "Frühere Anfragen");
     wait_for(&mut h, "Kai's entry", |h| {
-        h.query_by_label_contains("Kai: Abgelehnt von Lena · ")
+        h.query_by_label_contains("Kai: Abgelehnt von Lena, ")
             .is_some()
     });
     assert!(h.query_by_label("Annehmen").is_none());
     click_role(&mut h, Role::Button, "Mehr laden");
     wait_for(&mut h, "Mia's entry", |h| {
-        h.query_by_label_contains("Mia: Angenommen · ").is_some()
+        h.query_by_label_contains("Mia: Angenommen, ").is_some()
     });
     assert!(h.query_by_label_contains("Kai: Abgelehnt").is_some());
     assert!(!shown(&h, "Mehr laden"));

@@ -4,7 +4,8 @@
 
 import { translate } from "../i18n/catalog.ts";
 import { operator } from "../i18n/catalogs/operator.ts";
-import { formatBytes, formatCount } from "./format.ts";
+import { formatNumber } from "../i18n/format.ts";
+import { formatBytes } from "./format.ts";
 import type { Usage } from "./types.ts";
 
 export type Stat = {
@@ -20,7 +21,7 @@ type UsageKey = Extract<keyof typeof operator.de, `usage.${string}`>;
 /** Every number of the response, in the order the page shows them. */
 export function usageGroups(usage: Usage): Group[] {
   const t = (key: UsageKey) => translate(operator, key);
-  const count = formatCount;
+  const count = formatNumber;
   return [
     {
       key: "accounts",

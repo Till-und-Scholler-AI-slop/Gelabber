@@ -21,6 +21,7 @@ import {
   type MentionRole,
 } from "./mentions.ts";
 import { replaceTyped } from "./typed.ts";
+import { fakeRole } from "../servers/fixtures.testing.ts";
 
 const ADA = "0190f7a2-0000-7000-8000-00000000000a";
 const BOB = "0190f7a2-0000-7000-8000-00000000000b";
@@ -283,6 +284,19 @@ describe("mentions", () => {
     expect(names("h", false)).toEqual([]);
   });
 
+  it("finds an accented name typed without accents", () => {
+    const people = [
+      { id: "1", name: "Marijosé", username: "mj" },
+      { id: "2", name: "José", username: "pepe" },
+    ];
+    const names = (q: string) =>
+      mentionSuggestions(q, people, { keywords: false }).map(
+        (s) => s.kind === "user" && s.name,
+      );
+    expect(names("jose")).toEqual(["José", "Marijosé"]);
+    expect(names("josé")).toEqual(["José", "Marijosé"]);
+  });
+
   it("gives the username where two members share a name", () => {
     const people = [
       { id: "1", name: "Lena", username: "lena" },
@@ -435,21 +449,11 @@ describe("role mentions (GEL-107)", () => {
     expect(
       mentionRoles({
         roles: [
-          {
-            id: MOD,
-            server_id: "s1",
-            name: "Moderation",
+          fakeRole(MOD, "Moderation", {
             color: "green",
-            color2: null,
-            icon: null,
-            permissions: [],
             position: 0,
-            hoist: false,
             mentionable: true,
-            self_assignable: false,
-            description: null,
-            created_at: "2026-12-01T00:00:00Z",
-          },
+          }),
         ],
         members: [
           member(ADA, [MOD]),

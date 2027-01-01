@@ -26,6 +26,7 @@ mod privacy;
 mod rail;
 pub mod rank;
 mod server_tag;
+mod session_retry;
 pub mod store;
 pub mod version;
 mod voice;
@@ -64,10 +65,12 @@ pub use preview::{Preview, preview_detail};
 pub use privacy::{FriendRequestsFrom, Privacy, PrivacyPatch, SET_PRIVACY};
 pub use rail::{ARRANGE_RAIL, FOLDER_NAME_MAX, RailItem, RailLayout, RailPlace};
 pub use server_tag::{SET_SERVER_TAG, ServerTagChoice, ServerTagChoices};
+pub use session_retry::SessionRetry;
 pub use store::{
-    AccountClosed, ChannelMessages, LivePicture, Notice, Occupancy, OpState, OutgoingFile,
-    PendingMessage, ProfileOf, SendError, SendStatus, Session, SessionEnd, State, StatusRights,
-    StoredSend, Undo, View, VoiceCall, VoiceOccupant, VoiceSelf, Whiteboard, profile_op,
+    AccountClosed, ChannelMessages, Declined, LivePicture, Notice, Occupancy, OpState,
+    OutgoingFile, PendingMessage, PersonCall, ProfileOf, SendError, SendStatus, Session,
+    SessionEnd, State, StatusRights, StoredSend, Undo, View, VoiceCall, VoiceOccupant, VoiceSelf,
+    Whiteboard, profile_op,
 };
 pub use voice::Voice;
 pub use whiteboard::{
@@ -135,11 +138,23 @@ struct ChoiceChanges {
     meanwhile: Mutex<Option<(u64, String)>>,
 }
 
+/// The newest join sent, until the server confirms its seat (GEL-1109).
+#[derive(Default)]
+struct PendingJoin {
+    /// Counts the joins; a later one makes a repeat of this one stale.
+    turn: u64,
+    waiting: bool,
+    /// The server lost it: it goes again before anything from the seat.
+    lost: bool,
+}
+
 struct Inner {
     /// `Option` so `Drop` can shut it down from any thread, even a worker.
     runtime: Option<tokio::runtime::Runtime>,
     http: Http,
     busy: AtomicUsize,
+    /// How long a deleted message can be brought back.
+    undo_time: Mutex<std::time::Duration>,
     /// Timers set for later work (a retry, a debounce), see [`Client::scheduled`].
     scheduled: AtomicUsize,
     repaint: RwLock<Option<Repaint>>,
@@ -149,9 +164,9 @@ struct Inner {
     /// yet: a `w` before the `J` would be refused as a failed join. The
     /// call resends its watches when the join is confirmed.
     voice_unseated: Mutex<bool>,
+    pending_join: Mutex<PendingJoin>,
     state: RwLock<State>,
     gateway: Mutex<Option<Gateway>>,
-    gateway_config: Mutex<GatewayConfig>,
     local: Mutex<Local>,
     recovery: Mutex<Recovery>,
     notices: Mutex<Vec<Notice>>,
@@ -231,14 +246,15 @@ impl Client {
                 runtime: Some(runtime),
                 http,
                 busy: AtomicUsize::new(0),
+                undo_time: Mutex::new(commands::UNDO_TIME),
                 scheduled: AtomicUsize::new(0),
                 repaint: RwLock::new(None),
                 voice_hook: RwLock::new(None),
                 voice_jobs: Mutex::new(None),
                 voice_unseated: Mutex::new(false),
+                pending_join: Mutex::default(),
                 state: RwLock::new(State::default()),
                 gateway: Mutex::new(None),
-                gateway_config: Mutex::new(GatewayConfig::default()),
                 local: Mutex::new(Local::default()),
                 recovery: Mutex::new(Recovery::default()),
                 notices: Mutex::new(Vec::new()),
@@ -505,16 +521,12 @@ impl Client {
     pub fn gateway(&self) -> Option<Gateway> {
         self.inner.gateway.lock().clone()
     }
-
-    /// Timers for the next gateway start (tests shorten them).
-    pub fn set_gateway_config(&self, config: GatewayConfig) {
-        *self.inner.gateway_config.lock() = config;
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::http::tests::recorded;
 
     #[test]
     fn dropping_the_last_clone_inside_a_task_does_not_panic() {
@@ -531,25 +543,11 @@ mod tests {
 
     /// Answers every request with `body` after `delay`.
     fn slow_server(body: &'static str, delay: std::time::Duration) -> String {
-        use std::io::{Read, Write};
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                let Ok(mut stream) = stream else { return };
-                std::thread::spawn(move || {
-                    let mut buf = [0u8; 4096];
-                    let _ = stream.read(&mut buf);
-                    std::thread::sleep(delay);
-                    let _ = write!(
-                        stream,
-                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                        body.len()
-                    );
-                });
-            }
+        let (url, _) = recorded(move |_| {
+            std::thread::sleep(delay);
+            ("200 OK", body.to_owned())
         });
-        format!("http://{addr}")
+        url
     }
 
     #[test]
@@ -580,30 +578,13 @@ mod tests {
 
     /// Answers every request with `body`, keeping each request line.
     fn recording_server(body: &'static str) -> (String, Arc<Mutex<Vec<String>>>) {
-        use std::io::{Read, Write};
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        let seen = Arc::new(Mutex::new(Vec::new()));
-        let log = seen.clone();
-        std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                let Ok(mut stream) = stream else { return };
-                let log = log.clone();
-                std::thread::spawn(move || {
-                    let mut buf = [0u8; 4096];
-                    let n = stream.read(&mut buf).unwrap_or(0);
-                    let head = String::from_utf8_lossy(&buf[..n]);
-                    log.lock()
-                        .push(head.lines().next().unwrap_or("").to_owned());
-                    let _ = write!(
-                        stream,
-                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                        body.len()
-                    );
-                });
-            }
-        });
-        (format!("http://{addr}"), seen)
+        recorded(move |_| ("200 OK", body.to_owned()))
+    }
+
+    /// How often `seen` has a read of the server `id`, or of a list of it.
+    fn server_loads(seen: &Mutex<Vec<String>>, id: uuid::Uuid) -> usize {
+        let read = format!("GET /api/servers/{id}");
+        seen.lock().iter().filter(|l| l.starts_with(&read)).count()
     }
 
     /// A named operation is pending as soon as it was asked for, before
@@ -684,11 +665,7 @@ mod tests {
             );
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        let loads = seen
-            .lock()
-            .iter()
-            .filter(|l| l.starts_with(&format!("GET /api/servers/{id}")))
-            .count();
+        let loads = server_loads(&seen, id);
         assert_eq!(loads, 1);
         // Loaded: nothing more to ask.
         client.load_server_names(id, false);
@@ -704,12 +681,7 @@ mod tests {
         let detail: ServerDetail =
             serde_json::from_str(include_str!("../tests/fixtures/server_detail.json")).unwrap();
         let id = detail.server.id;
-        let loads = || {
-            seen.lock()
-                .iter()
-                .filter(|l| l.starts_with(&format!("GET /api/servers/{id}")))
-                .count()
-        };
+        let loads = || server_loads(&seen, id);
         let wait_for_loads = |n: usize| {
             let start = Instant::now();
             while loads() < n || client.busy() {
@@ -748,12 +720,7 @@ mod tests {
         let client = Client::new(&url).unwrap();
         let detail: ServerDetail = serde_json::from_str(body).unwrap();
         let id = detail.server.id;
-        let loads = || {
-            seen.lock()
-                .iter()
-                .filter(|l| l.starts_with(&format!("GET /api/servers/{id}")))
-                .count()
-        };
+        let loads = || server_loads(&seen, id);
         let old = Instant::now()
             .checked_sub(std::time::Duration::from_secs(61))
             .expect("a monotonic clock older than 61 s: run it again in a minute");
@@ -806,12 +773,7 @@ mod tests {
             let frame = serde_json::from_value(frame).unwrap();
             client.write(|s| s.apply_sig(&frame));
         };
-        let loads = || {
-            seen.lock()
-                .iter()
-                .filter(|l| l.starts_with(&format!("GET /api/servers/{id}")))
-                .count()
-        };
+        let loads = || server_loads(&seen, id);
         let settle = || {
             let start = Instant::now();
             while client.busy() {
@@ -840,12 +802,7 @@ mod tests {
         let detail: ServerDetail =
             serde_json::from_str(include_str!("../tests/fixtures/server_detail.json")).unwrap();
         let id = detail.server.id;
-        let loads = || {
-            seen.lock()
-                .iter()
-                .filter(|l| l.starts_with(&format!("GET /api/servers/{id}")))
-                .count()
-        };
+        let loads = || server_loads(&seen, id);
         client.write(|s| {
             s.server_details.insert(id, detail);
             s.server_fetched.insert(id, Instant::now());
@@ -857,6 +814,9 @@ mod tests {
         client.open_server(id);
         std::thread::sleep(std::time::Duration::from_millis(200));
         assert_eq!(loads(), 0);
+        // An idle interface learns when to show it again.
+        let left = client.next_refresh().expect("a next read");
+        assert!(left <= std::time::Duration::from_secs(60), "{left:?}");
         let old = Instant::now()
             .checked_sub(std::time::Duration::from_secs(61))
             .expect("a monotonic clock older than 61 s: run it again in a minute");
@@ -923,7 +883,7 @@ mod tests {
             r: None,
             personal: crate::Personal::No,
         }));
-        // Longer than the old 750 ms debounce.
+        // Long enough for a delayed mark-read to be sent.
         std::thread::sleep(std::time::Duration::from_millis(1_200));
         let seen = seen.lock().clone();
         assert!(
@@ -1182,8 +1142,9 @@ mod tests {
         let arrived = || {
             client.with_state(|s| {
                 s.request_arrived
-                    .iter()
-                    .map(|a| (a.seq, a.event, a.kind, a.user.name.clone()))
+                    .since(&mut 0)
+                    .into_iter()
+                    .map(|a| (a.event, a.kind, a.user.name))
                     .collect::<Vec<_>>()
             })
         };
@@ -1198,13 +1159,11 @@ mod tests {
             arrived(),
             [
                 (
-                    1,
                     RequestEvent::Incoming,
                     store::RequestKind::Friend,
                     "Jonas".to_owned()
                 ),
                 (
-                    2,
                     RequestEvent::Accepted,
                     store::RequestKind::Message { channel: dm },
                     "Mira".to_owned()
@@ -1262,19 +1221,16 @@ mod tests {
         );
         assert_eq!(*seen.lock(), ["GET /api/me/operator-messages HTTP/1.1"]);
         client.with_state(|s| {
-            let arrived: Vec<_> = s
-                .operator_arrived
-                .iter()
-                .map(|a| (a.seq, a.message.id))
-                .collect();
-            assert_eq!(arrived, [(1, uuid::Uuid::from_u128(7))]);
+            let arrived = s.operator_arrived.since(&mut 0);
+            let ids: Vec<_> = arrived.iter().map(|m| m.id).collect();
+            assert_eq!(ids, [uuid::Uuid::from_u128(7)]);
             assert_eq!(s.operator_messages.as_ref().unwrap().unread, 1);
             assert_eq!(s.dms_badge(chrono::Utc::now(), &[]).count, 1);
         });
 
         frame(r#"{"op":"om"}"#);
         assert_eq!(seen.lock().len(), 2, "{:?}", seen.lock());
-        assert_eq!(client.with_state(|s| s.operator_arrived.len()), 1);
+        assert_eq!(client.with_state(|s| s.operator_arrived.newest()), 1);
     }
 
     /// `th` (GEL-220): themes another device changed are read again; a

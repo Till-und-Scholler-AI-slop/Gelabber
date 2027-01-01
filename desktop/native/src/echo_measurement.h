@@ -14,8 +14,6 @@ namespace gelabber
 		bool program{ true };
 		// How much faster the speakers' clock runs than the microphone's.
 		double driftPpm{ 0 };
-		// The echo canceller learns first; the last half is measured.
-		int seconds{ 20 };
 	};
 
 	// In dB of full scale: what of the speakers the microphone hears, and

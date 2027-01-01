@@ -14,6 +14,7 @@ vi.mock("./session.ts", () => ({
   toggleDeafen: vi.fn(),
   toggleMute: vi.fn(),
   toggleShare: vi.fn(),
+  renewLiveSeat: vi.fn(),
   retryMicrophone: vi.fn(),
   joinVoice: vi.fn(),
   dismissLostCall: vi.fn(),
@@ -26,13 +27,23 @@ vi.mock("../servers/queries.ts", () => ({
   useServer: () => ({ data: { permissions: ["go_live"] } }),
   useRawServer: () => ({ data: { permissions: ["go_live"], members: [] } }),
 }));
+// A bubble hangs over the bar in the page's body; a static render has none.
+vi.mock("./CallBubble.tsx", () => ({
+  CallBubble: ({ text, action }: { text: string; action?: ReactNode }) => (
+    <div role="status" data-bubble="">
+      {text}
+      {action}
+    </div>
+  ),
+}));
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ children }: { children: ReactNode }) => <a>{children}</a>,
+  useNavigate: () => () => Promise.resolve(),
+  useRouterState: () => false,
 }));
 
-import { LiveMenuItems, VoiceControls } from "../components/VoiceControls.tsx";
+import { VoiceControls } from "../components/VoiceControls.tsx";
 import { VoiceSessionControls } from "../components/VoiceSessionControls.tsx";
-import { voice } from "../i18n/catalogs/voice.ts";
 import {
   canChooseSpeaker,
   canPlaceVoices,
@@ -40,6 +51,7 @@ import {
   canShareScreen,
   canUseCamera,
 } from "./capabilities.ts";
+import { LiveMenuItems } from "./LiveControl.tsx";
 import { MediaSettingsForm } from "./VoiceSettings.tsx";
 
 const capture = () => {};
@@ -99,22 +111,14 @@ const answers = () => ({
 const controls = (canLive = true) =>
   renderToStaticMarkup(<VoiceControls canLive={canLive} />);
 /** The Live menu's entries, as the menu shows them once opened. */
-const menu = (canLive = true) =>
-  renderToStaticMarkup(<LiveMenuItems canLive={canLive} />);
+const menu = () =>
+  renderToStaticMarkup(
+    <LiveMenuItems canLive watchers={0} onLevel={() => {}} onDone={() => {}} />,
+  );
 /** The opening tag of the control with this label, or null. */
 const control = (html: string, label: string) =>
   html.match(new RegExp(`<button[^>]*aria-label="${label}"[^>]*>`))?.[0] ??
   null;
-/** The opening tag of the menu entry with this label, or null. */
-const entry = (html: string, label: string) =>
-  html
-    .match(
-      new RegExp(
-        `<button[^>]*role="menuitem"[^>]*>(?:(?!</button>).)*?<strong>${label}</strong>`,
-      ),
-    )?.[0]
-    .match(/^<button[^>]*>/)?.[0] ?? null;
-
 describe("capabilities", () => {
   it("phone browser: camera, but no display capture and no speaker choice", async () => {
     await cases.phoneBrowser();
@@ -163,20 +167,17 @@ describe("capture controls", () => {
     const html = controls();
     for (const label of ["Kamera", "Live gehen"])
       expect(control(html, label)).toContain('aria-pressed="false"');
-    expect(entry(menu(), "Live gehen")).not.toContain("aria-disabled");
-    // The preview's hint says what members see, not what the Live is called.
-    const named = menu().replace(voice.de["live.previewHint"], "");
-    expect(html + named).not.toMatch(/Go Live|Teilen|teilen|Bildschirm/);
+    expect(html + menu()).not.toMatch(/Go Live|Teilen|teilen|Bildschirm/);
   });
 
-  it("without go_live the Live entry is dimmed and says why", async () => {
+  it("without go_live the Live button is dimmed and says why", async () => {
     await cases.desktopBrowser();
-    const html = menu(false);
-    expect(entry(html, "Live gehen")).toContain('aria-disabled="true"');
-    expect(html).toContain("In diesem Server darfst du nicht live gehen.");
-    // The sound choice stays, for when the right comes.
-    expect(html).toContain('aria-label="Ton mitsenden"');
-    expect(control(controls(false), "Live gehen")).toContain("opacity-50");
+    const button = control(controls(false), "Live gehen");
+    expect(button).toContain("opacity-50");
+    expect(button).toContain("Auf diesem Server darfst du nicht live gehen.");
+    // Its menu stays, for when the right comes.
+    expect(button).toContain('aria-haspopup="dialog"');
+    expect(menu()).toContain("Ton mitsenden");
   });
 
   it("always lets a running camera or Live be stopped", async () => {
@@ -186,8 +187,9 @@ describe("capture controls", () => {
       const html = controls(false);
       for (const label of ["Kamera", "Live gehen"])
         expect(control(html, label)).toContain('aria-pressed="true"');
-      expect(entry(menu(false), "Live beenden")).not.toContain("aria-disabled");
+      expect(menu()).toContain("Live beenden");
       expect(html).not.toContain("aria-disabled");
+      expect(control(html, "Live gehen")).not.toContain("opacity-50");
     }
   });
 });
@@ -200,13 +202,13 @@ describe("stream sound notice", () => {
 
   it("blames the browser", async () => {
     await cases.desktopBrowser();
-    expect(notice()).toContain(
-      "Der Browser hat keinen Live-Ton freigegeben. Das Video läuft weiter.",
-    );
+    expect(notice()).toContain("Ohne Ton: Der Browser hat keinen freigegeben.");
   });
 });
 
 describe("settings form", () => {
+  const NO_SPEAKER_CHOICE =
+    "Den Lautsprecher wählt dein Gerät, nicht der Browser.";
   const form = () => renderToStaticMarkup(<MediaSettingsForm />);
 
   it("desktop browser: browser wording and a speaker choice", async () => {
@@ -218,14 +220,6 @@ describe("settings form", () => {
     // Asking for names waits for the first listing.
     expect(html).not.toContain("Gerätenamen anzeigen");
     expect(html).toContain("Browserfilter");
-    expect(html).toContain("Andere Werte laufen über Web Audio.");
-    expect(html).toContain(
-      "Der Browser passt die tatsächliche Bitrate an die Verbindung an.",
-    );
-    expect(html).toContain(
-      "Nutzt deinen gewählten Lautsprecher und die Wiedergabelautstärke.",
-    );
-    expect(html).not.toContain("Systemstandard");
   });
 
   it("phone browser: no speaker select where setSinkId is missing", async () => {
@@ -233,15 +227,7 @@ describe("settings form", () => {
     const html = form();
     expect(html).toContain('id="audio-input"');
     expect(html).not.toContain('id="audio-output"');
-    expect(html).toContain(
-      "Dieser Browser kann den Lautsprecher nicht wählen.",
-    );
-    expect(html).toContain("Nutzt die Wiedergabelautstärke.");
-    expect(html).not.toContain("gewählten Lautsprecher");
-    // Per section too: the notice belongs to the audio devices.
-    expect(
-      renderToStaticMarkup(<MediaSettingsForm section="video" />),
-    ).not.toContain("Lautsprecher nicht wählen");
+    expect(html).toContain(NO_SPEAKER_CHOICE);
   });
 });
 

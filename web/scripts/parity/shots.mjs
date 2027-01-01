@@ -85,7 +85,7 @@ const SHORTCUT_SHEET = await readFile(
   "utf8",
 );
 // Scenes with `update` (and `desktop`): the update the app offers, as
-// update.rs `update_state` reports it, and its notice, the BANNER script
+// the Tauri app's `update_state` reported it, and its notice, the BANNER script
 // the Tauri app put into every page. The install it starts stays at work.
 const BANNER = await readFile(join(repo, "desktop/parity/reference/update-banner.js"), "utf8");
 const desktopToml = await readFile(join(repo, "desktop/Cargo.toml"), "utf8");
@@ -248,7 +248,7 @@ for (const scene of scenes) {
     });
   } else {
     // The BANNER asks the app through Tauri's internals; each command is
-    // answered as update.rs would.
+    // answered as the Tauri app did.
     if (scene.update)
       await page.addInitScript(
         ({ answers, log }) => {

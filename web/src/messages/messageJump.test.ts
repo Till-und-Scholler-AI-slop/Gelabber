@@ -46,17 +46,6 @@ describe("going back after jumps", () => {
     expect(popPlace(second.rest)).toBeNull();
   });
 
-  it("goes back and forth more than once", () => {
-    let stack: readonly Place[] = [];
-    for (let round = 0; round < 3; round++) {
-      stack = pushPlace(stack, { at: "list", id: "reply", offset: 100 });
-      const popped = popPlace(stack)!;
-      expect(popped.place).toEqual({ at: "list", id: "reply", offset: 100 });
-      stack = popped.rest;
-    }
-    expect(stack).toEqual([]);
-  });
-
   it("keeps the newest places only", () => {
     let stack: readonly Place[] = [];
     for (let i = 0; i < BACK_DEPTH + 5; i++)

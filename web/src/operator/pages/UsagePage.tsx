@@ -6,7 +6,7 @@ import { LoadError } from "../../components/LoadError.tsx";
 import { SkeletonRows } from "../../components/ui/Skeleton.tsx";
 import { useT } from "../../i18n/catalog.ts";
 import { operator } from "../../i18n/catalogs/operator.ts";
-import { formatDate } from "../../i18n/format.ts";
+import { formatDateTime } from "../../i18n/format.ts";
 import { OperatorPageFrame } from "../OperatorPageFrame.tsx";
 import { useOperatorUsage } from "../queries.ts";
 import { usageGroups } from "../usage.ts";
@@ -29,14 +29,11 @@ export function UsagePage() {
       ) : (
         <>
           <p className="operator-notice">
-            <strong>{t(`invitations.mode.${data.registration}`)}</strong>
+            <strong>{t(`invitations.mode.${data.registration}`)}.</strong>
             <span className="operator-muted">
-              {" · "}
+              {" "}
               {t("usage.generatedAt", {
-                time: formatDate(data.generated_at, {
-                  dateStyle: "medium",
-                  timeStyle: "short",
-                }),
+                time: formatDateTime(data.generated_at),
               })}
             </span>
           </p>

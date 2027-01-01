@@ -44,8 +44,7 @@ pub struct ReplyAuthor {
 
 /// The answered message as the reply header shows it. A deleted original
 /// is only `{id, deleted: true}`, one the reader may not read
-/// `{id, deleted: true, unavailable: true}`: clients before v0.19 show it
-/// as deleted.
+/// `{id, deleted: true, unavailable: true}`.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct Reply {
     pub id: Uuid,

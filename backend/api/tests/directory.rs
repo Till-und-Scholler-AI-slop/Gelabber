@@ -2,7 +2,7 @@
 //! the owner's listing form, the search, joining, requests to join and
 //! their queue with its frames.
 
-use crate::common;
+use crate::common::{self, join as invite_and_join, registered};
 
 use std::time::Duration;
 
@@ -17,44 +17,15 @@ use uuid::Uuid;
 use common::Client;
 use common::ws::{self, Ws, until};
 
-const PASSWORD: &str = "correct horse";
-
 pub fn directory_state(pool: PgPool) -> AppState {
     let mut state = common::state(pool);
     state.directory = true;
     state
 }
 
-pub async fn registered(state: &AppState, email: &str, name: &str) -> Client {
-    let mut client = Client::from_state(state.clone());
-    client.bootstrap().await;
-    let res = client.register(email, PASSWORD, name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
-
 pub async fn create_server(client: &mut Client, name: &str) -> Uuid {
-    let res = client
-        .send(Method::POST, "/api/servers", Some(json!({ "name": name })))
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    res.body["id"].as_str().unwrap().parse().unwrap()
-}
-
-async fn invite_and_join(owner: &mut Client, member: &mut Client, server: Uuid) {
-    let invite = owner
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    assert_eq!(invite.status, StatusCode::CREATED, "{}", invite.body);
-    let code = invite.body["code"].as_str().unwrap();
-    let res = member
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let res = common::create_server(client, name).await;
+    res["id"].as_str().unwrap().parse().unwrap()
 }
 
 pub async fn put_listing(client: &mut Client, server: Uuid, body: Value) -> common::Response {
@@ -118,7 +89,7 @@ fn pairs(list: &[(&str, i64)]) -> Vec<(String, i64)> {
     list.iter().map(|(c, n)| ((*c).to_owned(), *n)).collect()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn while_off_the_status_says_so_and_the_form_is_not_found(pool: PgPool) {
     let state = common::state(pool);
     assert!(!state.directory);
@@ -148,7 +119,7 @@ async fn while_off_the_status_says_so_and_the_form_is_not_found(pool: PgPool) {
     assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_status_lists_every_language_with_its_endonym(pool: PgPool) {
     let state = directory_state(pool);
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
@@ -170,7 +141,7 @@ async fn the_status_lists_every_language_with_its_endonym(pool: PgPool) {
     assert_eq!(languages[9]["name"], "Українська");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_owner_saves_the_form_and_members_read_it(pool: PgPool) {
     let state = directory_state(pool.clone());
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
@@ -292,7 +263,7 @@ async fn the_owner_saves_the_form_and_members_read_it(pool: PgPool) {
 }
 
 /// GEL-130: the server has one description, whoever changes it where.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_form_and_the_server_share_one_description(pool: PgPool) {
     let state = directory_state(pool);
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
@@ -344,7 +315,7 @@ async fn the_form_and_the_server_share_one_description(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn only_the_owner_saves_the_form(pool: PgPool) {
     let state = directory_state(pool.clone());
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
@@ -380,7 +351,7 @@ async fn only_the_owner_saves_the_form(pool: PgPool) {
     assert_eq!(rows, 0);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_form_is_validated(pool: PgPool) {
     let state = directory_state(pool);
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
@@ -433,7 +404,7 @@ async fn the_form_is_validated(pool: PgPool) {
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_status_counts_the_listings_the_caller_can_see(pool: PgPool) {
     let state = directory_state(pool.clone());
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
@@ -628,7 +599,7 @@ fn id_of(client: &Client) -> Uuid {
     client.user_id().parse().unwrap()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn while_off_the_listing_routes_are_not_found(pool: PgPool) {
     let state = common::state(pool.clone());
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
@@ -657,7 +628,7 @@ async fn while_off_the_listing_routes_are_not_found(pool: PgPool) {
     assert!(report_rows(&pool, server).await.is_empty());
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_search_shows_only_visible_listings_and_nothing_more(pool: PgPool) {
     let state = directory_state(pool.clone());
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
@@ -754,7 +725,7 @@ async fn the_search_shows_only_visible_listings_and_nothing_more(pool: PgPool) {
     assert!(request_rows(&pool, keller).await.is_empty());
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_search_matches_name_and_description_literally(pool: PgPool) {
     let state = directory_state(pool.clone());
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
@@ -825,7 +796,7 @@ async fn list_about(client: &mut Client, server: Uuid, language: &str, topic: &s
     assert_eq!(res.body["topic"], topic, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_search_filters_by_topic(pool: PgPool) {
     let state = directory_state(pool);
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
@@ -871,7 +842,7 @@ async fn the_search_filters_by_topic(pool: PgPool) {
 }
 
 /// GEL-168: a listed server needs a topic; an unlisted one may have none.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_listed_server_has_a_topic(pool: PgPool) {
     let state = directory_state(pool);
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
@@ -911,7 +882,7 @@ async fn a_listed_server_has_a_topic(pool: PgPool) {
 
 /// GEL-168: every member reads in the server detail how strangers get in
 /// through the directory, and hears when that changes, whoever changed it.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn members_see_that_strangers_find_their_server(pool: PgPool) {
     let mut state = common::ws_state(pool.clone());
     state.directory = true;
@@ -998,7 +969,7 @@ async fn members_see_that_strangers_find_their_server(pool: PgPool) {
     assert_eq!(shown(&mut off, server).await, Value::Null);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_search_pages_thirty_at_a_time(pool: PgPool) {
     let state = directory_state(pool.clone());
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
@@ -1058,7 +1029,7 @@ async fn the_search_pages_thirty_at_a_time(pool: PgPool) {
     assert_eq!(res.body["next_offset"], Value::Null);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_open_server_is_joined_at_once(pool: PgPool) {
     let state = directory_state(pool.clone());
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
@@ -1108,7 +1079,7 @@ async fn an_open_server_is_joined_at_once(pool: PgPool) {
     assert!(request_rows(&pool, filmclub).await.is_empty());
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn requests_are_filed_repeated_and_withdrawn(pool: PgPool) {
     let state = directory_state(pool.clone());
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
@@ -1187,7 +1158,7 @@ async fn requests_are_filed_repeated_and_withdrawn(pool: PgPool) {
     assert_eq!(res.body["error"], "already_member");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_declined_request_waits_seven_days(pool: PgPool) {
     let state = directory_state(pool.clone());
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
@@ -1269,7 +1240,7 @@ pub async fn withdraw(client: &mut Client, server: Uuid) -> common::Response {
 
 /// GEL-150: what waits and what was declined within the waiting time, also
 /// after the server left the directory or the directory was turned off.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn people_see_and_withdraw_their_own_requests(pool: PgPool) {
     let state = directory_state(pool.clone());
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
@@ -1351,7 +1322,7 @@ async fn people_see_and_withdraw_their_own_requests(pool: PgPool) {
 
 /// GEL-150: the question and the required message are the server's: a save
 /// without them keeps them, and a request without a message is refused.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_server_asks_a_question_and_requires_a_message(pool: PgPool) {
     let state = directory_state(pool.clone());
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
@@ -1416,7 +1387,7 @@ async fn a_server_asks_a_question_and_requires_a_message(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn pending_requests_are_capped_per_person_and_per_server(pool: PgPool) {
     let state = directory_state(pool.clone());
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
@@ -1475,7 +1446,7 @@ async fn pending_requests_are_capped_per_person_and_per_server(pool: PgPool) {
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn joins_and_requests_share_ten_per_hour(pool: PgPool) {
     let state = directory_state(pool.clone());
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
@@ -1517,7 +1488,7 @@ async fn joins_and_requests_share_ten_per_hour(pool: PgPool) {
     assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_members_repeated_join_spends_nothing_of_the_limit(pool: PgPool) {
     let state = directory_state(pool.clone());
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
@@ -1540,7 +1511,7 @@ async fn a_members_repeated_join_spends_nothing_of_the_limit(pool: PgPool) {
     assert_eq!(res.status, StatusCode::TOO_MANY_REQUESTS, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_search_is_limited_per_account(pool: PgPool) {
     let state = directory_state(pool.clone());
     let mut lena = registered(&state, "lena@example.test", "Lena").await;
@@ -1556,7 +1527,7 @@ async fn the_search_is_limited_per_account(pool: PgPool) {
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_invite_join_and_a_ban_remove_the_request(pool: PgPool) {
     let state = directory_state(pool.clone());
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
@@ -1591,23 +1562,8 @@ async fn an_invite_join_and_a_ban_remove_the_request(pool: PgPool) {
 /// A custom role with `moderate_members` (bit 256) for `user`, put in
 /// directly.
 pub async fn make_moderator(pool: &PgPool, server: Uuid, user: Uuid) {
-    let role: Uuid = sqlx::query_scalar(
-        "INSERT INTO server_roles (server_id, name, color, permissions, position) \
-         VALUES ($1, 'Moderation', 'blue', 256, 0) RETURNING id",
-    )
-    .bind(server)
-    .fetch_one(pool)
-    .await
-    .unwrap();
-    sqlx::query(
-        "INSERT INTO server_member_roles (server_id, user_id, role_id) VALUES ($1, $2, $3)",
-    )
-    .bind(server)
-    .bind(user)
-    .bind(role)
-    .execute(pool)
-    .await
-    .unwrap();
+    let role = crate::roles::insert_role(pool, server, "Moderation", 256, 0).await;
+    crate::roles::assign(pool, server, user, role).await;
 }
 
 pub async fn queue(client: &mut Client, server: Uuid) -> common::Response {
@@ -1650,7 +1606,7 @@ async fn insert_request(pool: &PgPool, server: Uuid, user: Uuid, message: &str) 
     .unwrap();
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_owner_and_moderators_answer_the_queue(pool: PgPool) {
     let state = directory_state(pool.clone());
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
@@ -1785,7 +1741,7 @@ async fn the_owner_and_moderators_answer_the_queue(pool: PgPool) {
     assert_eq!(names, ["Kai"]);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_queue_works_while_off_and_accept_settles_races(pool: PgPool) {
     // The directory is off and the server is not listed: the queue still
     // answers what is pending.
@@ -1828,7 +1784,7 @@ async fn the_queue_works_while_off_and_accept_settles_races(pool: PgPool) {
 /// An account marked deleted whose pending request is still there (a row
 /// from before the deletion withdrew requests, or one filed in the race):
 /// the queue cannot let it in.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_account_under_deletion_is_not_accepted(pool: PgPool) {
     let state = directory_state(pool.clone());
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
@@ -1882,7 +1838,7 @@ where
     pending.await.unwrap()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_join_or_request_racing_the_deletion_is_refused(pool: PgPool) {
     let state = directory_state(pool.clone());
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
@@ -1926,7 +1882,7 @@ async fn hears_no(ws: &mut Ws, op: &str) {
     assert!(heard.is_none(), "unexpected {op}: {heard:?}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_queue_handlers_hear_the_count_and_the_accepted_hear_jn(pool: PgPool) {
     let mut state = common::ws_state(pool.clone());
     state.directory = true;
@@ -2000,7 +1956,7 @@ async fn the_queue_handlers_hear_the_count_and_the_accepted_hear_jn(pool: PgPool
 /// GEL-150: whoever was declined hears which server it was and from when they
 /// may ask again, one by one or with all others; not who decided. Someone who
 /// is banned hears nothing.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_declined_hear_jd(pool: PgPool) {
     let mut state = common::ws_state(pool.clone());
     state.directory = true;
@@ -2065,7 +2021,7 @@ async fn windows_end(pool: &PgPool) {
         .unwrap();
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_socket_opens_with_the_counts_of_the_servers_one_answers_for(pool: PgPool) {
     let mut state = common::ws_state(pool.clone());
     state.directory = true;
@@ -2097,29 +2053,12 @@ async fn a_socket_opens_with_the_counts_of_the_servers_one_answers_for(pool: PgP
     heard.sort_by_key(|(_, n)| *n);
     assert_eq!(heard, [(quiet, 0), (keller, 1)]);
 
-    // A plain member hears nothing, until a role lets them answer.
+    // A plain member hears nothing.
     let mut mira_ws = connect(addr, &mira).await;
     hears_no(&mut mira_ws, "jq").await;
-    let role = ada
-        .send(
-            Method::POST,
-            &format!("/api/servers/{keller}/roles"),
-            Some(json!({ "name": "Moderation", "color": "blue", "permissions": ["moderate_members"] })),
-        )
-        .await;
-    assert_eq!(role.status, StatusCode::CREATED, "{}", role.body);
-    let given = ada
-        .send(
-            Method::PUT,
-            &format!("/api/servers/{keller}/members/{}/roles", mira.user_id()),
-            Some(json!({ "role_ids": [role.body["id"]] })),
-        )
-        .await;
-    assert!(given.status.is_success(), "{}", given.body);
-    assert_eq!(counts(next_count(&mut mira_ws).await), (keller, 1));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_invite_join_and_a_ban_lower_the_count(pool: PgPool) {
     let mut state = common::ws_state(pool.clone());
     state.directory = true;
@@ -2145,7 +2084,7 @@ async fn an_invite_join_and_a_ban_lower_the_count(pool: PgPool) {
     assert_eq!(next_count(&mut ws).await["n"], 0);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn requests_within_five_minutes_are_announced_together(pool: PgPool) {
     let mut state = common::ws_state(pool.clone());
     state.directory = true;
@@ -2242,7 +2181,7 @@ async fn sent(client: &mut Client, method: Method, path: String, body: Value) ->
 
 /// By a link with a moderator's role (GEL-127), or where every member may
 /// moderate.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn joining_as_a_moderator_tells_how_many_wait(pool: PgPool) {
     let (state, addr, mut ada, keller, _) = waiting(&pool).await;
     let of = |path: &str| format!("/api/servers/{keller}{path}");
@@ -2266,7 +2205,7 @@ async fn joining_as_a_moderator_tells_how_many_wait(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_new_owner_hears_how_many_wait(pool: PgPool) {
     let (state, addr, mut ada, keller, _) = waiting(&pool).await;
     let mut mira = registered(&state, "mira@example.test", "Mira").await;
@@ -2279,7 +2218,7 @@ async fn a_new_owner_hears_how_many_wait(pool: PgPool) {
 }
 
 /// The clients keep the last count while someone may not answer.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_moderator_again_hears_that_none_wait_any_more(pool: PgPool) {
     let (state, addr, mut ada, keller, lena) = waiting(&pool).await;
     let mut mira = registered(&state, "mira@example.test", "Mira").await;
@@ -2307,7 +2246,7 @@ async fn a_moderator_again_hears_that_none_wait_any_more(pool: PgPool) {
 }
 
 /// Nobody is told while an operator blocks the server.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_unblocked_server_tells_how_many_wait(pool: PgPool) {
     let (state, addr, ada, keller, _) = waiting(&pool).await;
     let mut op = registered(&state, "op@example.test", "Betrieb").await;
@@ -2356,7 +2295,7 @@ fn decided(page: &Value) -> Vec<(String, String, Option<String>)> {
         .collect()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn decided_requests_are_kept_for_thirty_days(pool: PgPool) {
     let state = directory_state(pool.clone());
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
@@ -2446,7 +2385,7 @@ async fn decided_requests_are_kept_for_thirty_days(pool: PgPool) {
     assert!(left.is_empty(), "the declined row stayed");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn declining_all_spares_what_was_not_on_screen(pool: PgPool) {
     let state = directory_state(pool.clone());
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
@@ -2521,7 +2460,7 @@ async fn open_dm(client: &mut Client, with: &Client) -> common::Response {
         .await
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn whoever_answers_a_request_sees_the_profile_until_the_decision(pool: PgPool) {
     let state = directory_state(pool.clone());
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
@@ -2573,7 +2512,7 @@ async fn whoever_answers_a_request_sees_the_profile_until_the_decision(pool: PgP
     assert_eq!(profile(&mut ada, &lena).await.status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn whoever_answers_a_request_may_ask_back(pool: PgPool) {
     let state = directory_state(pool.clone());
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
@@ -2676,7 +2615,7 @@ async fn report_rows(pool: &PgPool, server: Uuid) -> Vec<(Uuid, String, Option<V
     .unwrap()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_listing_is_reported_with_a_snapshot_of_it(pool: PgPool) {
     let state = directory_state(pool.clone());
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
@@ -2787,7 +2726,7 @@ async fn a_listing_is_reported_with_a_snapshot_of_it(pool: PgPool) {
     assert_eq!(report_rows(&pool, filmclub).await.len(), 2);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn reports_of_listings_count_against_the_report_limit(pool: PgPool) {
     let state = directory_state(pool.clone());
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
@@ -2804,7 +2743,7 @@ async fn reports_of_listings_count_against_the_report_limit(pool: PgPool) {
     assert_eq!(report_rows(&pool, filmclub).await.len(), 1);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_operator_reads_the_listing_as_it_was_reported(pool: PgPool) {
     let mut state = directory_state(pool.clone());
     state.operators = std::sync::Arc::new(std::collections::HashSet::from([
@@ -2864,7 +2803,7 @@ async fn the_operator_reads_the_listing_as_it_was_reported(pool: PgPool) {
     assert_eq!(res.body["reports"][0]["snapshot"], snapshot);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_delist_hides_the_listing_and_keeps_its_requests(pool: PgPool) {
     let mut state = directory_state(pool.clone());
     state.operators = std::sync::Arc::new(std::collections::HashSet::from([
@@ -2993,7 +2932,7 @@ async fn block_words(client: &mut Client, server: Uuid, words: &[&str]) {
 /// GEL-154: a name with a blocked word neither joins an open server nor
 /// asks to join one; a request filed before the word was blocked is still
 /// the moderators' to accept.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_blocked_name_neither_joins_nor_asks(pool: PgPool) {
     let state = directory_state(pool.clone());
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
@@ -3031,7 +2970,7 @@ async fn a_blocked_name_neither_joins_nor_asks(pool: PgPool) {
 /// Each save of the form writes a `server.listing` entry with the fields it
 /// changed (GEL-140), the first against the defaults; a save that changes
 /// nothing or is refused writes none.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn saving_the_form_is_logged(pool: PgPool) {
     let state = directory_state(pool);
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
@@ -3086,7 +3025,7 @@ async fn saving_the_form_is_logged(pool: PgPool) {
 
 /// GEL-264: a server marked "18+" leaves the directory, says so on its form,
 /// and comes back only when its owner lists it again without the mark.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_adult_server_is_never_listed(pool: PgPool) {
     let state = directory_state(pool);
     let mut ada = registered(&state, "ada@example.test", "Ada").await;

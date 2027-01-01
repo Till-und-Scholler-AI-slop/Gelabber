@@ -49,15 +49,20 @@ impl Request {
     }
 }
 
+/// `patterns`, written in lower case, in both cases: not every chooser
+/// matches a pattern regardless of case.
 fn owned(patterns: &[&str]) -> Vec<String> {
-    patterns.iter().map(|p| (*p).to_owned()).collect()
+    let upper = patterns.iter().map(|p| p.to_uppercase());
+    let upper = upper.filter(|p| !patterns.contains(&p.as_str()));
+    patterns
+        .iter()
+        .map(|p| (*p).to_owned())
+        .chain(upper)
+        .collect()
 }
 
-/// The pictures the chat shows (#574), in both cases: not every chooser
-/// matches a pattern regardless of case.
-const PICTURES: &[&str] = &[
-    "*.jpg", "*.jpeg", "*.png", "*.gif", "*.webp", "*.JPG", "*.JPEG", "*.PNG", "*.GIF", "*.WEBP",
-];
+/// The pictures the chat shows (#574).
+const PICTURES: &[&str] = &["*.jpg", "*.jpeg", "*.png", "*.gif", "*.webp"];
 
 /// What a chooser said.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -632,13 +637,21 @@ pub type Picked = Arc<Mutex<Option<Option<(Vec<u8>, String)>>>>;
 /// Files chosen to attach, once the chooser closed; empty when none.
 pub type PickedMany = Arc<Mutex<Option<Vec<PathBuf>>>>;
 
-/// Reads `path` for a slot: the bytes and the file name.
-pub fn read(path: &Path) -> Option<(Vec<u8>, String)> {
+/// Reads `path` for a slot: the bytes and the file name; a notice says when
+/// it cannot be read.
+fn read(ctx: &egui::Context, path: &Path) -> Option<(Vec<u8>, String)> {
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    std::fs::read(path).ok().map(|bytes| (bytes, name))
+    match std::fs::read(path) {
+        Ok(bytes) => Some((bytes, name)),
+        Err(e) => {
+            tracing::warn!("chosen file: {e}");
+            notice(ctx, Notice::Failed(texts::file_cannot_open().into()));
+            None
+        }
+    }
 }
 
 /// Takes the path the window's picker was given, or `None`.
@@ -786,8 +799,10 @@ fn open(ctx: &egui::Context, request: Request, done: impl FnOnce(Vec<PathBuf>) +
 
 /// Opens the file chooser for one file; `slot` fills with the file, or `None`.
 pub fn pick(ctx: &egui::Context, title: &str, filter: &[&str], slot: Picked) {
-    open(ctx, Request::new(title, filter, Mode::Open), move |paths| {
-        *slot.lock() = Some(paths.first().and_then(|p| read(p)));
+    let request = Request::new(title, filter, Mode::Open);
+    let reading = ctx.clone();
+    open(ctx, request, move |paths| {
+        *slot.lock() = Some(paths.first().and_then(|p| read(&reading, p)));
     });
 }
 
@@ -861,13 +876,7 @@ pub fn show_in_app(ctx: &egui::Context) {
         .show(
             ctx,
             |ui| {
-                let reason = crate::screens::settings::controls::hint(ui, no_dialog());
-                let reason = ui.interact(
-                    reason,
-                    egui::Id::unique("gelabber-file-picker-reason"),
-                    egui::Sense::hover(),
-                );
-                crate::widgets::announce(&reason, egui::Role::Label, no_dialog());
+                crate::screens::settings::controls::hint(ui, no_dialog());
                 ui.add_space(12.0);
                 let mut act = folder_row(ui, &folder);
                 ui.add_space(8.0);
@@ -980,8 +989,8 @@ fn entries(ui: &mut egui::Ui, listing: &Listing, clicked: Option<&Path>) -> Opti
         ui.allocate_exact_size(egui::vec2(ui.available_width(), LIST), egui::Sense::hover());
     ui.painter().rect_stroke(
         rect,
-        crate::theme::corner(7.0),
-        egui::Stroke::new(1.0, c.border),
+        crate::theme::corner(theme.radius.sm),
+        crate::widgets::line(ui.ctx(), c.border),
         egui::StrokeKind::Inside,
     );
     let inner = rect.shrink(1.0);
@@ -994,13 +1003,7 @@ fn entries(ui: &mut egui::Ui, listing: &Listing, clicked: Option<&Path>) -> Opti
     if let Some(note) = note {
         let mut child =
             ui.new_child(egui::UiBuilder::new().max_rect(inner.shrink2(egui::vec2(12.0, 10.0))));
-        let shown = crate::screens::settings::controls::hint(&mut child, note);
-        let shown = child.interact(
-            shown,
-            egui::Id::unique("gelabber-file-picker-note"),
-            egui::Sense::hover(),
-        );
-        crate::widgets::announce(&shown, egui::Role::Label, note);
+        crate::screens::settings::controls::hint(&mut child, note);
         return None;
     }
     let Listing::Read(entries) = listing else {
@@ -1045,7 +1048,7 @@ fn entry_row(ui: &mut egui::Ui, entry: &Entry, selected: bool) -> egui::Response
     };
     let row = rect.shrink2(egui::vec2(4.0, 1.0));
     ui.painter()
-        .rect_filled(row, crate::theme::corner(5.0), fill);
+        .rect_filled(row, crate::theme::corner(theme.radius.sm), fill);
     if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
         crate::widgets::focus_ring_edge(ui.painter(), row, 5.0, &theme);
     }
@@ -1139,13 +1142,44 @@ mod tests {
         Request::new("Bild", &["*.png"], mode)
     }
 
+    /// GEL-843: a camera's `IMG_0001.JPG` shows in every picker, also where
+    /// the chooser tells upper from lower case.
+    #[test]
+    fn pictures_with_an_upper_case_ending_can_be_chosen() {
+        let pictures = &crate::screens::settings::controls::IMAGE_FILTER;
+        let feedback = &crate::screens::feedback::dialog::FILTER;
+        let mut asked = attach_request("Datei anhängen");
+        // Its first filter takes any file.
+        asked.filters.remove(0);
+        for request in [
+            Request::new("Bild", pictures, Mode::Open),
+            Request::new("Bild", feedback, Mode::Open),
+            asked,
+        ] {
+            let programs = programs(&nothing(), &request);
+            let zenity = &programs
+                .iter()
+                .find(|(p, _)| p.contains("zenity"))
+                .unwrap()
+                .1;
+            let filter = zenity
+                .iter()
+                .find(|a| a.starts_with("--file-filter="))
+                .unwrap();
+            let shown: Vec<&str> = filter.split(' ').collect();
+            for ending in ["*.jpg", "*.JPG", "*.JPEG", "*.png", "*.PNG", "*.WEBP"] {
+                let times = shown.iter().filter(|p| **p == ending).count();
+                assert_eq!(times, 1, "{ending} in {filter}");
+            }
+        }
+    }
+
     /// Without a portal on the bus and without the programs: the window.
     #[test]
     fn without_choosers_the_window_asks() {
         #[cfg(target_os = "linux")]
         {
-            let Some((_daemon, address)) = crate::platform::testing::private_bus("files-none")
-            else {
+            let Some((_daemon, address)) = gelabber_testing::private_bus("files-none") else {
                 return gelabber_testing::missing("dbus-daemon");
             };
             let choosers = Choosers {
@@ -1232,6 +1266,30 @@ mod tests {
             Choice::Chosen(vec!["/tmp/a.txt".into()])
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A drive that is gone or a file without the right to read it: said,
+    /// not taken for a cancelled choice.
+    #[cfg(unix)]
+    #[test]
+    fn a_chosen_file_that_cannot_be_read_is_said() {
+        let dir = temp("unreadable");
+        let gone = dir.join("weg.png").display().to_string();
+        let ctx = egui::Context::default();
+        set_choosers(
+            &ctx,
+            Choosers {
+                zenity: chooser_printing(&dir, &format!("{gone}\\n")),
+                ..nothing()
+            },
+        );
+        let slot: Picked = Arc::default();
+        pick(&ctx, "Bild hochladen", &["*.png"], slot.clone());
+        crate::app::testkit::eventually("the choice", || slot.lock().is_some());
+        assert_eq!(slot.lock().take(), Some(None));
+        let _ = std::fs::remove_dir_all(&dir);
+        let said = Notice::Failed("Datei nicht geöffnet.".into());
+        assert_eq!(take_notices(&ctx), [said]);
     }
 
     fn saved(ctx: &egui::Context) -> Vec<Notice> {
@@ -1368,7 +1426,7 @@ mod tests {
                 zbus::zvariant::ObjectPath::try_from(path).unwrap().into()
             }
         }
-        let Some((_daemon, address)) = crate::platform::testing::private_bus("files-portal") else {
+        let Some((_daemon, address)) = gelabber_testing::private_bus("files-portal") else {
             return gelabber_testing::missing("dbus-daemon");
         };
         let _service = zbus::blocking::connection::Builder::address(address.as_str())
@@ -1473,10 +1531,7 @@ mod tests {
         shown(&mut harness, "zettel.txt");
         harness.get_by_label("zettel.txt").click();
         harness.run_steps(2);
-        let field = harness
-            .query_all_by_label("Dateipfad")
-            .find(|n| n.accesskit_node().role() == egui::accesskit::Role::TextInput)
-            .unwrap();
+        let field = harness.get_by_role_and_label(egui::accesskit::Role::TextInput, "Dateipfad");
         assert_eq!(
             field.accesskit_node().value().as_deref(),
             Some(dir.join("zettel.txt").display().to_string().as_str())
@@ -1494,7 +1549,7 @@ mod tests {
     /// with a double click.
     #[test]
     fn a_typed_folder_is_entered_and_a_double_click_opens() {
-        use egui_kittest::kittest::{NodeT, Queryable};
+        use egui_kittest::kittest::Queryable;
         let dir = temp("browse-typed");
         std::fs::create_dir_all(dir.join("Fotos")).unwrap();
         std::fs::write(dir.join("Fotos").join("urlaub.png"), b"png").unwrap();
@@ -1526,15 +1581,11 @@ mod tests {
             });
         shown(&mut harness, "Fotos");
         harness
-            .query_all_by_label("Dateipfad")
-            .find(|n| n.accesskit_node().role() == egui::accesskit::Role::TextInput)
-            .unwrap()
+            .get_by_role_and_label(egui::accesskit::Role::TextInput, "Dateipfad")
             .focus();
         harness.step();
         harness
-            .query_all_by_label("Dateipfad")
-            .find(|n| n.accesskit_node().role() == egui::accesskit::Role::TextInput)
-            .unwrap()
+            .get_by_role_and_label(egui::accesskit::Role::TextInput, "Dateipfad")
             .type_text(dir.join("Fotos").to_str().unwrap());
         harness.step();
         harness.get_by_label("Öffnen").click();
@@ -1555,7 +1606,7 @@ mod tests {
     /// The in-app field: it appears, takes a path and fills the slot.
     #[test]
     fn the_window_asks_for_a_path() {
-        use egui_kittest::kittest::{NodeT, Queryable};
+        use egui_kittest::kittest::Queryable;
         let file = std::env::temp_dir().join(format!("gelabber-pick-{}.png", std::process::id()));
         std::fs::write(&file, b"png").unwrap();
         let slot: Picked = Arc::default();
@@ -1578,16 +1629,11 @@ mod tests {
             harness.step();
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        let field = harness
-            .query_all_by_label("Dateipfad")
-            .find(|n| n.accesskit_node().role() == egui::accesskit::Role::TextInput)
-            .unwrap();
+        let field = harness.get_by_role_and_label(egui::accesskit::Role::TextInput, "Dateipfad");
         field.focus();
         harness.step();
         harness
-            .query_all_by_label("Dateipfad")
-            .find(|n| n.accesskit_node().role() == egui::accesskit::Role::TextInput)
-            .unwrap()
+            .get_by_role_and_label(egui::accesskit::Role::TextInput, "Dateipfad")
             .type_text(file.to_str().unwrap());
         harness.step();
         harness.get_by_label("Öffnen").click();

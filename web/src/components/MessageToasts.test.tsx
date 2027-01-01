@@ -124,11 +124,11 @@ describe("message toasts", () => {
       },
     ];
     const html = renderToStaticMarkup(<MessageToasts />);
-    expect(html.indexOf("Ada holt dich in Lounge")).toBeGreaterThan(-1);
-    expect(html.indexOf("Ada holt dich in Lounge")).toBeLessThan(
+    expect(html.indexOf("Ada ruft dich in Lounge")).toBeGreaterThan(-1);
+    expect(html.indexOf("Ada ruft dich in Lounge")).toBeLessThan(
       html.indexOf("Hallo"),
     );
     expect(html).toMatch(/<button[^>]*>Beitreten<\/button>/);
-    expect(html).toMatch(/<button[^>]*>Später<\/button>/);
+    expect(html).toMatch(/<button[^>]*>Nicht jetzt<\/button>/);
   });
 });

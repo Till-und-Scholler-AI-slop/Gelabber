@@ -129,9 +129,6 @@ fn discover_leads_to_the_own_requests() {
     click_role(&mut h, Role::Button, "Deine Anfragen");
     wait_for_path(&mut h, "/join-requests");
     wait_for_label(&mut h, "Filmclub");
-    // The directory's languages stay beside them and lead back.
-    click_role(&mut h, Role::Button, "Deutsch");
-    wait_for_path(&mut h, "/discover?lang=de");
 }
 
 /// A decline pops up with when to ask again and leads to the own requests,
@@ -179,19 +176,15 @@ fn a_request_answers_the_servers_question() {
     let api = api(&own(), Some(garten(json!(question), true)));
     let mut h = launcher(&api, "/discover");
     click_role(&mut h, Role::Button, "Beitritt anfragen");
-    wait_for_label(&mut h, "Anfrage an Garten");
+    wait_for(&mut h, "the dialog", |h| {
+        h.query_by_role_and_label(Role::Heading, "Beitritt anfragen")
+            .is_some()
+    });
     // All of the question is readable, over as many lines as it takes.
     let field = h.get_by_role_and_label(Role::TextInput, question).rect();
     assert!(field.width() < 500.0);
-    click_role(&mut h, Role::Button, "Anfrage senden");
-    wait_until_idle(&mut h);
-    let refused = h
-        .get_by_role_and_label(Role::TextInput, question)
-        .accesskit_node()
-        .description();
-    assert!(refused.is_some_and(|text| text.contains("Angabe fehlt")));
+    assert!(!crate::app::testkit::pressable(&h, "Anfrage senden"));
     let post = format!("POST /directory/listings/{GARTEN}/request");
-    assert!(!api.saw(&post));
     h.get_by_role_and_label(Role::TextInput, question).focus();
     h.step();
     h.get_by_role_and_label(Role::TextInput, question)

@@ -12,6 +12,7 @@ import {
   reportMalformed,
   resetMalformedReports,
   whole,
+  wholeAuditPage,
   wholePage,
   wholePostPage,
   wholeRows,
@@ -54,7 +55,7 @@ describe("what the server hands over", () => {
     expect(isMessage({ ...message, reactions: [{ emoji: "👍" }] })).toBe(false);
   });
 
-  it("takes a message without role mentions, as a server before v0.19 sends it (GEL-107)", () => {
+  it("takes a message with or without role mentions (GEL-107)", () => {
     expect(isMessage(message)).toBe(true);
     expect(isMessage({ ...message, mention_roles: ["r1"] })).toBe(true);
     expect(isMessage({ ...message, mention_roles: [1] })).toBe(false);
@@ -77,6 +78,31 @@ describe("what the server hands over", () => {
       true,
     );
     expect(isMessage({ ...message, system: { kind: "x" } })).toBe(false);
+  });
+
+  it("leaves an audit entry out whose person is not whole", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const ada = { id: "u1", name: "Ada", avatar_url: null };
+    const entry = (id: number, actor: unknown) => ({
+      id,
+      action: "member_kick",
+      actor,
+      user: null,
+      target: null,
+      changes: null,
+      reason: null,
+      created_at: "2026-11-27T18:00:00Z",
+    });
+    const entries = [
+      entry(1, ada),
+      entry(2, null),
+      entry(3, without(ada, "name")),
+      entry(4, "Ada"),
+    ];
+    expect(
+      wholeAuditPage({ entries, next: null }).entries.map(({ id }) => id),
+    ).toEqual([1, 2]);
   });
 
   it("leaves a malformed row out of a page and keeps the others", () => {
@@ -147,6 +173,10 @@ describe("what the server hands over", () => {
       [{ text: "Seid nett", required: true }, false],
     ] as const)
       expect(isServerDetail({ ...detail, rules })).toBe(ok);
+    // A v0.35 server sends none of these.
+    const { whiteboard, webhooks, forums, ...later } = detail;
+    expect([whiteboard, webhooks, forums]).toEqual([true, true, true]);
+    expect(isServerDetail(later)).toBe(true);
     expect(() =>
       whole(without(detail, "roles"), isServerDetail, "server detail"),
     ).toThrow(ApiError);
@@ -271,7 +301,7 @@ describe("paging past left-out rows", () => {
 
 describe("everything a server sends, filled in", () => {
   // One object per type with every field the backend's structs serialise,
-  // optional ones included, as v0.13 and v0.14 send them.
+  // optional ones included.
   it("takes a message with every optional part", () => {
     const full = {
       ...message,

@@ -12,13 +12,8 @@ import { voice as texts } from "../i18n/catalogs/voice.ts";
 import { randomUuid } from "../lib/uuid.ts";
 import type { ChannelAudioQuality } from "../servers/types.ts";
 import type { Gateway } from "../ws/client.ts";
-import type { LiveLimit, TrackKind } from "../ws/protocol.ts";
-import {
-  newMediaPath,
-  type IceServer,
-  type MediaPath,
-  type OpenMedia,
-} from "./media.ts";
+import type { ClientFrame, LiveLimit, TrackKind } from "../ws/protocol.ts";
+import { newMediaPath, type MediaPath, type OpenMedia } from "./media.ts";
 import { MediaPeer, MediaRetry } from "./mediaPeer.ts";
 import type { LeftCall } from "./leftCall.ts";
 import type { PageReturn } from "./pageReturn.ts";
@@ -28,7 +23,6 @@ import { VideoLimits } from "./videoLimits.ts";
 import type {
   MediaConnection,
   MediaConnectionOptions,
-  MediaSender,
   ReceivedSource,
 } from "./mediasoupConnection.ts";
 import {
@@ -42,11 +36,18 @@ import { callAudioBitrate, type VoicePolicy } from "./voicePolicy.ts";
 import { showsMuted, useVoice, type VoiceMic } from "./voiceStore.ts";
 import { LiveViewers } from "./watchers.ts";
 
-export type RtpSender = MediaSender;
-
 export type VoiceGateway = Pick<
   Gateway,
-  "send" | "onSig" | "onErr" | "onReady" | "onAccount" | "silent" | "reconnect"
+  | "send"
+  | "onSig"
+  | "onErr"
+  | "onReady"
+  | "onResync"
+  | "onPathDoubt"
+  | "check"
+  | "onAccount"
+  | "silent"
+  | "reconnect"
 >;
 
 export type VoiceDeps = {
@@ -63,15 +64,13 @@ export type VoiceDeps = {
   fetchTicket?: (channelId: string) => Promise<{
     ticket: string;
     media_path: string;
-    ice_servers: IceServer[];
+    ice_servers: RTCIceServer[];
   }>;
   openMedia?: OpenMedia;
   onError?: (error: unknown) => void;
   /** The jitter of the reconnect backoff, in [0, 1): Math.random. */
   random?: () => number;
 };
-
-type MicGainInsert = MicProcessor;
 
 /**
  * Everything the voice modules keep between calls of their functions. A
@@ -109,6 +108,8 @@ export type VoiceSession = {
   /** One stream toast per join. Further failures stay in the console. */
   streamReported: boolean;
   awaitingJoin: { serverId: string; channelId: string } | null;
+  /** Sends a join again that the server lost, while one is known to be. */
+  repeatJoin: (() => void) | null;
   /** A Live (screen) the gateway has not confirmed yet: going live needs
    * `go_live`, and a refusal has to end the capture, not leave it running
    * for nobody. */
@@ -147,7 +148,7 @@ export type VoiceSession = {
 
   localStream: MediaStream | null;
   rawMicStream: MediaStream | null;
-  activeMicGain: MicGainInsert | null;
+  activeMicGain: MicProcessor | null;
   micForceBrowser: boolean;
   micEpoch: number;
   /** A microphone prompt that a seat rebuild overtook. Its answer belonged to
@@ -257,6 +258,7 @@ export function createVoiceSession(previous?: VoiceSession): VoiceSession {
     soundOnJoin: false,
     streamReported: false,
     awaitingJoin: null,
+    repeatJoin: null,
     awaitingScreen: null,
     republishOnJoin: false,
     announced: new Set(),
@@ -487,15 +489,15 @@ export async function applySendBitrate(): Promise<void> {
   const bitrate = callAudioBitrate();
   for (const sender of voice.seat.connection?.senders() ?? []) {
     if (sender.track?.kind !== "audio") continue;
-    const params = sender.getParameters?.();
-    if (!params?.encodings.length) continue;
+    const params = sender.getParameters();
+    if (!params.encodings.length) continue;
     for (const encoding of params.encodings) {
       const cap = sender.sourceKind === "sa" ? sourceAudioBitrate() : bitrate;
       if (cap === null) delete encoding.maxBitrate;
       else encoding.maxBitrate = cap;
     }
     try {
-      await sender.setParameters?.(params);
+      await sender.setParameters(params);
     } catch {
       // Chromium rejects setParameters before the first description.
     }
@@ -524,6 +526,13 @@ export function profileForVideoTrack(track: MediaStreamTrack): StreamProfileId {
   return useMediaSettings.getState().screenProfile;
 }
 
+/** A frame about the call's own seat. The server refuses it without one, and
+ * that refusal ends the call, so a join it lost goes first. */
+export function sendSeatFrame(frame: ClientFrame): void {
+  voice.repeatJoin?.();
+  voice.deps?.gateway.send(frame);
+}
+
 export function sendPub(kind: TrackKind, on: boolean): void {
   const state = useVoice.getState();
   if (!state.serverId || !state.channelId) return;
@@ -536,7 +545,7 @@ export function sendPub(kind: TrackKind, on: boolean): void {
     // Each announcement starts over without a limit.
     voice.sentLimit = { ...voice.sentLimit, limit: null };
   }
-  voice.deps?.gateway.send({
+  sendSeatFrame({
     op: "sig",
     t: on ? "p" : "u",
     s: state.serverId,

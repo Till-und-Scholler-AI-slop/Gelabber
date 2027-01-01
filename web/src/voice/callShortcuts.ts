@@ -23,13 +23,15 @@ import {
   type CallAction,
   type Press,
 } from "./shortcuts.ts";
-import { callVoicePolicy } from "./voicePolicy.ts";
+import { callVoicePolicy, mayGoLive } from "./voicePolicy.ts";
 
-/** Ends the own Live at once, else opens the Live menu: the browser shows
- * its picker only after a press there. False where neither is possible: on
- * a device that cannot share a screen, or with a dialog over the call bar. */
+/** What a press on the Live button does: ends the own Live at once, else
+ * the browser asks for the screen; where that is not on offer now, the menu
+ * says why. False on a device that cannot share a screen, or with a dialog
+ * over the call bar. */
 function liveShortcut(): boolean {
-  if (useVoice.getState().sharing) {
+  const { sharing, liveSeat } = useVoice.getState();
+  if (sharing) {
     toggleShare();
     return true;
   }
@@ -37,7 +39,8 @@ function liveShortcut(): boolean {
   // The bar is not part of a Live or a room in fullscreen.
   if (document.fullscreenElement)
     void document.exitFullscreen().catch(() => {});
-  openLivePanel("menu");
+  if (mayGoLive() && liveSeat === "ready") toggleShare();
+  else openLivePanel(true);
   return true;
 }
 

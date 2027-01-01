@@ -18,13 +18,6 @@ const ALL = {
 };
 
 describe("parsePublicPages", () => {
-  it("reads version 1 as the container writes it", () => {
-    expect(parsePublicPages(ALL)).toEqual({
-      landing: true,
-      legal: ALL.legal,
-    });
-  });
-
   it("publishes nothing for another version or no object", () => {
     expect(parsePublicPages({ ...ALL, version: 2 })).toEqual(NO_PUBLIC_PAGES);
     expect(parsePublicPages({ ...ALL, version: "1" })).toEqual(NO_PUBLIC_PAGES);

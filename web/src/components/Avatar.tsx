@@ -10,7 +10,7 @@ import { initials, personTint } from "./initials.ts";
  * avatars (`AVATAR_SIZE`). */
 const FRAME_MAX = 256;
 
-export type AvatarSize = "sm" | "md" | "lg" | "hero" | "room";
+export type AvatarSize = "sm" | "md" | "lg" | "hero";
 
 /** When an animated picture plays (GEL-330): under a mouse or pen pointer,
  * or `always` where it is the thing looked at (the open profile card, the
@@ -31,6 +31,9 @@ type AvatarProps = {
   /** Its tooltip, where the name is not written beside it. */
   title?: string;
   animate?: AvatarAnimate;
+  /** An uploaded picture loads only once it comes near the view
+   * (`latePicture`). */
+  lazy?: boolean;
 };
 
 /**
@@ -88,6 +91,7 @@ export function Avatar({
   decorative = false,
   title,
   animate = "hover",
+  lazy = false,
 }: AvatarProps) {
   const t = useT(shell);
   const reducedMotion = useReducedMotion();
@@ -121,6 +125,7 @@ export function Avatar({
         <img
           src={picture.src}
           alt={alt}
+          loading={lazy ? "lazy" : undefined}
           // Avatar URLs may point anywhere (#208); do not tell that host
           // which Gelabber page the viewer is on.
           referrerPolicy="no-referrer"

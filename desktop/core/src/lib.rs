@@ -19,9 +19,6 @@ mod video_decoder;
 pub use program_volumes::{ProgramStream, ProgramVolumes};
 pub use video_decoder::{VideoCodec, VideoDecoder};
 
-/// C ABI version of the native core this crate was written against.
-pub const ABI_VERSION: u32 = ffi::GM_ABI_VERSION;
-
 use serde_json::Value;
 use std::{
     ffi::{CStr, CString, c_char, c_int, c_void},
@@ -509,7 +506,7 @@ unsafe extern "C" fn on_event(
 struct TransportInner {
     ptr: NonNull<ffi::gm_transport>,
     sink: *mut EventSink,
-    device: Device,
+    _device: Device,
     id: String,
     direction: Direction,
     /// libmediasoupclient transports are not thread-safe; responses do not
@@ -592,7 +589,7 @@ impl Transport {
             Self(Arc::new(TransportInner {
                 ptr,
                 sink,
-                device: device.clone(),
+                _device: device.clone(),
                 id,
                 direction,
                 lock: Mutex::new(()),
@@ -607,10 +604,6 @@ impl Transport {
 
     pub fn direction(&self) -> Direction {
         self.0.direction
-    }
-
-    pub fn device(&self) -> &Device {
-        &self.0.device
     }
 
     /// Answers a [`TransportEvent::Connect`] or [`TransportEvent::Produce`].
@@ -714,7 +707,7 @@ pub struct Source(Arc<SourceInner>);
 
 impl Source {
     /// Microphone with the web client's processing modes. `options`, all
-    /// optional: `{"processingMode": "enhanced|browser|original",
+    /// optional: `{"processingMode": "enhanced|strong|browser|original",
     /// "echoCancellation", "noiseSuppression", "autoGainControl": bool,
     /// "inputGain": 0..2}`. Processing is per engine; the newest microphone
     /// sets it.

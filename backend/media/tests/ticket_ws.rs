@@ -1,52 +1,15 @@
 use crate::support::authority;
+use crate::support::server::serve_with;
 // Join the media WS only with an authorized short internal ticket.
 
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
-use gelabber_media::{Config, app};
 use tokio_tungstenite::tungstenite::Message;
-
-fn redis_url() -> String {
-    std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379".to_owned())
-}
-
-async fn serve() -> (std::net::SocketAddr, redis::Client) {
-    let redis_url = redis_url();
-    let redis = redis::Client::open(redis_url.as_str()).unwrap_or_else(|err| {
-        panic!("REDIS_URL must be a redis URL ({redis_url}): {err}");
-    });
-    redis
-        .get_multiplexed_async_connection()
-        .await
-        .unwrap_or_else(|err| {
-            panic!("REDIS_URL must be reachable ({redis_url}): {err}");
-        });
-    let config = Config::from_source(|key| match key {
-        "REDIS_URL" => Some(redis_url.clone()),
-        "MEDIA_ICE_BIND" => Some("127.0.0.1:0".to_owned()),
-        "TURN_URLS" => Some("stun:127.0.0.1:3478,turn:127.0.0.1:3478".to_owned()),
-        "TURN_USERNAME" => Some("gelabber".to_owned()),
-        "TURN_PASSWORD" => Some("gelabberturn".to_owned()),
-        _ => None,
-    })
-    .expect("config");
-    let state = gelabber_media::AppState::from_config(&config)
-        .await
-        .expect("state");
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("bind media test listener");
-    let addr = listener.local_addr().expect("local addr");
-    tokio::spawn(async move {
-        axum::serve(listener, app(state)).await.expect("serve");
-    });
-    (addr, redis)
-}
 
 #[tokio::test]
 async fn rejects_join_without_ticket() {
-    let (addr, _) = serve().await;
+    let (addr, _) = serve_with(&[]).await;
     let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/media/ws"))
         .await
         .expect("ws");
@@ -64,7 +27,7 @@ async fn rejects_join_without_ticket() {
 
 #[tokio::test]
 async fn accepts_short_ticket_and_binds_room() {
-    let (addr, redis) = serve().await;
+    let (addr, redis) = serve_with(&[]).await;
     let user = uuid::Uuid::new_v4();
     let server = uuid::Uuid::new_v4();
     let channel = uuid::Uuid::new_v4();
@@ -112,7 +75,7 @@ async fn accepts_short_ticket_and_binds_room() {
 
 #[tokio::test]
 async fn old_media_protocol_is_rejected_without_consuming_ticket() {
-    let (addr, redis) = serve().await;
+    let (addr, redis) = serve_with(&[]).await;
     let code = gelabber_shared::ticket::generate();
     let _lease = authority::mint(
         &redis,

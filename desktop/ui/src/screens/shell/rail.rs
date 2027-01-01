@@ -1,10 +1,11 @@
-//! The server rail (components/ServerRail.tsx, index.css `.server-rail`):
-//! the DM button, the inbox button under it (GEL-221), the avatars of unread direct messages, one tile per server
-//! with its edge pill, unread count, call marker and tooltip, the bands at
-//! the list's edges for a mention or a Live out of view (GEL-173), and
-//! under the list a line and the "Server hinzufügen" and "Entdecken" tiles
-//! (GEL-74). The servers can be ordered (`order`, GEL-189) and grouped in
-//! folders (`folders`, GEL-192).
+//! The server rail: direct messages and the inbox on top, and under them
+//! one list that scrolls as a whole (GEL-909): the people with an unread
+//! direct message, a tile per server, "Server hinzufügen" and "Entdecken"
+//! (GEL-74). A tile has the edge pill for unread, and at most one mark: a
+//! Live, else its mentions, else the faces of who is in its call. The bands
+//! at the list's edges lead to a mention or a Live out of view (GEL-173).
+//! The servers can be ordered (`order`, GEL-189) and grouped in folders
+//! (`folders`, GEL-192).
 
 mod closed;
 pub(super) mod folder_dialog;
@@ -20,29 +21,33 @@ use uuid::Uuid;
 use self::folders::{Folder, Row};
 use super::arranging;
 use super::common;
+use super::overlays::shortcut_sheet;
 use super::row_menu::{self, Owner};
-use super::state::{self, AddStep};
+use super::state;
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::images::ImageState;
 use crate::initials::{tile_initials, tile_tone};
-use crate::text::{Block, TextStyle};
+use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner, motion};
 use crate::widgets::count_badge;
 use crate::widgets::tooltip::{Lead, Side, Tooltip};
 
 const TILE: f32 = 44.0;
-/// `RAIL_DMS_MAX` (dms/railDms.ts): the DM button counts the rest.
+/// So many people with an unread message at most; the DM button counts the
+/// rest.
 const RAIL_DMS_MAX: usize = 5;
-/// The padding above and below the rows of `.server-rail-scroll` and
-/// `.server-rail-dms`.
+/// So many whole servers a short rail still shows before people.
+const SERVERS_MIN: usize = 2;
+/// The padding above and below the servers, and the people.
 const LIST_PAD: f32 = 8.0;
-/// The 52px line of the DM button and the inbox button's row under it
-/// (`.server-inbox-tile`: 40px and 4px below): what comes under them
-/// starts this far down.
+/// The 52px line of the DM button and the inbox button's row under it, 40px
+/// and 4px below: the list starts this far down.
 const HEADER: f32 = 52.0 + 44.0;
+/// The icon of the DM, inbox, add and discover buttons.
+const RAIL_ICON: f32 = 22.0;
 
-/// The rail's rows: a tile, and the gap of "Dichte" (GEL-236) shared above
+/// The rail's rows: a tile, and the gap of "Abstände" (GEL-236) shared above
 /// and below it.
 #[derive(Clone, Copy, Debug)]
 struct Grid {
@@ -73,10 +78,13 @@ impl Grid {
 
     /// The tile of the row `index` in the list's content `area`.
     fn tile(self, area: Rect, index: usize) -> Rect {
-        Rect::from_min_size(
-            pos2(area.left() + 10.0, area.top() + self.tile_top(index)),
-            Vec2::splat(TILE),
-        )
+        self.tile_at(self.tile_top(index))
+            .translate(area.min.to_vec2())
+    }
+
+    /// The tile that starts at `top` of the content.
+    fn tile_at(self, top: f32) -> Rect {
+        Rect::from_min_size(pos2(10.0, top), Vec2::splat(TILE))
     }
 
     /// The scrolled content with `count` rows.
@@ -84,22 +92,37 @@ impl Grid {
         self.top(count) + LIST_PAD
     }
 
-    /// `.server-rail-footer`'s gap.
-    fn footer_gap(self) -> f32 {
-        self.gap - 4.0
+    /// How many people fit over [`SERVERS_MIN`] whole servers in a list
+    /// `height` high.
+    fn people(self, height: f32) -> usize {
+        let servers = LIST_PAD + self.height() * SERVERS_MIN as f32;
+        let left = height - servers - 2.0 * LIST_PAD - 1.0;
+        ((left / self.height()).floor().max(0.0) as usize).min(RAIL_DMS_MAX)
     }
 }
 
-/// A server tile's marker (`railMarker`, voice/railCalls.ts).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Marker {
-    /// Someone is in one of its voice channels.
-    Voice,
-    /// This device sits in one of them.
-    Own,
+/// The one mark at a server's tile, the most urgent first.
+#[derive(Clone, Debug, PartialEq)]
+enum Mark {
     /// Someone there is live.
     Live,
+    /// Unread mentions.
+    Mentions(i64),
+    /// Who is in one of its voice channels, three at most and none while
+    /// their names are not known; `own` while this device is there too.
+    Call { own: bool, faces: Vec<Face> },
 }
+
+/// Someone in a call, at the server's tile.
+#[derive(Clone, Debug, PartialEq)]
+struct Face {
+    user: Uuid,
+    name: String,
+    avatar: Option<String>,
+}
+
+/// So many faces fit at the edge of a tile.
+const FACES_MAX: usize = 3;
 
 /// What a screen reader hears of the DM button's count: what is unread,
 /// then the requests that wait for an answer (GEL-242), each said apart
@@ -112,15 +135,23 @@ fn dm_description(unread: gelabber_client::Badge, requests: i64) -> Option<Strin
     }
 }
 
-/// `railMarker`: a Live first, then the own call, then anyone's.
-fn rail_marker(calls: &[gelabber_client::store::RailCall], own: bool) -> Option<Marker> {
-    if calls.iter().any(|call| call.live) {
-        Some(Marker::Live)
-    } else if own {
-        Some(Marker::Own)
-    } else {
-        (!calls.is_empty()).then_some(Marker::Voice)
+/// The mark of a server, or of a closed folder with several.
+fn mark_of(servers: &[&Server]) -> Option<Mark> {
+    if servers.iter().any(|server| server.live) {
+        return Some(Mark::Live);
     }
+    let mentions = servers.iter().map(|server| server.badge.count).sum();
+    if mentions > 0 {
+        return Some(Mark::Mentions(mentions));
+    }
+    let mut calls = servers.iter().filter(|server| server.called).peekable();
+    calls.peek()?;
+    let own = calls.clone().any(|server| server.own_call);
+    let faces = calls.flat_map(|server| server.faces.iter().cloned());
+    Some(Mark::Call {
+        own,
+        faces: faces.take(FACES_MAX).collect(),
+    })
 }
 
 /// Where a server's tile leads (`RailTarget`, servers/lastChannel.ts).
@@ -161,10 +192,10 @@ fn rail_target(last: Option<Uuid>, in_voice: bool, channels: Option<&[Channel]>)
 }
 
 /// Where a click on the tile leads, for a screen reader.
-fn leads(target: &Target) -> String {
-    match target {
+fn leads(target: &Target) -> Option<String> {
+    Some(match target {
         Target::Overview => shell::rail_opens_overview().to_owned(),
-        Target::Channel { name: None, .. } => shell::rail_opens_last().to_owned(),
+        Target::Channel { name: None, .. } => return None,
         Target::Channel {
             name: Some(name),
             kind: ChannelKind::Voice,
@@ -175,75 +206,67 @@ fn leads(target: &Target) -> String {
             kind,
             ..
         } => shell::rail_opens_channel(&common::channel_tag(*kind, name)),
+    })
+}
+
+/// What a screen reader hears of the calls while their lines are not known
+/// (GEL-508), and that this device is there, which only this says.
+fn calls_label(server: &Server) -> Option<&'static str> {
+    if server.own_call {
+        Some(shell::rail_own_label())
+    } else if !server.calls.is_empty() {
+        None
+    } else if server.live {
+        Some(shell::rail_live_label())
+    } else {
+        server.called.then(shell::rail_voice_label)
     }
 }
 
-/// The tooltip's last line: `leads`, short, as it shows on every hover
+/// What a mark showed last, and since when: a face or a Live that comes
+/// while the rail is on screen, after the server's voice snapshot, slides in
+/// once; one that is there at first, or comes with the snapshot, does not
 /// (GEL-508).
-fn to(target: &Target) -> String {
-    match target {
-        Target::Overview => shell::rail_to_overview().to_owned(),
-        Target::Channel { name: None, .. } => shell::rail_to_last().to_owned(),
-        Target::Channel {
-            name: Some(name),
-            kind: ChannelKind::Voice,
-            ..
-        } => shell::rail_to_voice(name),
-        Target::Channel {
-            name: Some(name),
-            kind,
-            ..
-        } => shell::rail_to_channel(&common::channel_tag(*kind, name)),
-    }
-}
-
-/// What a screen reader hears of the marker: the call lines say who is in
-/// voice and who is live, so its label stands in only while they are not
-/// known (GEL-508). That this device sits there only the label says.
-fn marker_label(marker: Option<Marker>, has_lines: bool) -> Option<&'static str> {
-    match marker {
-        Some(Marker::Own) => Some(shell::rail_own_label()),
-        _ if has_lines => None,
-        Some(Marker::Live) => Some(shell::rail_live_label()),
-        Some(Marker::Voice) => Some(shell::rail_voice_label()),
-        None => None,
-    }
-}
-
-/// `badgeSeen` (messages/badgeEntrance.ts) for a tile's marker: one that
-/// appears while the rail is on screen, after the server's voice snapshot,
-/// grows in once; one that is there at first, or comes with the snapshot,
-/// does not (GEL-508).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct MarkerSeen {
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Seen {
     /// The roster held the server's seats.
     loaded: bool,
-    shown: bool,
-    /// When it appeared, while it grows in and is still there.
-    since: Option<f64>,
+    parts: Vec<(Uuid, Option<f64>)>,
 }
 
-fn marker_seen(previous: Option<MarkerSeen>, loaded: bool, shown: bool, now: f64) -> MarkerSeen {
-    let since = match previous {
-        None => None,
-        Some(_) if !shown => None,
-        Some(was) if was.loaded && !was.shown => Some(now),
-        Some(was) => was.since,
+/// A Live's part of [`Seen`].
+const LIVE_PART: Uuid = Uuid::nil();
+
+fn seen(previous: Option<&Seen>, loaded: bool, parts: &[Uuid], now: f64) -> Seen {
+    let since = |part: &Uuid| {
+        let was = previous?;
+        match was.parts.iter().find(|(seen, _)| seen == part) {
+            Some((_, since)) => *since,
+            None => was.loaded.then_some(now),
+        }
     };
-    MarkerSeen {
+    Seen {
         loaded,
-        shown,
-        since,
+        parts: parts.iter().map(|part| (*part, since(part))).collect(),
     }
 }
 
-/// How far a marker has grown in: 0 as it appears, 1 after `--lr-dur`, as
-/// the web's `lr-badge-in`; at once under reduced motion.
-fn marker_grown(seen: MarkerSeen, now: f64, reduced: bool) -> f32 {
-    match seen.since {
-        Some(since) if !reduced => (((now - since) as f32) / motion::STANDARD).clamp(0.0, 1.0),
-        _ => 1.0,
+/// How far a part of a mark has come in: 0 as it appears, then 1.
+fn come_in(ctx: &egui::Context, seen: &Seen, part: Uuid, now: f64) -> f32 {
+    let since = seen.parts.iter().find(|(id, _)| *id == part);
+    let Some(since) = since.and_then(|(_, since)| *since) else {
+        return 1.0;
+    };
+    let seconds = motion::time(ctx, motion::PANEL);
+    let share = if seconds > 0.0 {
+        ((now - since) as f32 / seconds).min(1.0)
+    } else {
+        1.0
+    };
+    if share < 1.0 {
+        ctx.request_repaint();
     }
+    crate::widgets::motion::ease_out(share)
 }
 
 /// One tooltip line of a call: "Lounge: Ada, Bo +2"; with a Live, who is
@@ -278,7 +301,7 @@ fn call_text(line: &RailCallLine) -> String {
     }
 }
 
-/// The tooltip's line for what is unread.
+/// A closed folder's tooltip line for what is unread.
 fn unread_summary(badge: gelabber_client::Badge) -> Option<String> {
     match badge.count {
         1..=99 => Some(shell::rail_mentions(badge.count as u64)),
@@ -289,11 +312,13 @@ fn unread_summary(badge: gelabber_client::Badge) -> Option<String> {
 
 /// `outOfView` (components/railEdges.ts): the tiles `flagged` above and
 /// below the visible part of the list, as row indexes, the nearest first.
-/// `top` is how far the list is scrolled, `height` what it shows; a tile is
+/// The servers start `start` down the list's content; `top` is how far it
+/// is scrolled, `height` what it shows; a tile is
 /// above once its middle has left at the top, below once its bottom edge is
 /// cut: its count sits at the bottom corner (GEL-508).
 fn out_of_view(
     grid: Grid,
+    start: f32,
     count: usize,
     top: f32,
     height: f32,
@@ -304,7 +329,7 @@ fn out_of_view(
         return (above, below);
     }
     for index in (0..count).filter(|i| flagged(*i)) {
-        let middle = grid.tile_top(index) + TILE / 2.0;
+        let middle = start + grid.tile_top(index) + TILE / 2.0;
         let bottom = middle + TILE / 2.0;
         if middle < top {
             above.insert(0, index);
@@ -355,17 +380,19 @@ struct Server {
     icon: Option<String>,
     badge: gelabber_client::Badge,
     muted: bool,
-    marker: Option<Marker>,
+    /// Someone is in one of its voice channels.
+    called: bool,
+    /// This device is.
+    own_call: bool,
+    faces: Vec<Face>,
     /// The roster has the server's seats: a marker after that is news.
     roster_loaded: bool,
     /// The tooltip's lines about its calls, each after its lead.
     calls: Vec<(Lead, String)>,
     /// "+1 weiterer Sprachkanal".
     more_calls: Option<String>,
-    /// Someone there is live (`marker` may say the own call instead).
+    /// Someone there is live.
     live: bool,
-    /// The requests to join that wait for the account's answer (GEL-146).
-    join_requests: u64,
     target: Target,
 }
 
@@ -374,7 +401,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
     let c = theme.c;
     let painter = ui.painter().clone();
     painter.rect_filled(rect, 0.0, c.rail);
-    crate::widgets::hairline_v(
+    crate::widgets::edge_v(
         &painter,
         &theme,
         rect.right() - 1.0,
@@ -389,11 +416,14 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
         pos2(rect.left() + 10.0, rect.top() + 6.0),
         Vec2::new(TILE, 40.0),
     );
+    let grid = Grid::of(ui.ctx());
+    let header = rect.top() + HEADER;
+    let people = grid.people(rect.bottom() - header);
     // Unread DMs show as avatars under the button (GEL-65); it counts the
     // rest, and the requests that wait for an answer (GEL-242).
     let (unread_dms, dm_unread, requests, last_dm) = app.client.with_state(|s| {
         let unread: Vec<RailDm> = s
-            .rail_dms(now, RAIL_DMS_MAX)
+            .rail_dms(now, people)
             .into_iter()
             .filter_map(|(dm, count)| {
                 let (name, avatar) = s.conversation_face(dm.id())?;
@@ -433,15 +463,15 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
     }
     let lit = response.hovered() || dm_active;
     if lit {
-        common::fill(&painter, home, theme.radius.md, c.hover);
+        common::fill(&painter, home, theme.radius.sm, c.hover);
     }
-    common::focus_visible(ui, &response, home, theme.radius.md);
+    common::focus_visible(ui, &response, home, theme.radius.sm);
     icons::paint_centered(
         &painter,
         Icon::Chat,
         home,
-        27.0,
-        if lit { c.accent_text } else { c.text },
+        RAIL_ICON,
+        if lit { c.text } else { c.muted },
     );
     pill(
         ui,
@@ -475,7 +505,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
         Rect::from_min_size(pos2(home.left(), rect.top() + 52.0), home.size()),
     );
 
-    // Servers: 8px padding, 60px rows; the footer follows the list.
+    // Servers: 8px padding; the footer follows the list.
     let own: Option<Uuid> = app
         .client
         .with_state(|s| s.servers.iter().map(|x| x.id).collect::<Vec<_>>())
@@ -494,7 +524,23 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
                         && n.muted_until.is_none_or(|until| until > now)
                 });
                 let calls = s.rail_calls(server.id);
-                let marker = rail_marker(&calls, own == Some(server.id));
+                let faces = match s.detail(server.id) {
+                    Some(detail) => calls
+                        .iter()
+                        .flat_map(|call| call.users.iter())
+                        .filter_map(|user| detail.members.iter().find(|m| m.user_id == *user))
+                        .take(FACES_MAX)
+                        .map(|member| {
+                            let shown = s.shown_member(member);
+                            Face {
+                                user: member.user_id,
+                                name: shown.name.to_owned(),
+                                avatar: shown.avatar_url.map(str::to_owned),
+                            }
+                        })
+                        .collect(),
+                    None => Vec::new(),
+                };
                 let (lines, more) = s.rail_call_lines(server.id, &calls);
                 let texts: Vec<(Lead, String)> = lines
                     .iter()
@@ -509,12 +555,13 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
                     icon: server.icon_url.clone(),
                     badge,
                     muted,
-                    marker,
+                    called: !calls.is_empty(),
+                    own_call: own == Some(server.id),
+                    faces,
                     roster_loaded: s.voice.contains_key(&server.id),
                     calls: texts,
                     more_calls: (more > 0).then(|| shell::rail_more_calls(more as u64)),
-                    live: marker == Some(Marker::Live),
-                    join_requests: s.open_join_requests(server.id),
+                    live: calls.iter().any(|call| call.live),
                     target: rail_target(
                         memory.channels.get(&server.id).copied(),
                         !calls.is_empty(),
@@ -533,10 +580,6 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
     let failed = !loaded && super::home::bootstrap_failed(ui.ctx(), app.client, loaded);
     // "Entdecken" under "Server hinzufügen", while there is a directory.
     let discover = crate::screens::discover::enabled(ui.ctx(), app) == Some(true);
-    let grid = Grid::of(ui.ctx());
-    // `.server-rail-footer`: 5px, the 1px line, its gaps, 16px under it.
-    let foot = grid.footer_gap() + TILE;
-    let footer_h = 5.0 + 1.0 + foot + 16.0 + if discover { foot } else { 0.0 };
     let carried = order::carried(ui);
     let count = if loaded { rows.len() } else { 3 };
     // Under an open folder at the end there is room for a tile that is
@@ -547,49 +590,22 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
         }) if carried.is_some() => grid.height() / 2.0,
         _ => 0.0,
     };
-    let content_h = grid.content(count) + drop_room;
-
-    // `.server-rail-dms`: 8px padding and rows as the servers', then a
-    // 28px line; the server list starts under it. On a short rail the DMs
-    // give way first and scroll, down to one row (`rail_heights`).
-    let header = rect.top() + HEADER;
-    let dm_content = if unread_dms.is_empty() {
+    // The list's content: the people and a line under them, the servers,
+    // then the two buttons on the servers' rows.
+    let servers_at = if unread_dms.is_empty() {
         0.0
     } else {
-        grid.content(unread_dms.len())
+        grid.content(unread_dms.len()) + 1.0
     };
-    let line_h = if unread_dms.is_empty() { 0.0 } else { 1.0 };
-    let (dm_h, list_h) = rail_heights(
-        grid,
-        rect.bottom() - header - footer_h - line_h,
-        dm_content,
-        content_h,
+    let buttons_at = servers_at + grid.content(count) - LIST_PAD + drop_room;
+    let buttons = if discover { 2.0 } else { 1.0 };
+    let content_h = buttons_at + buttons * grid.height() + LIST_PAD;
+    let full = Rect::from_min_max(
+        pos2(rect.left(), header),
+        pos2(rect.right(), rect.bottom().max(header)),
     );
-    unread_dms_block(
-        ui,
-        app,
-        &theme,
-        rect,
-        Rect::from_min_size(pos2(rect.left(), header), Vec2::new(rect.width(), dm_h)),
-        dm_content,
-        &unread_dms,
-        home_id,
-    );
-    if !unread_dms.is_empty() {
-        painter.rect_filled(
-            Rect::from_center_size(
-                pos2(rect.left() + 10.0 + TILE / 2.0, header + dm_h + 0.5),
-                Vec2::new(28.0, 1.0),
-            ),
-            0.0,
-            c.border_strong,
-        );
-    }
-    let list_top = header + dm_h + line_h;
-    let full = Rect::from_min_size(pos2(rect.left(), list_top), Vec2::new(rect.width(), list_h));
     // A mention or a Live on a server out of view (GEL-173): a band at that
-    // edge, under the DM line or over the foot, takes its room from the
-    // list, so it lies on no tile. Last frame's bands, as the list is
+    // edge takes its room from the list, so it lies on no tile. Last frame's bands, as the list is
     // laid out before it is known what it shows.
     let bands_id = Id::unique("rail-bands");
     let mut bands: Bands = ui.ctx().data(|d| d.get_temp(bands_id)).unwrap_or_default();
@@ -637,7 +653,12 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
     } else {
         common::Roved::default()
     };
-    common::list_hint(ui, list, Id::unique("rail-list"), common::list_hint_text());
+    common::list_hint(
+        ui,
+        list,
+        Id::unique("rail-list"),
+        shell::channels_key_hint(),
+    );
     // A click on a "Neue Erwähnung" pill: the row to scroll to.
     let reveal_id = Id::unique("rail-reveal");
     let reveal: Option<usize> = ui.ctx().data_mut(|d| d.remove_temp(reveal_id));
@@ -650,255 +671,268 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
         .flatten();
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list));
     child.set_clip_rect(list);
-    // The bar floats over the list: its gutter would cut the tiles' right
-    // edge, their counts and call markers once the list scrolls.
-    child.spacing_mut().scroll.floating_allocated_width = 0.0;
     let mut area = egui::ScrollArea::vertical()
         .id_salt("rail-scroll")
         .max_height(list.height());
     if let Some(offset) = shift {
         area = area.vertical_scroll_offset(offset);
     }
-    let scrolled = area
-        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
-        .show(&mut child, |ui| {
-            let (area, _) =
-                ui.allocate_exact_size(Vec2::new(rect.width(), content_h), egui::Sense::hover());
-            if !loaded {
-                let still = failed || motion::reduced(ui.ctx());
-                let alpha = if still {
-                    1.0
-                } else {
-                    ui.ctx().request_repaint();
-                    let t = ui.input(|i| i.time) as f32;
-                    // `lr-placeholder-pulse`: 1 → .45, 1.4s alternate.
-                    let phase = (t / 1.4) % 2.0;
-                    let k = if phase < 1.0 { phase } else { 2.0 - phase };
-                    1.0 - 0.55 * (0.5 - 0.5 * (k * std::f32::consts::PI).cos())
-                };
-                for i in 0..3 {
-                    let tile = grid.tile(area, i);
-                    ui.painter().circle_filled(
-                        tile.center(),
-                        TILE / 2.0,
-                        c.surface.gamma_multiply(alpha),
-                    );
-                }
-                return;
-            }
-            for (i, row) in rows.iter().enumerate() {
-                if let Row::Folder {
-                    look,
-                    servers,
-                    open: true,
-                } = row
-                {
-                    let top = area.top() + grid.top(i);
-                    let bottom = area.top() + grid.top(i + 1 + servers.len());
-                    let margin = grid.gap / 4.0;
-                    let y = egui::Rangef::new(top + margin, bottom - margin);
-                    folders::panel(ui, &theme, look, area.x_range(), y);
-                }
-            }
-            for (i, row) in rows.iter().enumerate() {
+    // The bar floats over the list: its gutter would cut the tiles' right
+    // edge and their marks.
+    let area =
+        area.scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded);
+    let scrolled = crate::widgets::scroll::soft(&mut child, area, c.rail, 0.0, |ui| {
+        let (whole, _) =
+            ui.allocate_exact_size(Vec2::new(rect.width(), content_h), egui::Sense::hover());
+        unread_dms_block(ui, app, &theme, whole, &unread_dms, home_id);
+        let area = Rect::from_min_max(pos2(whole.left(), whole.top() + servers_at), whole.max);
+        if !unread_dms.is_empty() {
+            let middle = area.left() + 10.0 + TILE / 2.0;
+            let across = middle - 14.0..=middle + 14.0;
+            crate::widgets::hairline_h(ui.painter(), &theme, across, area.top() - 1.0);
+        }
+        let buttons = grid
+            .tile_at(buttons_at + grid.gap / 2.0)
+            .translate(whole.min.to_vec2());
+        if !loaded {
+            let still = failed || motion::reduced(ui.ctx());
+            let alpha = if still {
+                1.0
+            } else {
+                crate::widgets::motion::keep_moving(ui.ctx());
+                let t = ui.input(|i| i.time) as f32;
+                // `lr-placeholder-pulse`: 1 → .45, 1.4s alternate.
+                let phase = (t / 1.4) % 2.0;
+                let k = if phase < 1.0 { phase } else { 2.0 - phase };
+                1.0 - 0.55 * (0.5 - 0.5 * (k * std::f32::consts::PI).cos())
+            };
+            for i in 0..3 {
                 let tile = grid.tile(area, i);
-                let item = row.item();
-                if reveal == Some(i) {
-                    // With reduced motion the list is there at once (the
-                    // web's `behavior: "auto"`); egui glides by default.
-                    ui.scroll_to_rect(tile, Some(egui::Align::Center));
-                    // The pill goes once this tile is in view, and the
-                    // focus it had would go with it: it comes here.
-                    ui.memory_mut(|m| m.request_focus(item));
-                }
-                let stop = roved.is_stop(i, 0) || ui.memory(|m| m.has_focus(item));
-                let mut response = common::click_stop(ui, tile, item, stop);
-                if by_mouse {
-                    response = response.interact(egui::Sense::DRAG);
-                    if let Some(drop) =
-                        order::drag(ui, &response, row.id(), &rows, grid, list, area.top())
-                    {
-                        moved = Some((row.id(), order::Move::Drop(drop)));
-                    }
-                }
-                if response.has_focus()
-                    && let Some(direction) = arranging::key(ui)
-                {
-                    moved = Some((row.id(), order::Move::Step(direction)));
-                }
-                if follow == Some(i) {
-                    ui.scroll_to_rect(tile, None);
-                }
-                let is_carried = carried.is_some_and(|drag| drag.id == row.id());
-                let opacity = ui.opacity();
-                if is_carried {
-                    ui.set_opacity(opacity * 0.4);
-                }
-                if roved.has_focus_within(i)
-                    && ui.input(|i| {
-                        i.key_pressed(egui::Key::ArrowDown) || i.key_pressed(egui::Key::ArrowUp)
-                    })
-                {
-                    ui.scroll_to_rect(tile, None);
-                }
-                if let Some(folder) = Folder::of(row, &servers) {
-                    folder.tile(ui, app, &theme, tile, &response, active, own, is_carried);
-                    if response.clicked() {
-                        toggled = Some(row.id());
-                    }
-                    ui.set_opacity(opacity);
-                    if let Some(drag) = carried.filter(|_| is_carried)
-                        && let Some((over, tile)) =
-                            arranging::carried_ui(ui, drag.grab, Vec2::splat(TILE))
-                    {
-                        folder.face(&over, app, &theme, tile);
-                    }
-                    continue;
-                }
-                let Some(server) = server_of(row.id()) else {
-                    continue;
-                };
-                let Server {
-                    id,
-                    name,
-                    badge,
-                    muted,
-                    ..
-                } = server;
-                let is_active = active == Some(*id);
-                // The names of channels and people: read for a server with
-                // a call, else when the tile is pointed at or focused, as
-                // the web's tile prefetches its server; pointed at, names
-                // that have grown old are read again.
-                let pointed = response.hovered() || response.has_focus();
-                if server.marker.is_some() || pointed {
-                    app.client.load_server_names(*id, pointed);
-                }
-                let summary = unread_summary(*badge)
-                    .or_else(|| muted.then(|| shell::server_menu_muted().to_owned()));
-                let requests = (server.join_requests > 0)
-                    .then(|| shell::rail_join_requests(server.join_requests));
-                let inside = match row {
-                    Row::Server {
-                        folder: Some(folder),
-                        ..
-                    } => rows
-                        .iter()
-                        .find(|row| row.id() == *folder)
-                        .and_then(|row| Folder::of(row, &servers))
-                        .map(|folder| shell::rail_folder_inside(&folder.label())),
-                    _ => None,
-                };
-                let leads = leads(&server.target);
-                let to = to(&server.target);
-                response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, name));
-                // What the marker and the tooltip show, for a screen reader
-                // (the web's `aria-describedby`): the unread state, then the
-                // calls and where the tile leads.
-                let about = marker_label(server.marker, !server.calls.is_empty())
-                    .into_iter()
-                    .chain(server.calls.iter().map(|(_, text)| text.as_str()))
-                    .chain(server.more_calls.as_deref())
-                    .chain(requests.as_deref())
-                    .chain(inside.as_deref())
-                    .chain([leads.as_str()])
-                    .collect::<Vec<_>>()
-                    .join(". ");
-                let description = match common::unread_label(*badge) {
-                    Some(unread) => format!("{unread} {about}"),
-                    None => about,
-                };
-                ui.ctx()
-                    .accesskit_node_builder(response.id, |node| node.set_description(description));
-                // Its menu: mark read, mute, notifications.
-                if response.secondary_clicked() || row_menu::menu_key(ui, &response) {
-                    row_menu::open(ui.ctx(), Owner::Server(*id, name.clone()), tile, Some(item));
-                }
-                // The open menu takes the tooltip's place.
-                if !is_carried && !row_menu::is_open_for(ui.ctx(), *id) {
-                    // Who is in voice in the text colour, the unread line
-                    // muted, where a click leads the quietest.
-                    Tooltip::new(name)
-                        .calls(
-                            server
-                                .calls
-                                .iter()
-                                .map(|(lead, text)| (*lead, text.as_str())),
-                        )
-                        .detail(server.more_calls.as_deref())
-                        .detail(summary.as_deref())
-                        .detail(requests.as_deref())
-                        .quiet(Some(&to))
-                        .on_hover_or_focus(&response, Side::Right);
-                }
-                let square = is_active || response.hovered();
-                server_tile(ui, app, &theme, tile, server, square);
-                // The focus ring goes under the marker and the count, whose
-                // rail-coloured rings cut it, not them.
-                let radius = if square { theme.radius.lg } else { TILE / 2.0 };
-                common::focus_visible(ui, &response, tile, radius);
-                let seen_id = Id::unique(("rail-marker-seen", *id));
-                let now = ui.input(|i| i.time);
-                let seen = marker_seen(
-                    ui.data(|d| d.get_temp::<MarkerSeen>(seen_id)),
-                    server.roster_loaded,
-                    server.marker.is_some(),
-                    now,
+                ui.painter().circle_filled(
+                    tile.center(),
+                    TILE / 2.0,
+                    c.surface.gamma_multiply(alpha),
                 );
-                ui.data_mut(|d| d.insert_temp(seen_id, seen));
-                if let Some(marker) = server.marker {
-                    let reduced = motion::reduced(ui.ctx());
-                    let grown = marker_grown(seen, now, reduced);
-                    if grown < 1.0 {
-                        ui.ctx().request_repaint();
-                    }
-                    call_marker(ui.painter(), &theme, tile, marker, *muted, grown);
+            }
+            add_button(ui, &theme, buttons);
+            return;
+        }
+        // Where each tile is drawn: at the pointer, or on the way to its
+        // place.
+        let places = order::Places::of(&rows, grid, carried);
+        let glide = arranging::glide(ui.ctx(), order::LIST, carried.is_some());
+        let at_pointer = |drag: order::Drag| {
+            let at = ui.ctx().pointer_latest_pos()?;
+            let corner = at + drag.grab - area.min.to_vec2();
+            Some(Rect::from_min_size(corner, Vec2::splat(TILE)))
+        };
+        let tiles: Vec<Rect> = rows
+            .iter()
+            .zip(&places.tops)
+            .map(|(row, top)| {
+                let held = carried.filter(|drag| drag.id == row.id());
+                let (target, seconds) = match held.and_then(at_pointer) {
+                    Some(held) => (held, 0.0),
+                    None => (grid.tile_at(LIST_PAD + top + grid.gap / 2.0), glide),
+                };
+                let id = ("rail-tile", row.id());
+                crate::widgets::motion::moved_rect(ui.ctx(), id, target, seconds)
+                    .translate(area.min.to_vec2())
+            })
+            .collect();
+        let room = order::room_in(ui);
+        for (i, row) in rows.iter().enumerate() {
+            if let Row::Folder {
+                look,
+                servers,
+                open: true,
+            } = row
+                && carried.is_none_or(|drag| drag.id != look.id)
+            {
+                let held = |i: &usize| places.block.contains(i);
+                let inside = (i + 1..rows.len().min(i + 1 + servers.len()))
+                    .filter(|i| !held(i))
+                    .map(|i| tiles[i].bottom());
+                let mut bottom = inside.fold(tiles[i].bottom(), f32::max);
+                if room == Some(look.id) {
+                    let place = places.tops[places.block.start];
+                    let place = area.top() + LIST_PAD + place + grid.gap / 2.0;
+                    bottom = bottom.max(place + TILE);
                 }
-                pill(
+                let margin = grid.gap / 4.0;
+                let y = egui::Rangef::new(tiles[i].top() - margin, bottom + margin);
+                folders::panel(ui, &theme, look, area.x_range(), y);
+            }
+        }
+        for (i, row) in rows.iter().enumerate() {
+            let tile = tiles[i];
+            let item = row.item();
+            if reveal == Some(i) {
+                // With reduced motion the list is there at once (the
+                // web's `behavior: "auto"`); egui glides by default.
+                ui.scroll_to_rect(tile, Some(egui::Align::Center));
+                // The pill goes once this tile is in view, and the
+                // focus it had would go with it: it comes here.
+                ui.memory_mut(|m| m.request_focus(item));
+                crate::widgets::scroll::placed(ui.ctx(), item);
+            }
+            let stop = roved.is_stop(i, 0) || ui.memory(|m| m.has_focus(item));
+            let mut response = common::click_stop(ui, tile, item, stop);
+            if by_mouse {
+                response = response.interact(egui::Sense::DRAG);
+                if let Some(drop) = order::drag(
                     ui,
-                    ui.painter(),
-                    &theme,
-                    Id::unique(("rail-pill", *id)),
-                    rect.left(),
-                    tile.center().y,
-                    is_active,
-                    response.hovered(),
-                    badge.count > 0 || badge.dot,
-                );
-                // The open server's other channels: the channel being read
-                // counts for nothing (GEL-213).
-                if is_active && (badge.count > 0 || badge.dot) {
-                    news_pill(ui.painter(), &theme, rect.left(), tile.center().y);
+                    &response,
+                    row.id(),
+                    &rows,
+                    &places,
+                    list,
+                    area.top() + LIST_PAD,
+                ) {
+                    moved = Some((row.id(), order::Move::Drop(drop)));
                 }
-                if badge.count > 0 {
-                    count_badge(
-                        ui.painter(),
-                        ui,
-                        tile.max + Vec2::splat(5.0),
-                        badge.count.min(u32::MAX as i64) as u32,
-                        Some(c.rail),
-                    );
-                }
-                if server.join_requests > 0 {
-                    requests_badge(ui, &theme, tile, server.join_requests);
-                }
+            }
+            if response.has_focus()
+                && let Some(direction) = arranging::key(ui)
+            {
+                moved = Some((row.id(), order::Move::Step(direction)));
+            }
+            if follow == Some(i) {
+                ui.scroll_to_rect(tile, None);
+            }
+            let is_carried = carried.is_some_and(|drag| drag.id == row.id());
+            let opacity = ui.opacity();
+            if is_carried {
+                // Only the copy over everything shows it.
+                ui.set_opacity(0.0);
+            } else if places.block.contains(&i) {
+                ui.set_opacity(opacity * 0.4);
+            }
+            if roved.has_focus_within(i)
+                && ui.input(|i| {
+                    i.key_pressed(egui::Key::ArrowDown) || i.key_pressed(egui::Key::ArrowUp)
+                })
+            {
+                ui.scroll_to_rect(tile, None);
+            }
+            if let Some(folder) = Folder::of(row, &servers) {
+                folder.tile(ui, app, &theme, tile, &response, active, is_carried);
                 if response.clicked() {
-                    let target = match server.target {
-                        Target::Channel { id, .. } => Some(id),
-                        Target::Overview => None,
-                    };
-                    clicked = Some((*id, target));
+                    toggled = Some(row.id());
                 }
                 ui.set_opacity(opacity);
                 if let Some(drag) = carried.filter(|_| is_carried)
                     && let Some((over, tile)) =
                         arranging::carried_ui(ui, drag.grab, Vec2::splat(TILE))
                 {
-                    server_tile(&over, app, &theme, tile, server, square);
+                    folder.face(&over, app, &theme, tile);
                 }
+                continue;
             }
-            order::mark(ui, &theme, &layout, grid, list, area);
-        });
+            let Some(server) = server_of(row.id()) else {
+                continue;
+            };
+            let Server {
+                id, name, badge, ..
+            } = server;
+            let is_active = active == Some(*id);
+            // The names of channels and people: read for a server with
+            // a call, else when the tile is pointed at or focused, as
+            // the web's tile prefetches its server; pointed at, names
+            // that have grown old are read again.
+            let pointed = response.hovered() || response.has_focus();
+            if server.called || pointed {
+                app.client.load_server_names(*id, pointed);
+            }
+            let inside = match row {
+                Row::Server {
+                    folder: Some(folder),
+                    ..
+                } => rows
+                    .iter()
+                    .find(|row| row.id() == *folder)
+                    .and_then(|row| Folder::of(row, &servers))
+                    .map(|folder| shell::rail_folder_inside(&folder.label())),
+                _ => None,
+            };
+            let leads = leads(&server.target);
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, name));
+            // What the mark and the tooltip show, for a screen reader:
+            // the unread state, then the calls and where the tile leads.
+            let about = calls_label(server)
+                .into_iter()
+                .chain(server.calls.iter().map(|(_, text)| text.as_str()))
+                .chain(server.more_calls.as_deref())
+                .chain(inside.as_deref())
+                .chain(leads.as_deref())
+                .collect::<Vec<_>>()
+                .join(". ");
+            let description = match common::unread_label(*badge) {
+                Some(unread) => format!("{unread} {about}"),
+                None => about,
+            };
+            ui.ctx()
+                .accesskit_node_builder(response.id, |node| node.set_description(description));
+            if response.secondary_clicked() || row_menu::menu_key(ui, &response) {
+                row_menu::open(ui.ctx(), Owner::Server(*id, name.clone()), tile, Some(item));
+            }
+            // The open menu takes the tooltip's place.
+            if !is_carried && !row_menu::is_open_for(ui.ctx(), *id) {
+                // Who is in voice, and nothing the tile shows already.
+                Tooltip::new(name)
+                    .calls(
+                        server
+                            .calls
+                            .iter()
+                            .map(|(lead, text)| (*lead, text.as_str())),
+                    )
+                    .detail(server.more_calls.as_deref())
+                    .on_hover_or_focus(&response, Side::Right);
+            }
+            let square = is_active || response.hovered();
+            server_tile(ui, app, &theme, tile, server, square);
+            // The focus ring goes under the mark, whose rail-coloured ring
+            // cuts it, not the mark.
+            let radius = if square { theme.radius.lg } else { TILE / 2.0 };
+            common::focus_visible(ui, &response, tile, radius);
+            pill(
+                ui,
+                ui.painter(),
+                &theme,
+                Id::unique(("rail-pill", *id)),
+                rect.left(),
+                tile.center().y,
+                is_active,
+                response.hovered(),
+                badge.count > 0 || badge.dot,
+            );
+            // The open server's other channels: the channel being read
+            // counts for nothing (GEL-213).
+            if is_active && (badge.count > 0 || badge.dot) {
+                news_pill(ui.painter(), &theme, rect.left(), tile.center().y);
+            }
+            paint_mark(ui, app, &theme, tile, *id, &[server]);
+            if response.clicked() {
+                let target = match server.target {
+                    Target::Channel { id, .. } => Some(id),
+                    Target::Overview => None,
+                };
+                clicked = Some((*id, target));
+            }
+            ui.set_opacity(opacity);
+            if let Some(drag) = carried.filter(|_| is_carried)
+                && let Some((over, tile)) = arranging::carried_ui(ui, drag.grab, Vec2::splat(TILE))
+            {
+                server_tile(&over, app, &theme, tile, server, square);
+            }
+        }
+        order::mark(ui, &theme, &layout, &tiles, list);
+        add_button(ui, &theme, buttons);
+        if discover {
+            let tile = buttons.translate(Vec2::new(0.0, grid.height()));
+            discover_tile(ui, app, &theme, tile);
+        }
+    });
     if let Some((id, to)) = moved {
         order::go(ui.ctx(), app.client, id, to);
     }
@@ -931,11 +965,14 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
                 None => server_of(row.id()).map_or(0, |server| server.badge.count),
             })
             .collect();
-        let (live_above, live_below) = out_of_view(grid, rows.len(), top, height, |i| {
-            server_of(rows[i].id()).is_some_and(|server| server.live)
-        });
+        let (live_above, live_below) =
+            out_of_view(grid, servers_at, rows.len(), top, height, |i| {
+                server_of(rows[i].id()).is_some_and(|server| server.live)
+            });
         let (mention_above, mention_below) =
-            out_of_view(grid, rows.len(), top, height, |i| mentions[i] > 0);
+            out_of_view(grid, servers_at, rows.len(), top, height, |i| {
+                mentions[i] > 0
+            });
         let band = |lives: &[usize], mentioned: &[usize]| Band {
             live: lives.first().copied(),
             mention: mentioned
@@ -981,7 +1018,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
         if let Some((index, tries)) = target
             && next.still >= 3
         {
-            let tile_top = grid.tile_top(index);
+            let tile_top = servers_at + grid.tile_top(index);
             let whole = tile_top >= top && tile_top + TILE <= top + height;
             target = if whole || tries >= 2 || height < TILE {
                 None
@@ -1017,57 +1054,27 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
             None => app.nav.navigate(&format!("/s/{server}")),
         }
     }
+}
 
-    // `.server-rail-separator`, then "Server hinzufügen".
-    painter.rect_filled(
-        Rect::from_center_size(
-            pos2(rect.left() + 10.0 + TILE / 2.0, full.bottom() + 5.5),
-            Vec2::new(28.0, 1.0),
-        ),
-        0.0,
-        c.border_strong,
-    );
-    let add = Rect::from_min_size(
-        pos2(
-            rect.left() + 10.0,
-            full.bottom() + 5.0 + 1.0 + grid.footer_gap(),
-        ),
-        Vec2::splat(TILE),
-    );
-    let response =
-        common::click(ui, add, Id::unique("rail-add")).on_hover_text(shell::rail_add_server());
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::Role::Button, true, shell::rail_add_server())
-    });
+/// "Server hinzufügen", under the servers.
+fn add_button(ui: &Ui, theme: &Theme, tile: Rect) {
+    let label = shell::rail_add_server();
+    let id = Id::unique("rail-add");
+    let response = common::click(ui, tile, id).on_hover_text(label);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     let radius = action_tile(
         ui,
-        &theme,
-        add,
+        theme,
+        tile,
         Id::unique("rail-add-radius"),
         Icon::Plus,
-        20.0,
         response.hovered(),
         false,
     );
-    common::focus_visible(ui, &response, add, radius);
+    common::focus_visible(ui, &response, tile, radius);
     if response.clicked() {
-        super::dialogs::open_add(ui.ctx(), AddStep::Choose);
+        super::dialogs::open_add(ui.ctx());
     }
-    if discover {
-        let tile = add.translate(Vec2::new(0.0, foot));
-        discover_tile(ui, app, &theme, tile);
-    }
-}
-
-/// How `.server-rail-dms` and the server list share the `avail` height
-/// between the DM button and the footer (index.css): the DMs give way first,
-/// down to one row (`min-height`), then the servers. Their contents are
-/// `dms` (0 without any) and `servers` high.
-fn rail_heights(grid: Grid, avail: f32, dms: f32, servers: f32) -> (f32, f32) {
-    let dm_min = dms.min(grid.content(1));
-    let dm_h = dms.min((avail - servers).max(dm_min));
-    let list_h = servers.min(avail - dm_h).max(0.0);
-    (dm_h, list_h)
 }
 
 /// `focusAfterLeave` (dms/railDms.ts): where the focus goes when the rail
@@ -1082,18 +1089,14 @@ fn rail_dm_item(id: Uuid) -> Id {
     Id::unique(("rail-dm", id))
 }
 
-/// The unread DMs in `block`, scrolling when it is shorter than `content`.
-/// Read, an avatar leaves; when it held the focus (or its menu did), the
-/// focus goes to the avatar now in its place, else to the DM button
-/// `home`, as the web's `UnreadDms` does.
-#[allow(clippy::too_many_arguments)]
+/// The unread DMs at the top of the list's content `area`. Read, an avatar
+/// leaves; when it held the focus (or its menu did), the focus goes to the
+/// avatar now in its place, else to the DM button `home`.
 fn unread_dms_block(
     ui: &mut Ui,
     app: &mut AppCtx,
     theme: &Theme,
-    rail: Rect,
-    block: Rect,
-    content: f32,
+    area: Rect,
     dms: &[RailDm],
     home: Id,
 ) {
@@ -1118,23 +1121,11 @@ fn unread_dms_block(
     }
     let mut holding = None;
     let grid = Grid::of(ui.ctx());
-    if !dms.is_empty() {
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(block));
-        child.set_clip_rect(block);
-        egui::ScrollArea::vertical()
-            .id_salt("rail-dm-scroll")
-            .max_height(block.height())
-            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
-            .show(&mut child, |ui| {
-                let (area, _) =
-                    ui.allocate_exact_size(Vec2::new(rail.width(), content), egui::Sense::hover());
-                for (i, dm) in dms.iter().enumerate() {
-                    let tile = grid.tile(area, i);
-                    if unread_dm_tile(ui, app, theme, rail.left(), tile, dm) {
-                        holding = Some((dm.channel, i));
-                    }
-                }
-            });
+    for (i, dm) in dms.iter().enumerate() {
+        let tile = grid.tile(area, i);
+        if unread_dm_tile(ui, app, theme, area.left(), tile, dm) {
+            holding = Some((dm.channel, i));
+        }
     }
     ctx.data_mut(|d| d.insert_temp(memory, holding.or(keep)));
 }
@@ -1229,23 +1220,20 @@ fn unread_dm_tile(
 }
 
 /// The inbox (`InboxTile`, `.server-inbox-button`, GEL-221): a quiet
-/// button like the DM button's, muted at rest; its tooltip names Strg+I.
+/// button like the DM button's, muted at rest; its tooltip names its keys.
 fn inbox_button(ui: &mut Ui, theme: &Theme, rect: Rect) {
     let c = &theme.c;
     let id = Id::unique("rail-inbox");
-    let response = common::click(ui, rect, id).on_hover_text(shell::rail_inbox_tip());
+    let tip = shortcut_sheet::tip(shell::inbox_title(), shortcut_sheet::Row::Inbox);
+    let response = common::click(ui, rect, id).on_hover_text(tip);
     response
         .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, shell::inbox_title()));
     if response.hovered() {
-        common::fill(ui.painter(), rect, theme.radius.md, c.hover);
+        common::fill(ui.painter(), rect, theme.radius.sm, c.hover);
     }
-    common::focus_visible(ui, &response, rect, theme.radius.md);
-    let color = if response.hovered() {
-        c.accent_text
-    } else {
-        c.muted
-    };
-    icons::paint_centered(ui.painter(), Icon::Inbox, rect, 22.0, color);
+    common::focus_visible(ui, &response, rect, theme.radius.sm);
+    let color = if response.hovered() { c.text } else { c.muted };
+    icons::paint_centered(ui.painter(), Icon::Inbox, rect, RAIL_ICON, color);
     if response.clicked() {
         super::overlays::open_inbox(ui.ctx(), super::overlays::InboxView::Mentions);
     }
@@ -1266,7 +1254,6 @@ fn discover_tile(ui: &mut Ui, app: &mut AppCtx, theme: &Theme, tile: Rect) {
         tile,
         Id::unique("rail-discover-radius"),
         Icon::Compass,
-        22.0,
         response.hovered(),
         active,
     );
@@ -1301,7 +1288,6 @@ fn action_tile(
     tile: Rect,
     id: Id,
     icon: Icon,
-    size: f32,
     hovered: bool,
     active: bool,
 ) -> f32 {
@@ -1309,19 +1295,19 @@ fn action_tile(
     let t = ui.ctx().animate_bool_with_time(
         id,
         active || hovered,
-        motion::time(ui.ctx(), motion::FAST),
+        motion::time(ui.ctx(), motion::FEEDBACK),
     );
     let round = theme.radius.lg * 2.2;
     let radius = round + (theme.radius.lg - round) * t;
     let (fill, fg) = if active {
-        (c.selected, c.accent_text)
+        (c.selected, c.text)
     } else if hovered {
-        (c.hover, c.accent_text)
+        (c.hover, c.text)
     } else {
         (c.surface, c.muted)
     };
     ui.painter().rect_filled(tile, corner(radius), fill);
-    icons::paint_centered(ui.painter(), icon, tile, size, fg);
+    icons::paint_centered(ui.painter(), icon, tile, RAIL_ICON, fg);
     radius
 }
 
@@ -1329,13 +1315,25 @@ fn action_tile(
 /// theme's corner while `square`, hovered or active. The edge pill marks the
 /// active one; an accent ring would read as the keyboard focus ring.
 fn server_tile(ui: &Ui, app: &AppCtx, theme: &Theme, tile: Rect, server: &Server, square: bool) {
+    let journey = super::join::journey(server.id);
+    if let Some(at) = crate::widgets::travel::on_the_way(ui.ctx(), journey, tile) {
+        // Over everything, on its way here from the dialog.
+        let layer = egui::LayerId::new(egui::Order::Foreground, journey);
+        let over = egui::UiBuilder::new().layer_id(layer).max_rect(at);
+        let over = Ui::new(ui.ctx().clone(), journey, over);
+        let style = text::glyph(15.0);
+        let letters = tile_initials(&server.name);
+        let letters = (letters.as_str(), style);
+        server_face(&over, app, theme, at, theme.radius.lg, server, letters, 1.0);
+        return;
+    }
     let id = Id::unique(("rail-radius", server.id));
     let t = ui
         .ctx()
-        .animate_bool_with_time(id, square, motion::time(ui.ctx(), motion::FAST));
+        .animate_bool_with_time(id, square, motion::time(ui.ctx(), motion::FEEDBACK));
     let round = theme.radius.lg * 2.2;
     let radius = round + (theme.radius.lg - round) * t;
-    let style = TextStyle::new(15.0, 600.0, 1.0).tracking(0.01);
+    let style = text::glyph(15.0);
     let letters = tile_initials(&server.name);
     let opacity = if server.muted { 0.6 } else { 1.0 };
     server_face(
@@ -1389,80 +1387,143 @@ fn server_face(
     block.paint(painter, rect.center() - block.size() / 2.0);
 }
 
-/// `.server-tile-call`: someone is in a voice channel of the server. On
-/// the tile's upper corner (the count keeps the lower one), the count's
-/// 18px and its ring in the rail's colour, a 13px glyph cut out in the
-/// rail's colour: others' calls in `muted`, the own call in `online`, as
-/// the channel list marks it; a Live in its own colour and the LIVE tag's
-/// rounded rectangle, 22px wide. Faded with a muted server's tile. `grown`
-/// scales it in from half its size and fades it in, as the count's
-/// entrance on the web (GEL-508).
-fn call_marker(
-    painter: &egui::Painter,
+/// Draws the mark of `servers` on the `tile` with the id `key`, a server's
+/// or a closed folder's, at its lower corner: a Live's sign, the count of
+/// the mentions, or the faces of who is in the call. Faded with a muted
+/// server.
+fn paint_mark(
+    ui: &mut Ui,
+    app: &AppCtx,
     theme: &Theme,
     tile: Rect,
-    marker: Marker,
-    muted: bool,
-    grown: f32,
+    key: Uuid,
+    servers: &[&Server],
 ) {
     let c = theme.c;
-    let (fill, ink, icon) = match marker {
-        Marker::Live => (c.live, c.on_live, Icon::Live),
-        Marker::Own => (c.online, c.rail, Icon::Speaker),
-        Marker::Voice => (c.muted, c.rail, Icon::Speaker),
+    let mark = mark_of(servers);
+    let parts: Vec<Uuid> = match &mark {
+        Some(Mark::Live) => vec![LIVE_PART],
+        Some(Mark::Call { faces, .. }) => faces.iter().map(|face| face.user).collect(),
+        _ => Vec::new(),
     };
-    let width = if marker == Marker::Live { 22.0 } else { 18.0 };
-    let scale = 0.5 + 0.5 * grown;
-    let face = Rect::from_center_size(
-        pos2(tile.right() + 5.0 - width / 2.0, tile.top() + 4.0),
-        Vec2::new(width, 18.0) * scale,
-    );
-    let radius = if marker == Marker::Live {
-        theme.radius.sm
+    let ctx = &ui.ctx().clone();
+    let seen_id = Id::unique(("rail-mark-seen", key));
+    let now = ctx.input(|i| i.time);
+    let loaded = servers.iter().all(|server| server.roster_loaded);
+    let before = ctx.data(|d| d.get_temp::<Seen>(seen_id));
+    let seen = seen(before.as_ref(), loaded, &parts, now);
+    ctx.data_mut(|d| d.insert_temp(seen_id, seen.clone()));
+
+    let opacity = if servers.iter().all(|server| server.muted) {
+        0.6
     } else {
-        9.0
-    } * scale;
-    let fade = |x: Color32| crate::theme::mix(c.rail, x, if muted { 0.6 } else { 1.0 });
-    let appear = |x: Color32| x.gamma_multiply(grown);
-    painter.rect_filled(
-        face.expand(2.0 * scale),
-        corner(radius + 2.0 * scale),
-        appear(c.rail),
-    );
-    painter.rect_filled(face, corner(radius), appear(fade(fill)));
-    icons::paint_centered(painter, icon, face, 13.0 * scale, appear(fade(ink)));
+        1.0
+    };
+    let corner = tile.max + Vec2::new(5.0, 5.0);
+    match mark {
+        None => {}
+        Some(Mark::Live) => {
+            let grown = come_in(ctx, &seen, LIVE_PART, now);
+            let size = Vec2::new(22.0, DISC);
+            sign(
+                ui,
+                Rect::from_min_max(corner - size, corner),
+                theme.radius.sm,
+                (c.live, c.on_live, Icon::Live),
+                opacity,
+                grown,
+            );
+        }
+        Some(Mark::Mentions(count)) => {
+            let count = count.min(i64::from(u32::MAX)) as u32;
+            count_badge(ui.painter(), ui, corner, count, Some(c.rail));
+        }
+        Some(Mark::Call { own, faces }) if faces.is_empty() => {
+            let fill = if own { c.text } else { c.muted };
+            let rect = Rect::from_min_max(corner - Vec2::splat(DISC), corner);
+            sign(
+                ui,
+                rect,
+                DISC / 2.0,
+                (fill, c.rail, Icon::Speaker),
+                opacity,
+                1.0,
+            );
+        }
+        Some(Mark::Call { own, faces }) => {
+            // The last lies on top, at the corner.
+            for (i, face) in faces.iter().enumerate() {
+                let place = (faces.len() - 1 - i) as f32 * FACE_STEP;
+                let grown = come_in(ctx, &seen, face.user, now);
+                let place = ctx.animate_value_with_time(
+                    Id::unique(("rail-face", key, face.user)),
+                    place,
+                    motion::time(ctx, motion::PANEL),
+                );
+                let right = corner.x - place + (1.0 - grown) * 10.0;
+                let disc =
+                    Rect::from_min_size(pos2(right - FACE, corner.y - FACE), Vec2::splat(FACE));
+                let painter = ui.painter().clone();
+                // Green is for a voice alone: the own call's faces stand out.
+                let ring = if own { c.text } else { c.rail };
+                let radius = FACE / 2.0;
+                painter.circle_filled(disc.center(), radius + 2.0, c.rail.gamma_multiply(grown));
+                painter.circle_filled(
+                    disc.center(),
+                    radius + if own { 1.0 } else { 0.0 },
+                    ring.gamma_multiply(grown),
+                );
+                let mut over = ui.new_child(egui::UiBuilder::new().max_rect(disc));
+                over.set_opacity(ui.opacity() * grown);
+                let url = face.avatar.as_deref();
+                common::avatar(
+                    &over,
+                    app.images,
+                    disc.shrink(1.0),
+                    Some(face.user),
+                    &face.name,
+                    url,
+                    9.0,
+                    opacity,
+                    c.rail,
+                );
+            }
+        }
+    }
 }
 
-/// `.server-tile-requests`: requests to join wait for an answer (GEL-146).
-/// On the corner across from the unread count, in the text colour and with
-/// its glyph, so the two never read as one number.
-fn requests_badge(ui: &Ui, theme: &Theme, tile: Rect, count: u64) {
-    let c = theme.c;
-    let label = if count > 9 {
-        "9+".to_owned()
-    } else {
-        count.to_string()
-    };
-    let block = Block::single(ui, &label, TextStyle::new(11.0, 700.0, 1.0), c.rail);
-    let badge = Rect::from_min_size(
-        tile.min - Vec2::splat(5.0),
-        Vec2::new(4.0 + 11.0 + 2.0 + block.width() + 4.0, 18.0),
-    );
+/// A mark's height, as the count's.
+const DISC: f32 = 18.0;
+const FACE: f32 = 20.0;
+/// From one face to the next: they overlap, and three are as wide as the
+/// tile.
+const FACE_STEP: f32 = 14.0;
+
+/// A sign in a rounded box, with a ring in the rail's colour that sets it
+/// off from the tile. `grown` scales it in from half its size and fades it
+/// in.
+fn sign(
+    ui: &Ui,
+    rect: Rect,
+    radius: f32,
+    (fill, ink, icon): (Color32, Color32, Icon),
+    opacity: f32,
+    grown: f32,
+) {
+    let rail = Theme::of(ui.ctx()).c.rail;
     let painter = ui.painter();
-    painter.rect_filled(badge.expand(2.0), corner(theme.radius.sm + 2.0), c.rail);
-    painter.rect_filled(badge, corner(theme.radius.sm), c.text);
-    let middle = badge.center().y;
-    icons::paint(
-        painter,
-        Icon::UserPlus,
-        pos2(badge.left() + 4.0, middle - 5.5),
-        11.0,
-        c.rail,
+    let scale = 0.5 + 0.5 * grown;
+    let face = Rect::from_center_size(rect.center(), rect.size() * scale);
+    let radius = radius * scale;
+    let fade = |x: Color32| crate::theme::mix(rail, x, f64::from(opacity)).gamma_multiply(grown);
+    let ring = face.expand(2.0 * scale);
+    painter.rect_filled(
+        ring,
+        corner(radius + 2.0 * scale),
+        rail.gamma_multiply(grown),
     );
-    block.paint(
-        painter,
-        pos2(badge.left() + 17.0, middle - block.height() / 2.0),
-    );
+    painter.rect_filled(face, corner(radius), fade(fill));
+    icons::paint_centered(painter, icon, face, 13.0 * scale, fade(ink));
 }
 
 /// One edge band's buttons in `area`, a Live's first: the row of the one
@@ -1482,7 +1543,7 @@ fn band_buttons(ui: &Ui, theme: &Theme, band: Band, up: bool, area: Rect) -> Opt
         let shown = ui.ctx().animate_bool_with_time(
             Id::unique(("rail-jump-shown", up, kind == Jump::Live)),
             index.is_some(),
-            motion::time(ui.ctx(), motion::STANDARD),
+            motion::time(ui.ctx(), motion::PANEL),
         );
         let Some(index) = index else { continue };
         let face = Rect::from_min_size(pos2(area.left(), y), Vec2::new(area.width(), 18.0));
@@ -1510,7 +1571,7 @@ enum Jump {
 fn edge_button(ui: &Ui, theme: &Theme, row: Rect, kind: Jump, up: bool, shown: f32) -> bool {
     let c = theme.c;
     let id = Id::unique(("rail-jump", up, kind == Jump::Live));
-    let style = TextStyle::new(11.0, 700.0, 1.0);
+    let style = text::glyph(11.0);
     let (fill, ink) = match kind {
         Jump::Live => (c.live.into(), c.on_live),
         Jump::Mentions(_) => (theme.accent_fill(), c.accent_ink),
@@ -1606,9 +1667,9 @@ fn pill(
     } else {
         (0.0, c.muted)
     };
-    let shown = ui
-        .ctx()
-        .animate_value_with_time(id, height, motion::time(ui.ctx(), motion::FAST));
+    let shown =
+        ui.ctx()
+            .animate_value_with_time(id, height, motion::time(ui.ctx(), motion::FEEDBACK));
     if shown < 0.5 {
         return;
     }
@@ -1652,19 +1713,16 @@ mod tests {
     const GRID: Grid = Grid { gap: 16.0 };
     const JONAS_DM: &str = "00000000-0000-4000-8000-0000000000e1";
 
-    /// The DMs give way first, down to one row; then the servers.
+    /// GEL-909: people with an unread message take the room that two whole
+    /// servers leave, five of them at most.
     #[test]
-    fn a_short_rail_shrinks_the_dms_before_the_servers() {
-        use super::rail_heights;
-        // Room for all.
-        assert_eq!(rail_heights(GRID, 600.0, 316.0, 196.0), (316.0, 196.0));
-        // The DMs scroll; the servers keep their height.
-        assert_eq!(rail_heights(GRID, 400.0, 316.0, 196.0), (204.0, 196.0));
-        // The DMs keep one row; the servers get the rest.
-        assert_eq!(rail_heights(GRID, 200.0, 316.0, 196.0), (76.0, 124.0));
-        assert_eq!(rail_heights(GRID, 50.0, 316.0, 196.0), (76.0, 0.0));
-        // Without DMs the list has it all, as before.
-        assert_eq!(rail_heights(GRID, 100.0, 0.0, 196.0), (0.0, 100.0));
+    fn two_servers_come_before_the_people() {
+        assert_eq!(GRID.people(600.0), 5);
+        assert_eq!(GRID.people(300.0), 2);
+        // 480x360 with the account at the rail's foot.
+        assert_eq!(GRID.people(360.0 - HEADER - 60.0), 0);
+        assert_eq!(Grid { gap: 8.0 }.people(360.0 - HEADER - 60.0), 1);
+        assert_eq!(GRID.people(0.0), 0);
     }
 
     #[test]
@@ -1787,8 +1845,8 @@ mod tests {
     }
 
     use super::{
-        Marker, Target, call_text, leads, marker_grown, marker_label, marker_seen, out_of_view,
-        rail_target, to,
+        Mark, Seen, Server, Target, call_text, calls_label, leads, mark_of, out_of_view,
+        rail_target, seen,
     };
     use crate::app::testkit::{click_node, id_of, wait_for_path};
     use egui::accesskit::Role;
@@ -1809,7 +1867,7 @@ mod tests {
         .expect("channel")
     }
 
-    /// Where a tile leads, and what its tooltip says about it.
+    /// Where a tile leads.
     #[test]
     fn a_tile_leads_to_the_overview_or_the_channel_last_open() {
         let general: uuid::Uuid = ALLGEMEIN.parse().expect("uuid");
@@ -1824,29 +1882,21 @@ mod tests {
             rail_target(Some(general), true, Some(&channels)),
             Target::Overview
         );
-        assert_eq!(leads(&Target::Overview), "Öffnet die Übersicht");
-        // The tooltip says it short (GEL-508).
-        assert_eq!(to(&Target::Overview), "→ Übersicht");
+        assert_eq!(
+            leads(&Target::Overview).as_deref(),
+            Some("Öffnet die Übersicht")
+        );
         // The channel last open, by its name once the channels are known.
         let unnamed = rail_target(Some(general), false, None);
-        assert_eq!(leads(&unnamed), "Öffnet den zuletzt geöffneten Kanal");
-        assert_eq!(to(&unnamed), "→ Zuletzt geöffneter Kanal");
+        assert_eq!(leads(&unnamed), None);
         assert!(matches!(unnamed, Target::Channel { id, .. } if id == general));
         assert_eq!(
-            leads(&rail_target(Some(general), false, Some(&channels))),
-            "Öffnet #allgemein"
+            leads(&rail_target(Some(general), false, Some(&channels))).as_deref(),
+            Some("Öffnet #allgemein")
         );
         assert_eq!(
-            leads(&rail_target(Some(kino), false, Some(&channels))),
-            "Öffnet den Sprachkanal Kino"
-        );
-        assert_eq!(
-            to(&rail_target(Some(general), false, Some(&channels))),
-            "→ #allgemein"
-        );
-        assert_eq!(
-            to(&rail_target(Some(kino), false, Some(&channels))),
-            "→ Sprachkanal Kino"
+            leads(&rail_target(Some(kino), false, Some(&channels))).as_deref(),
+            Some("Öffnet den Sprachkanal Kino")
         );
         // A remembered channel that is gone.
         assert_eq!(
@@ -1873,7 +1923,7 @@ mod tests {
             call_text(&line(&["Ada", "Bo", "Cy"], 2, false)),
             "Lounge: Ada, Bo, Cy +2"
         );
-        assert_eq!(call_text(&line(&["Ada"], 0, true)), "Live · Lounge: Ada");
+        assert_eq!(call_text(&line(&["Ada"], 0, true)), "Live in Lounge: Ada");
         // Nobody the server's detail names: only how many.
         assert_eq!(call_text(&line(&[], 1, false)), "Lounge: 1 Person");
         assert_eq!(call_text(&line(&[], 3, false)), "Lounge: 3 Personen");
@@ -1915,81 +1965,126 @@ mod tests {
     fn a_server_is_out_of_view_once_its_tiles_middle_or_bottom_is() {
         let at = |rows: &'static [usize]| move |i: usize| rows.contains(&i);
         let none = (vec![], vec![]);
-        assert_eq!(out_of_view(GRID, 20, 0.0, 300.0, at(&[])), none);
+        assert_eq!(out_of_view(GRID, 0.0, 20, 0.0, 300.0, at(&[])), none);
         // In view: nothing to point at.
-        assert_eq!(out_of_view(GRID, 20, 0.0, 300.0, at(&[0, 4])), none);
+        assert_eq!(out_of_view(GRID, 0.0, 20, 0.0, 300.0, at(&[0, 4])), none);
         // Each side, the nearest first.
         assert_eq!(
-            out_of_view(GRID, 20, 300.0, 120.0, at(&[0, 3, 5, 9, 12])),
+            out_of_view(GRID, 0.0, 20, 300.0, 120.0, at(&[0, 3, 5, 9, 12])),
             (vec![3, 0], vec![9, 12])
         );
         // Below, the bottom edge decides (GEL-508): row 10's count sits at
         // 660, so a tile cut under its middle is still below.
         assert_eq!(
-            out_of_view(GRID, 20, 0.0, 639.0, at(&[10])),
+            out_of_view(GRID, 0.0, 20, 0.0, 639.0, at(&[10])),
             (vec![], vec![10])
         );
         assert_eq!(
-            out_of_view(GRID, 20, 0.0, 659.0, at(&[10])),
+            out_of_view(GRID, 0.0, 20, 0.0, 659.0, at(&[10])),
             (vec![], vec![10])
         );
-        assert_eq!(out_of_view(GRID, 20, 0.0, 660.0, at(&[10])), none);
+        assert_eq!(out_of_view(GRID, 0.0, 20, 0.0, 660.0, at(&[10])), none);
         // Above, the middle: row 10's is at 638.
-        assert_eq!(out_of_view(GRID, 20, 637.0, 100.0, at(&[10])), none);
+        assert_eq!(out_of_view(GRID, 0.0, 20, 637.0, 100.0, at(&[10])), none);
         assert_eq!(
-            out_of_view(GRID, 20, 639.0, 100.0, at(&[10])),
+            out_of_view(GRID, 0.0, 20, 639.0, 100.0, at(&[10])),
             (vec![10], vec![])
         );
         // A list not laid out yet shows none.
-        assert_eq!(out_of_view(GRID, 20, 0.0, 0.0, at(&[10])), none);
+        assert_eq!(out_of_view(GRID, 0.0, 20, 0.0, 0.0, at(&[10])), none);
     }
 
-    /// The marker's label only while the call lines are not known; the own
-    /// call's always (GEL-508).
+    /// GEL-909: one mark at a server's tile, the most urgent: a Live, else
+    /// its mentions, else who is in its call. A closed folder has that of
+    /// all its servers.
     #[test]
-    fn the_markers_label_stands_in_for_unknown_call_lines() {
+    fn a_server_has_one_mark() {
+        let face = |n: u128| super::Face {
+            user: uuid::Uuid::from_u128(n),
+            name: "Ada".into(),
+            avatar: None,
+        };
+        let server = |live: bool, mentions: i64, faces: &[u128]| Server {
+            id: uuid::Uuid::nil(),
+            name: "Wohnzimmer".into(),
+            icon: None,
+            badge: gelabber_client::Badge {
+                count: mentions,
+                dot: true,
+            },
+            muted: false,
+            called: live || !faces.is_empty(),
+            own_call: false,
+            faces: faces.iter().map(|n| face(*n)).collect(),
+            roster_loaded: true,
+            calls: vec![],
+            more_calls: None,
+            live,
+            target: Target::Overview,
+        };
+        let live = server(true, 2, &[1]);
+        let mentioned = server(false, 2, &[1]);
+        let called = server(false, 0, &[1, 2, 3]);
+        let quiet = server(false, 0, &[]);
+        assert_eq!(mark_of(&[&live]), Some(Mark::Live));
+        assert_eq!(mark_of(&[&mentioned]), Some(Mark::Mentions(2)));
+        let faces = |n: &[u128]| Mark::Call {
+            own: false,
+            faces: n.iter().map(|n| face(*n)).collect(),
+        };
+        assert_eq!(mark_of(&[&called]), Some(faces(&[1, 2, 3])));
+        assert_eq!(mark_of(&[&quiet]), None);
         assert_eq!(
-            marker_label(Some(Marker::Voice), false),
-            Some("Im Sprachkanal")
+            mark_of(&[&quiet, &mentioned, &mentioned]),
+            Some(Mark::Mentions(4))
         );
-        assert_eq!(marker_label(Some(Marker::Voice), true), None);
         assert_eq!(
-            marker_label(Some(Marker::Live), false),
-            Some("Live im Sprachkanal")
+            mark_of(&[&called, &server(false, 0, &[4])]),
+            Some(faces(&[1, 2, 3]))
         );
-        assert_eq!(marker_label(Some(Marker::Live), true), None);
-        assert_eq!(
-            marker_label(Some(Marker::Own), true),
-            Some("Du bist hier im Sprachkanal")
-        );
-        assert_eq!(marker_label(None, false), None);
+        assert_eq!(mark_of(&[&called, &live]), Some(Mark::Live));
+
+        // The label only while the call lines are not known; the own call's
+        // always (GEL-508).
+        assert_eq!(calls_label(&quiet), None);
+        assert_eq!(calls_label(&called), Some("Im Sprachkanal"));
+        assert_eq!(calls_label(&live), Some("Live im Sprachkanal"));
+        let known = Server {
+            calls: vec![(super::Lead::Speaker, "Sofa: Ada".into())],
+            ..server(false, 0, &[1])
+        };
+        assert_eq!(calls_label(&known), None);
+        let own = Server {
+            own_call: true,
+            ..known
+        };
+        assert_eq!(calls_label(&own), Some("Du bist hier im Sprachkanal"));
     }
 
-    /// A marker that comes after the server's snapshot grows in once over
-    /// 180ms; one there from the start, or with the snapshot, does not
+    /// A face or a Live that comes after the server's snapshot slides in
+    /// once; one there from the start, or with the snapshot, does not
     /// (GEL-508).
     #[test]
-    fn a_new_marker_grows_in_once() {
-        let first = marker_seen(None, true, true, 0.0);
-        assert_eq!(marker_grown(first, 0.0, false), 1.0);
-        // The snapshot brings it: no entrance.
-        let unknown = marker_seen(None, false, false, 0.0);
-        let snapshot = marker_seen(Some(unknown), true, true, 1.0);
-        assert_eq!(marker_grown(snapshot, 1.0, false), 1.0);
-        // Quiet, then a call.
-        let quiet = marker_seen(Some(snapshot), true, false, 2.0);
-        let call = marker_seen(Some(quiet), true, true, 3.0);
-        assert_eq!(marker_grown(call, 3.0, false), 0.0);
-        assert!((marker_grown(call, 3.09, false) - 0.5).abs() < 0.01);
-        let still = marker_seen(Some(call), true, true, 3.1);
-        assert_eq!(still.since, Some(3.0));
-        assert_eq!(marker_grown(still, 3.2, false), 1.0);
-        // Under reduced motion it is there at once.
-        assert_eq!(marker_grown(call, 3.0, true), 1.0);
-        // Gone, then back: a new entrance.
-        let gone = marker_seen(Some(still), true, false, 4.0);
-        assert_eq!(gone.since, None);
-        assert_eq!(marker_seen(Some(gone), true, true, 5.0).since, Some(5.0));
+    fn a_new_part_of_a_mark_comes_in_once() {
+        let (ada, bo) = (uuid::Uuid::from_u128(1), uuid::Uuid::from_u128(2));
+        let since = |seen: &Seen, part| {
+            let part = seen.parts.iter().find(|(id, _)| *id == part);
+            part.expect("a part").1
+        };
+        let first = seen(None, true, &[ada], 0.0);
+        assert_eq!(since(&first, ada), None);
+        let snapshot = seen(Some(&seen(None, false, &[], 0.0)), true, &[ada], 1.0);
+        assert_eq!(since(&snapshot, ada), None);
+        let joined = seen(Some(&snapshot), true, &[ada, bo], 3.0);
+        assert_eq!((since(&joined, ada), since(&joined, bo)), (None, Some(3.0)));
+        let still = seen(Some(&joined), true, &[ada, bo], 3.1);
+        assert_eq!(since(&still, bo), Some(3.0));
+        // Gone, then back.
+        let gone = seen(Some(&still), true, &[ada], 4.0);
+        assert_eq!(
+            since(&seen(Some(&gone), true, &[ada, bo], 5.0), bo),
+            Some(5.0)
+        );
     }
 
     fn server(id: &str, name: &str) -> serde_json::Value {
@@ -2055,6 +2150,21 @@ mod tests {
     }
 
     /// What a screen reader hears after the tile's name.
+    /// On the last face at a server's `tile`, and on the edge of a Live's sign.
+    fn on_face(tile: egui::Rect) -> egui::Pos2 {
+        tile.max + egui::vec2(2.0, -5.0)
+    }
+
+    fn on_live(tile: egui::Rect) -> egui::Pos2 {
+        tile.max + egui::vec2(-14.5, -4.0)
+    }
+
+    fn pixel(h: &mut Harness<'_>, at: egui::Pos2) -> egui::Color32 {
+        let image = h.render().expect("render");
+        let [r, g, b, _] = image.get_pixel(at.x as u32, at.y as u32).0;
+        egui::Color32::from_rgb(r, g, b)
+    }
+
     fn about(h: &Harness<'_>, name: &str) -> Option<String> {
         h.query_all_by_role_and_label(Role::Link, name)
             .find(|n| n.rect().left() < 64.0)
@@ -2103,8 +2213,8 @@ mod tests {
     }
 
     /// A call on a server that is not open shows on its tile (GEL-173): the
-    /// app follows every listed server's voice roster, marks the tile with a
-    /// speaker, or with the on-air sign while someone is live, and says who
+    /// app follows every listed server's voice roster, puts the faces of who
+    /// is there on it, or the on-air sign while someone is live, and says who
     /// is where and where a click leads. The names come from the server's
     /// detail, read once there is a call.
     #[test]
@@ -2129,16 +2239,10 @@ mod tests {
             "a quiet server's names are not read"
         );
         let tile = tile_rect(&h, "Spieleabend").expect("tile");
-        // On the marker's 18px disc, under its 13px sign.
-        let on_marker = egui::pos2(tile.right() - 4.5, tile.top() + 11.0);
+        let (face, sign) = (on_face(tile), on_live(tile));
         let theme = crate::theme::Theme::dark();
-        let pixel = |h: &mut Harness<'_>| {
-            let image = h.render().expect("render");
-            let [r, g, b, _] = image.get_pixel(on_marker.x as u32, on_marker.y as u32).0;
-            egui::Color32::from_rgb(r, g, b)
-        };
-        let quiet = pixel(&mut h);
-        assert!(quiet != theme.c.muted && quiet != theme.c.live, "{quiet:?}");
+        let quiet = pixel(&mut h, face);
+        assert_eq!(quiet, theme.c.rail, "nothing beside the tile");
 
         api.gateway.push(roster(json!([
             {"u": MIRA, "c": KINO}, {"u": JONAS, "c": KINO, "m": true}
@@ -2146,7 +2250,8 @@ mod tests {
         wait_for(&mut h, "the call on the tile", |h| {
             about(h, "Spieleabend").as_deref() == Some("Kino: Jonas, Mira. Öffnet die Übersicht")
         });
-        assert_eq!(pixel(&mut h), theme.c.muted, "others' call");
+        crate::app::testkit::wait_until_idle(&mut h);
+        assert_ne!(pixel(&mut h, face), quiet, "the face of someone there");
 
         // Jonas goes live, and Lena sits down in the workshop.
         api.gateway.push(roster(json!([
@@ -2157,14 +2262,15 @@ mod tests {
             about(h, "Spieleabend").as_deref()
                 == Some("Jonas ist live in Kino, mit Mira. Werkstatt: Lena. Öffnet die Übersicht")
         });
-        assert_eq!(pixel(&mut h), theme.c.live, "the on-air sign's tag");
+        h.run_steps(15);
+        assert_eq!(pixel(&mut h, sign), theme.c.live, "the on-air sign");
 
         // Everyone left: the marker goes.
         api.gateway.push(roster(json!([])));
         wait_for(&mut h, "the tile to be quiet again", |h| {
             about(h, "Spieleabend").as_deref() == Some("Öffnet die Übersicht")
         });
-        assert_eq!(pixel(&mut h), quiet);
+        assert_eq!(pixel(&mut h, face), quiet);
 
         click_node(&mut h, "the tile", |h| {
             h.query_all_by_role_and_label(Role::Link, "Spieleabend")
@@ -2174,8 +2280,8 @@ mod tests {
         wait_for_path(&mut h, &format!("/s/{EVENING}"));
     }
 
-    /// The own call is marked apart from others' (GEL-173): in the green
-    /// the channel list gives it, and named so.
+    /// The own call is marked apart from others' (GEL-173): in the
+    /// text's colour, and named so.
     #[test]
     fn the_own_call_is_marked_apart_from_others() {
         let _config = TempConfig::new("rail-own-call");
@@ -2189,14 +2295,11 @@ mod tests {
             about(h, "Spieleabend").is_some_and(|a| a.starts_with("Kino: Mira. "))
         });
         let tile = tile_rect(&h, "Spieleabend").expect("tile");
-        let on_marker = egui::pos2(tile.right() - 4.5, tile.top() + 11.0);
-        let pixel = |h: &mut Harness<'_>| {
-            let image = h.render().expect("render");
-            let [r, g, b, _] = image.get_pixel(on_marker.x as u32, on_marker.y as u32).0;
-            egui::Color32::from_rgb(r, g, b)
-        };
+        // The ring around the last face.
+        let ring = tile.max + egui::vec2(-5.0, -15.0);
         let theme = crate::theme::Theme::dark();
-        assert_eq!(pixel(&mut h), theme.c.muted);
+        crate::app::testkit::wait_until_idle(&mut h);
+        assert_ne!(pixel(&mut h, ring), theme.c.text);
 
         let client = h.state_mut().app().expect("the app").client().clone();
         client.voice_join(EVENING.parse().expect("uuid"), KINO.parse().expect("uuid"));
@@ -2204,14 +2307,15 @@ mod tests {
             about(h, "Spieleabend")
                 .is_some_and(|a| a.starts_with("Du bist hier im Sprachkanal. Kino: "))
         });
-        assert_eq!(pixel(&mut h), theme.c.online, "the own call's green");
+        h.run_steps(15);
+        assert_eq!(pixel(&mut h, ring), theme.c.text, "the own call's ring");
     }
 
-    /// A marker that comes while the rail is on screen grows in once, as a
-    /// count does (GEL-508): faint as it appears, whole a moment later. One
-    /// that came with the server's first snapshot stands at once (above).
+    /// Someone live while the rail is on screen: the sign grows in once, as a
+    /// count does (GEL-508): faint as it appears, whole a moment later, and
+    /// whole at once with reduced motion.
     #[test]
-    fn a_new_call_marker_grows_in() {
+    fn a_new_mark_grows_in() {
         let _config = TempConfig::new("rail-marker-grows");
         let api = FakeApi::with_gateway(true, |method, path, _| two_servers(method, path));
         let mut h = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
@@ -2229,27 +2333,41 @@ mod tests {
         });
         h.step();
         let tile = tile_rect(&h, "Spieleabend").expect("tile");
-        let on_marker = egui::pos2(tile.right() - 4.5, tile.top() + 11.0);
-        let pixel = |h: &mut Harness<'_>| {
-            let image = h.render().expect("render");
-            let [r, g, b, _] = image.get_pixel(on_marker.x as u32, on_marker.y as u32).0;
-            egui::Color32::from_rgb(r, g, b)
-        };
+        let sign = on_live(tile);
         let theme = crate::theme::Theme::dark();
 
-        // The call is in the client before the next frame, as it may be.
-        // The first frame that draws the marker is the one to look at: the
+        // The Live is in the client before the next frame, as it may be.
+        // The first frame that draws the sign is the one to look at: the
         // names for its call lines load from then on (GEL-536).
-        api.gateway.push(roster(json!([{"u": MIRA, "c": KINO}])));
-        crate::app::testkit::eventually("the call", || {
+        api.gateway.push(roster(json!([
+            {"u": MIRA, "c": KINO, "s": true, "ls": 1}
+        ])));
+        crate::app::testkit::eventually("the Live", || {
             client.with_state(|s| !s.rail_calls(evening).is_empty())
         });
         h.step();
-        let appearing = pixel(&mut h);
-        assert_ne!(appearing, theme.c.muted, "not grown yet");
-        // `--lr-dur` is 180ms; a step is 1/60s.
+        let appearing = pixel(&mut h, sign);
+        assert_ne!(appearing, theme.c.live, "not grown yet");
+        // `motion::PANEL` is 180 ms; a step is 1/60 s.
         h.run_steps(15);
-        assert_eq!(pixel(&mut h), theme.c.muted, "grown in");
+        assert_eq!(pixel(&mut h, sign), theme.c.live, "grown in");
+
+        crate::screens::settings::prefs::update(&h.ctx, |p| {
+            p.motion = crate::screens::settings::prefs::Motion::Reduce;
+        });
+        let live = |client: &gelabber_client::Client, wanted: bool| {
+            client.with_state(|s| s.rail_calls(evening).is_empty() != wanted)
+        };
+        api.gateway.push(roster(json!([])));
+        crate::app::testkit::eventually("nobody", || live(&client, false));
+        h.step();
+        assert_ne!(pixel(&mut h, sign), theme.c.live);
+        api.gateway.push(roster(json!([
+            {"u": MIRA, "c": KINO, "s": true, "ls": 2}
+        ])));
+        crate::app::testkit::eventually("the next Live", || live(&client, true));
+        h.step();
+        assert_eq!(pixel(&mut h, sign), theme.c.live, "whole at once");
     }
 
     /// A focused tile's ring goes under its count, whose rail-coloured ring
@@ -2438,9 +2556,8 @@ mod tests {
     }
 
     /// A Live on a server out of view shows in the band at that edge in the
-    /// Live colour, before the mention there (GEL-173): the band lies
-    /// between the list and its foot, on no tile, and each button is
-    /// centred on the tiles.
+    /// Live colour, before the mention there (GEL-173): the band lies under
+    /// the list, on no tile, and each button is centred on the tiles.
     #[test]
     fn a_live_out_of_view_shows_in_the_band_before_the_mention() {
         const LIVE_BELOW: &str = "Live weiter unten";
@@ -2473,12 +2590,7 @@ mod tests {
         assert_eq!(mention.center().x, first.center().x);
         assert_eq!((live.height(), mention.height()), (18.0, 18.0));
         assert!((32.0..=44.0).contains(&mention.width()), "{mention:?}");
-        // Over the foot, 4px above its line.
-        let add = h
-            .query_by_role_and_label(Role::Button, "Server hinzufügen")
-            .expect("the foot")
-            .rect();
-        assert_eq!(mention.bottom() + 4.0 + 5.0 + 1.0 + 12.0, add.top());
+        assert_eq!(mention.bottom() + 4.0, 800.0, "at the rail's end");
 
         click_node(&mut h, "the Live's button", |h| {
             h.query_by_role_and_label(Role::Button, LIVE_BELOW)
@@ -2502,15 +2614,8 @@ mod tests {
             pill(h, BELOW).is_some()
         });
         wait_until_idle(&mut h);
-        // The foot's height under the list, which ends 18px over "+".
-        let add = |h: &Harness<'_>| {
-            h.query_by_role_and_label(Role::Button, "Server hinzufügen")
-                .expect("the foot")
-                .rect()
-        };
-        let foot = 800.0 - (add(&h).top() - 18.0);
-        // Room for 40px of list: less than a band and a row.
-        h.set_size(egui::vec2(1280.0, HEADER + 40.0 + foot));
+        // Room for 70px of list: a row, but no band beside it.
+        h.set_size(egui::vec2(1280.0, HEADER + 70.0));
         h.run_steps(2);
         let shown: Vec<bool> = (0..12)
             .map(|_| {
@@ -2519,11 +2624,8 @@ mod tests {
             })
             .collect();
         assert_eq!(shown, [false; 12], "{shown:?}");
-        assert_eq!(
-            add(&h).top() - 18.0 - HEADER,
-            40.0,
-            "the list keeps its room"
-        );
+        let first = tile_rect(&h, "Server 00").expect("the first tile");
+        assert_eq!(first.top(), HEADER + 16.0, "the list keeps its room");
 
         h.set_size(egui::vec2(1280.0, 800.0));
         wait_for(&mut h, "the pill again", |h| pill(h, BELOW).is_some());
@@ -2560,14 +2662,12 @@ mod tests {
             pill(h, ABOVE).is_some() && pill(h, LIVE_ABOVE).is_some()
         });
         wait_until_idle(&mut h);
-        let add = h
-            .query_by_role_and_label(Role::Button, "Server hinzufügen")
-            .expect("the foot")
-            .rect();
         let reached = tile_rect(&h, "Server 14").expect("the mentioned tile");
-        assert!(reached.bottom() + 18.0 <= add.top(), "{reached:?} {add:?}");
-        let last = tile_rect(&h, "Server 15").expect("the last tile");
-        assert_eq!(last.bottom() + 16.0 + 18.0, add.top(), "{last:?} {add:?}");
+        let upper = pill(&h, ABOVE).expect("the upper band").bottom();
+        assert!(
+            reached.top() > upper && reached.bottom() <= 800.0,
+            "{reached:?} {upper}"
+        );
     }
 
     /// The upper band takes its room from the list's top: when it comes as
@@ -2630,21 +2730,12 @@ mod tests {
         click_node(&mut h, "the lower pill", |h| {
             h.query_by_role_and_label(Role::Button, BELOW).map(id_of)
         });
-        // The list scrolls to its end: that mention is in view, and the first
+        // The list scrolls down: that mention is in view, and the first
         // server's is now above.
         wait_for(&mut h, "the pill at the upper edge", |h| {
             pill(h, ABOVE).is_some() && pill(h, BELOW).is_none()
         });
         crate::app::testkit::wait_until_idle(&mut h);
-        // The upper band that came with it did not push the list's end out
-        // of view: the last tile ends 16px over the list's lower edge, 18px
-        // over "Server hinzufügen".
-        let add = h
-            .query_by_role_and_label(Role::Button, "Server hinzufügen")
-            .expect("the foot")
-            .rect();
-        let last = tile_rect(&h, "Server 15").expect("the last tile");
-        assert_eq!(last.bottom() + 16.0 + 18.0, add.top(), "{last:?} {add:?}");
         let above = pill(&h, ABOVE).expect("pill");
         assert_eq!(above.top(), HEADER + 4.0, "4px under the list's upper edge");
         let reached = tile_rect(&h, "Server 14").expect("the mentioned tile");
@@ -2756,13 +2847,11 @@ mod tests {
         });
         let glide = places_after_click(&mut h, BELOW, ABOVE);
         assert!(glide.len() > 2, "a glide passes places between: {glide:?}");
-        let (top, end) = (glide[0], glide[glide.len() - 1]);
-
         crate::screens::settings::prefs::update(&h.ctx, |p| {
             p.motion = crate::screens::settings::prefs::Motion::Reduce;
         });
         let jump = places_after_click(&mut h, ABOVE, BELOW);
-        assert_eq!(jump, [end, top], "there in one step");
+        assert_eq!(jump.len(), 2, "there in one step: {jump:?}");
     }
 
     /// The rail as the stand-in keeps it: servers by their number, and
@@ -2901,13 +2990,24 @@ mod tests {
         let mut h = launcher(&api, "/d");
         wait_for(&mut h, "the servers", |h| numbers(h) == [0, 1, 2, 3]);
         wait_until_idle(&mut h);
-        // Into the gap over the last one.
-        let gap = tile_rect(&h, "Server 03").expect("tile").top() - 8.0;
+        // Into the gap over the last one: those between make room.
+        let top = |h: &Harness<'_>, n: usize| {
+            tile_rect(h, &format!("Server {n:02}")).expect("tile").top()
+        };
+        let (from, gap) = (top(&h, 1), top(&h, 3) - 8.0);
         let at = carry(&mut h, "Server 00", gap + 6.0);
-        let image = h.render().expect("render");
-        let line = image.get_pixel(at.x as u32 - 26, gap as u32).0;
-        let accent = crate::theme::Theme::dark().c.accent;
-        assert_eq!(line[..3], accent.to_array()[..3], "the line in the gap");
+        let moving = top(&h, 1);
+        assert!(
+            moving < from && moving > from - 60.0,
+            "on its way: {moving}"
+        );
+        h.run_steps(15);
+        assert_eq!(top(&h, 1), from - 60.0, "it made room");
+        assert_eq!(top(&h, 3), gap + 8.0, "the one behind stays");
+        // In the middle of that room, where a tile lay before.
+        let at = egui::pos2(at.x, gap - 30.0);
+        h.hover_at(at);
+        h.step();
         hold(&mut h, at, false);
         wait_for(&mut h, "the new order", |h| numbers(h) == [1, 2, 0, 3]);
         assert!(
@@ -2918,6 +3018,67 @@ mod tests {
         assert_eq!(numbers(&h), [1, 2, 0, 3]);
         assert_eq!(kept(&rail), "1 2 0 3");
         assert_eq!(h.state_mut().app().expect("app").nav().route().path(), "/d");
+    }
+
+    /// With reduced motion the others stand in their new places at once.
+    #[test]
+    fn the_tiles_make_room_at_once_with_reduced_motion() {
+        let _config = TempConfig::new("rail-drag-reduced");
+        let (api, _) = arranged_servers(4);
+        let mut h = launcher(&api, "/d");
+        wait_for(&mut h, "the servers", |h| numbers(h) == [0, 1, 2, 3]);
+        crate::app::testkit::wait_until_idle(&mut h);
+        crate::screens::settings::prefs::update(&h.ctx, |p| {
+            p.motion = crate::screens::settings::prefs::Motion::Reduce;
+        });
+        let from = tile_rect(&h, "Server 01").expect("tile").top();
+        let last = tile_rect(&h, "Server 03").expect("tile").top();
+        carry(&mut h, "Server 00", last - 2.0);
+        assert_eq!(tile_rect(&h, "Server 01").expect("tile").top(), from - 60.0);
+    }
+
+    /// In the smallest window two servers stand whole on the rail, over the
+    /// account, also under people who wrote, and a click opens them.
+    #[test]
+    fn two_servers_stay_in_reach_in_the_smallest_window() {
+        let _config = TempConfig::new("rail-smallest");
+        let api = FakeApi::start(true, |method, path, body| match (method, path) {
+            ("GET", "/dms") => {
+                let mut dm = json!({
+                    "id": JONAS_DM, "blocked": false,
+                    "last_message_at": "2026-09-01T10:00:00Z",
+                    "peer": {"id": JONAS, "username": "jonas", "display_name": "Jonas"}
+                });
+                dm["unread_count"] = json!(2);
+                Some(Reply::json(json!([dm])))
+            }
+            _ => sixteen_routes(method, path, body),
+        });
+        let mut h = launcher(&api, "/d");
+        h.set_size(egui::vec2(480.0, 360.0));
+        wait_for(&mut h, "the servers", |h| {
+            tile_rect(h, "Server 01").is_some()
+        });
+        crate::app::testkit::wait_until_idle(&mut h);
+        let account = h
+            .query_all_by_role(Role::Button)
+            .map(|n| n.rect())
+            .filter(|r| r.left() < 64.0 && r.bottom() > 300.0 && r.width() < 64.0)
+            .map(|r| r.top())
+            .fold(360.0, f32::min);
+        for name in ["Server 00", "Server 01"] {
+            let tile = tile_rect(&h, name).expect("tile");
+            assert!(
+                tile.top() >= HEADER && tile.bottom() <= account,
+                "{name}: {tile:?}"
+            );
+        }
+        click_node(&mut h, "the second tile", |h| {
+            h.query_all_by_role_and_label(Role::Link, "Server 01")
+                .find(|n| n.rect().left() < 64.0)
+                .map(id_of)
+        });
+        wait_for_path(&mut h, &format!("/s/{}", sixteen_id(1)));
     }
 
     /// Esc puts a carried tile back, and so does the gap beside its place.
@@ -3014,6 +3175,7 @@ mod tests {
             focused_label(h).as_deref() == Some("Server 02")
         });
         h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::F10);
+        crate::app::testkit::choose(&mut h, &["Mehr"]);
         wait_for(&mut h, "the menu", |h| {
             h.query_by_role_and_label(Role::MenuItem, "Nach unten")
                 .is_some()

@@ -4,6 +4,7 @@ import {
   conversationPath,
   isConversationPath,
   joinRequestsPath,
+  OWN_REQUESTS_PATH,
   isDmTopic,
   createNotificationDedupe,
   createNotificationPacing,
@@ -181,6 +182,8 @@ describe("message toast rules", () => {
     expect(previewText("", true)).toBe("Datei");
     expect(previewText("x".repeat(200), false).endsWith("…")).toBe(true);
     expect(previewText("x".repeat(200), false).length).toBeLessThanOrEqual(140);
+    const letters = "a".repeat(136);
+    expect(previewText(`${letters}😀 und mehr`, false)).toBe(`${letters}…`);
   });
 
   it("names a voice message by its length", () => {
@@ -230,6 +233,8 @@ describe("message toast rules", () => {
     const queue = joinRequestsPath("srv-1");
     expect(queue).toBe("/s/srv-1/settings#server-settings-beitrittsanfragen");
     expect(isConversationPath(queue)).toBe(true);
+    // So does a declined request, to the page of the own ones (GEL-813).
+    expect(isConversationPath(OWN_REQUESTS_PATH)).toBe(true);
     // The running app goes to the page and asks for the chat itself.
     expect(voiceChatTarget(voiceChat)).toEqual({
       page: "/s/srv-1/c/v-1",
@@ -259,6 +264,7 @@ describe("message toast rules", () => {
       "/s/srv-1/c/c-1#chat#chat",
       "/",
       "/settings",
+      "/join-requests/extra",
       "/s/srv-1",
       "/s/srv-1/settings",
       "/s/srv-1/settings#other",
@@ -285,13 +291,13 @@ describe("message toast rules", () => {
     // Blocked: only the steps of this device (the state line says
     // "Vom Browser blockiert", NotificationPermission.tsx).
     expect(notificationPermissionText("denied", browser)).toBe(
-      "Klicke auf das Symbol links neben der Adresse und erlaube Benachrichtigungen. Danach geht der Schalter wieder.",
+      "Erlaube Benachrichtigungen in den Website-Einstellungen.",
     );
     expect(
       notificationPermissionText("denied", { ...browser, mobile: true }),
-    ).toContain("Website-Einstellungen des Browsers");
+    ).toContain("App-Einstellungen");
     expect(notificationPermissionText("unsupported", browser)).toBe(
-      "Dieser Browser unterstützt hier keine Desktop-Benachrichtigungen.",
+      "Dieser Browser zeigt keine Benachrichtigungen.",
     );
     // Safari on iOS only has notifications in the Home Screen app.
     const iphone = { ...browser, ios: true };

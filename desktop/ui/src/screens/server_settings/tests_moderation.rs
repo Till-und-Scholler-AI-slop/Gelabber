@@ -10,9 +10,10 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 
+use super::testing::at;
 use crate::app::testkit::{
     FakeApi, HOME, LENA, MODERATION, Reply, STAMMGAESTE, click_last, click_node, click_role, id_of,
-    launcher, lena, wait_for, wait_for_label, wait_until_idle, workspace,
+    launcher, wait_for, wait_for_label, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 
@@ -24,6 +25,9 @@ const BEN: &str = "00000000-0000-4000-8000-000000000041";
 const JONAS: &str = "00000000-0000-4000-8000-000000000042";
 const KAI: &str = "00000000-0000-4000-8000-000000000043";
 const MIA: &str = "00000000-0000-4000-8000-000000000044";
+
+/// What a ban does not stop.
+const HINT: &str = "Gilt für das Konto, nicht für das Gerät.";
 
 /// How Lena stands on Wohnzimmer.
 #[derive(Clone, Copy)]
@@ -46,8 +50,7 @@ fn member(id: &str, name: &str, role: &str, roles: Value) -> Value {
 }
 
 /// Wohnzimmer with Jonas (Moderation), Kai and
-/// Mia. The bulk routes refuse Kai; the ban list holds Tom once `banned`
-/// has someone; two links are active.
+/// Mia. The bulk routes refuse Kai; the ban list holds Tom; two links are active.
 fn api(lena_is: Lena, sent: Sent) -> FakeApi {
     FakeApi::start(true, move |method, path, body| {
         let base = format!("/servers/{HOME}");
@@ -64,10 +67,6 @@ fn api(lena_is: Lena, sent: Sent) -> FakeApi {
             Lena::Moderator => ("member", BEN, json!(["moderate_members"])),
         };
         match (method, path) {
-            ("GET", "/auth/session") => Some(Reply::json(json!({
-                "user": lena(), "csrf_token": "csrf", "operator": false,
-                "server_version": env!("CARGO_PKG_VERSION")
-            }))),
             ("GET", "/servers") => {
                 let mut reply = workspace(method, path)?;
                 reply.body[0]["role"] = json!(role);
@@ -137,10 +136,8 @@ fn api(lena_is: Lena, sent: Sent) -> FakeApi {
 
 /// The settings at Mitglieder, once the rows are in.
 fn members_page(api: &FakeApi) -> Harness {
-    let mut harness = launcher(api, &format!("/s/{HOME}/settings"));
-    harness.set_size(egui::vec2(1600.0, 1400.0));
+    let mut harness = launcher(api, &at("mitglieder"));
     wait_for_label(&mut harness, "Aktionen für Mia");
-    click_role(&mut harness, Role::Link, "Mitglieder");
     wait_until_idle(&mut harness);
     harness
 }
@@ -265,30 +262,23 @@ fn the_owner_gives_the_members_selected_a_role_in_one_call() {
     });
 }
 
-/// The ban section says what a ban does not stop; while someone is banned
+/// "Gesperrt" says what a ban does not stop; while someone is banned
 /// the owner revokes every active link after asking, and is told how many.
 #[test]
-fn the_ban_section_explains_and_revokes_every_link() {
+fn the_bans_explain_and_revokes_every_link() {
     let _config = TempConfig::new("bans-revoke-all");
     let sent = Sent::default();
     let api = api(Lena::Owner, sent.clone());
-    let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
-    harness.set_size(egui::vec2(1600.0, 1400.0));
+    let mut harness = launcher(&api, &at("sperren"));
     wait_for_label(&mut harness, "Entsperren");
-    click_role(&mut harness, Role::Link, "Sperren");
-    wait_until_idle(&mut harness);
-    harness.get_by_label(
-        "Eine Sperre gilt für das Konto. Gelabber speichert dafür keine IP-Adressen oder \
-         Gerätedaten. Mit einem zweiten Konto kann jemand über einen noch gültigen \
-         Einladungslink wieder beitreten.",
-    );
+    harness.get_by_label(HINT);
     click_role(
         &mut harness,
         Role::Button,
         "Alle aktiven Einladungslinks widerrufen",
     );
     wait_for_label(&mut harness, "Alle aktiven Einladungslinks widerrufen?");
-    harness.get_by_label("Wer einen dieser Links hat, kann damit nicht mehr beitreten.");
+    harness.get_by_label("Mit diesen Links kann niemand mehr beitreten.");
     click_last(&mut harness, Role::Button, "Widerrufen");
     wait_for_label(&mut harness, "2 Einladungslinks widerrufen");
     for code in ["abc123", "xyz789"] {
@@ -302,9 +292,9 @@ fn the_ban_section_explains_and_revokes_every_link() {
 fn only_managers_revoke_the_links() {
     let _config = TempConfig::new("bans-revoke-moderator");
     let api = api(Lena::Moderator, Sent::default());
-    let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
+    let mut harness = launcher(&api, &at("sperren"));
     wait_for_label(&mut harness, "Entsperren");
-    harness.get_by_label_contains("Eine Sperre gilt für das Konto.");
+    harness.get_by_label(HINT);
     assert!(
         harness
             .query_by_label("Alle aktiven Einladungslinks widerrufen")

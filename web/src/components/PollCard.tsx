@@ -24,6 +24,7 @@ import {
 } from "../messages/polls.ts";
 import type { Message, MessageAuthor, Poll } from "../messages/types.ts";
 import { Avatar } from "./Avatar.tsx";
+import { latePicture } from "./latePicture.ts";
 import { confirmAction } from "./confirm.ts";
 import { CheckIcon } from "./Icons.tsx";
 import { LoadError } from "./LoadError.tsx";
@@ -67,23 +68,17 @@ export function PollCard({
   const most = Math.max(...poll.answers.map(({ votes }) => votes));
   const [shown, setShown] = useState<number | null>(null);
   const foot = [
-    poll.voters > 0
-      ? t("poll.voters", { count: poll.voters })
-      : ended
-        ? null
-        : t("poll.noVotes"),
     timeLeft(minutes),
+    poll.voters > 0 ? t("poll.voters", { count: poll.voters }) : null,
   ].filter(Boolean);
   return (
     <div className="lr-poll">
       <p id={questionId} className="lr-poll-question">
         {message.content}
       </p>
-      {ended ? null : (
-        <p className="lr-poll-note">
-          {t(poll.multiple ? "poll.chooseSeveral" : "poll.chooseOne")}
-        </p>
-      )}
+      {poll.multiple && !ended ? (
+        <p className="lr-poll-note">{t("poll.chooseSeveral")}</p>
+      ) : null}
       <ul className="lr-poll-answers" aria-labelledby={questionId}>
         {poll.answers.map(({ text, votes }, index) => {
           const chosen = mine.includes(index);
@@ -130,13 +125,14 @@ export function PollCard({
                   className="lr-poll-count"
                   aria-haspopup="dialog"
                   aria-label={`${count}, ${t("poll.votersTitle", { answer: text })}`}
+                  title={count}
                   onClick={() => setShown(index)}
                 >
-                  {count}
+                  {percent}
                 </button>
               ) : (
                 <span className="lr-poll-count" aria-hidden="true">
-                  {count}
+                  {percent}
                 </span>
               )}
             </li>
@@ -144,7 +140,7 @@ export function PollCard({
         })}
       </ul>
       <div className="lr-poll-foot">
-        <span>{foot.join(" · ")}</span>
+        <span>{foot.join(", ")}</span>
         {canEnd && !readOnly && !ended ? (
           <EndButton
             onEnd={() => endPoll(client, message.channel_id, message.id)}
@@ -250,8 +246,7 @@ function PollVoters({ message, answer }: { message: Message; answer: number }) {
       />
       {folded.length > 0 && !unfolded ? (
         <p className="lr-poll-blocked">
-          <span>{t("poll.votersBlocked", { count: folded.length })}</span>
-          {" · "}
+          <span>{t("poll.votersBlocked", { count: folded.length })}</span>{" "}
           <button
             type="button"
             className="lr-blocked-fold__show"
@@ -269,13 +264,14 @@ function VoterList({ voters }: { voters: MessageAuthor[] }) {
   const shown = useShownPerson();
   return (
     <ul className="lr-poll-voters">
-      {voters.map((voter) => (
+      {voters.map((voter, index) => (
         <li key={voter.id}>
           <Avatar
             id={voter.id}
             name={voter.name}
             url={shown(voter).avatarUrl}
             decorative
+            lazy={latePicture(index)}
           />
           <span>{personName(voter)}</span>
         </li>

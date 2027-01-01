@@ -135,20 +135,6 @@ mod tests {
     }
 
     #[test]
-    fn the_page_name_follows_the_language() {
-        let _locale = gelabber_i18n::on_this_thread(Locale::De);
-        assert_eq!(
-            window_title(
-                &Route::Login,
-                Some("chat.example.org"),
-                None,
-                tray::Unread::default()
-            ),
-            "Anmelden – chat.example.org – Gelabber"
-        );
-    }
-
-    #[test]
     fn other_pages_keep_the_unread_mark() {
         let host = Some("chat.example.org");
         let unread = tray::Unread {

@@ -8,7 +8,7 @@
 //! "server_avatar_url": …}}`, and so does any other change of what a member
 //! shows in the server (GEL-94).
 
-use crate::common;
+use crate::common::{self, invite as invite_code, list_in_directory as list_with, registered};
 
 use axum::http::{Method, StatusCode};
 use gelabber_api::AppState;
@@ -19,8 +19,6 @@ use uuid::Uuid;
 use common::Client;
 use common::ws::{self, Ws, until};
 
-const PASSWORD: &str = "correct horse";
-
 /// A served state with the directory on, as joins through it need.
 async fn serve(pool: PgPool) -> (std::net::SocketAddr, AppState) {
     let mut state = common::ws_state(pool);
@@ -28,60 +26,9 @@ async fn serve(pool: PgPool) -> (std::net::SocketAddr, AppState) {
     (common::serve_ws_state(state.clone()).await, state)
 }
 
-async fn registered(state: &AppState, email: &str, name: &str) -> Client {
-    let mut client = Client::with_state(state.clone());
-    client.bootstrap().await;
-    let res = client.register(email, PASSWORD, name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
-
 async fn create_server(client: &mut Client) -> Uuid {
-    let res = client
-        .send(
-            Method::POST,
-            "/api/servers",
-            Some(json!({ "name": "Keller" })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    res.body["id"].as_str().unwrap().parse().unwrap()
-}
-
-async fn me_id(client: &mut Client) -> String {
-    client.send(Method::GET, "/api/me", None).await.body["id"]
-        .as_str()
-        .unwrap()
-        .to_owned()
-}
-
-async fn invite_code(owner: &mut Client, server: Uuid) -> String {
-    let invite = owner
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    assert_eq!(invite.status, StatusCode::CREATED, "{}", invite.body);
-    invite.body["code"].as_str().unwrap().to_owned()
-}
-
-async fn list_with(owner: &mut Client, server: Uuid, join_mode: &str) {
-    let res = owner
-        .send(
-            Method::PUT,
-            &format!("/api/servers/{server}/listing"),
-            Some(json!({
-                "listed": true,
-                "description": "Kommt vorbei.",
-                "language": "de",
-                "topic": "other",
-                "join_mode": join_mode,
-            })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let res = common::create_server(client, "Keller").await;
+    res["id"].as_str().unwrap().parse().unwrap()
 }
 
 /// The owner's socket, subscribed to the server's topic.
@@ -112,7 +59,7 @@ fn assert_joined(event: &Value, server: Uuid, user: &str, name: &str) {
     assert!(member["joined_at"].is_string(), "{event}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_invite_join_reaches_the_members_once(pool: PgPool) {
     let (addr, state) = serve(pool).await;
     let mut ada = registered(&state, "ada@example.com", "Ada").await;
@@ -121,11 +68,8 @@ async fn an_invite_join_reaches_the_members_once(pool: PgPool) {
     let code = invite_code(&mut ada, server).await;
     let mut ws = watch(addr, &ada, server).await;
 
-    let res = bob
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    let bob_id = me_id(&mut bob).await;
+    common::join_by_code(&mut bob, &code).await;
+    let bob_id = bob.user_id().to_owned();
     let event = next_server_event(&mut ws).await;
     assert_joined(&event, server, &bob_id, "Bob");
     // The same row the detail lists.
@@ -142,10 +86,7 @@ async fn an_invite_join_reaches_the_members_once(pool: PgPool) {
     assert_eq!(event["d"]["member"], listed);
 
     // Following the link again as a member is no second join.
-    let res = bob
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    common::join_by_code(&mut bob, &code).await;
     let res = ada
         .send(
             Method::POST,
@@ -158,7 +99,7 @@ async fn an_invite_join_reaches_the_members_once(pool: PgPool) {
     assert_eq!(next["d"]["k"], "a", "no second join event: {next}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_open_listing_join_reaches_the_members(pool: PgPool) {
     let (addr, state) = serve(pool).await;
     let mut ada = registered(&state, "ada@example.com", "Ada").await;
@@ -175,12 +116,12 @@ async fn an_open_listing_join_reaches_the_members(pool: PgPool) {
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    let lena_id = me_id(&mut lena).await;
+    let lena_id = lena.user_id().to_owned();
     let event = next_server_event(&mut ws).await;
     assert_joined(&event, server, &lena_id, "Lena");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_accepted_request_reaches_the_members(pool: PgPool) {
     let (addr, state) = serve(pool).await;
     let mut ada = registered(&state, "ada@example.com", "Ada").await;
@@ -195,7 +136,7 @@ async fn an_accepted_request_reaches_the_members(pool: PgPool) {
         )
         .await;
     assert!(res.status.is_success(), "{}", res.body);
-    let tom_id = me_id(&mut tom).await;
+    let tom_id = tom.user_id().to_owned();
     let mut ws = watch(addr, &ada, server).await;
 
     let res = ada
@@ -210,18 +151,15 @@ async fn an_accepted_request_reaches_the_members(pool: PgPool) {
     assert_joined(&event, server, &tom_id, "Tom");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_leave_reaches_the_members_once_and_is_no_removal(pool: PgPool) {
     let (addr, state) = serve(pool).await;
     let mut ada = registered(&state, "ada@example.com", "Ada").await;
     let mut bob = registered(&state, "bob@example.com", "Bob").await;
     let server = create_server(&mut ada).await;
     let code = invite_code(&mut ada, server).await;
-    let res = bob
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    let bob_id = me_id(&mut bob).await;
+    common::join_by_code(&mut bob, &code).await;
+    let bob_id = bob.user_id().to_owned();
     let mut ws = watch(addr, &ada, server).await;
 
     let res = bob
@@ -266,7 +204,7 @@ async fn a_leave_reaches_the_members_once_and_is_no_removal(pool: PgPool) {
 
 /// GEL-113: a rejoin keeps a timeout, and every member gets the join event,
 /// so the event's row names none.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_rejoin_event_names_no_timeout(pool: PgPool) {
     let (addr, state) = serve(pool).await;
     let mut ada = registered(&state, "ada@example.com", "Ada").await;
@@ -275,12 +213,9 @@ async fn a_rejoin_event_names_no_timeout(pool: PgPool) {
     let server = create_server(&mut ada).await;
     let code = invite_code(&mut ada, server).await;
     for client in [&mut bob, &mut cara] {
-        let res = client
-            .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-            .await;
-        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+        common::join_by_code(client, &code).await;
     }
-    let bob_id = me_id(&mut bob).await;
+    let bob_id = bob.user_id().to_owned();
     let res = ada
         .send(
             Method::PUT,
@@ -295,10 +230,7 @@ async fn a_rejoin_event_names_no_timeout(pool: PgPool) {
     assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
     let mut ws = watch(addr, &cara, server).await;
 
-    let res = bob
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    common::join_by_code(&mut bob, &code).await;
     let event = next_server_event(&mut ws).await;
     assert_joined(&event, server, &bob_id, "Bob");
     assert_eq!(
@@ -311,18 +243,15 @@ async fn a_rejoin_event_names_no_timeout(pool: PgPool) {
 /// GEL-91: the members see a nickname set, and one a moderator reset, as
 /// the member event with the profile and the nickname; setting the one the
 /// member has sends nothing.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_nickname_change_reaches_the_members(pool: PgPool) {
     let (addr, state) = serve(pool).await;
     let mut ada = registered(&state, "ada@example.com", "Ada").await;
     let mut bob = registered(&state, "bob@example.com", "Bob").await;
     let server = create_server(&mut ada).await;
     let code = invite_code(&mut ada, server).await;
-    let res = bob
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    let bob_id = me_id(&mut bob).await;
+    common::join_by_code(&mut bob, &code).await;
+    let bob_id = bob.user_id().to_owned();
     let mut ws = watch(addr, &ada, server).await;
     let set = |nickname: &'static str| {
         (
@@ -364,17 +293,14 @@ async fn a_nickname_change_reaches_the_members(pool: PgPool) {
 /// GEL-94: the members hear of every change of what a member shows in the
 /// server: the event carries the picture, and what only the card shows is
 /// read again with it. A change that changes nothing sends nothing.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_server_profile_change_reaches_the_members(pool: PgPool) {
     let (addr, state) = serve(pool).await;
     let mut ada = registered(&state, "ada@example.com", "Ada").await;
     let mut bob = registered(&state, "bob@example.com", "Bob").await;
     let server = create_server(&mut ada).await;
     let code = invite_code(&mut ada, server).await;
-    let res = bob
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    common::join_by_code(&mut bob, &code).await;
     let mut ws = watch(addr, &ada, server).await;
     let own = format!("/api/servers/{server}/members/me");
 

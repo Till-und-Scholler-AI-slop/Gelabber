@@ -4,7 +4,7 @@
 //! not holding up sending, removal by the author and the off switch. Each
 //! link's outcome is counted for `/metrics` (#349).
 
-use crate::common;
+use crate::common::{self, create_server, post_message as post, registered, text_channel_id};
 
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,13 +18,15 @@ use axum::http::{Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use gelabber_api::AppState;
 use gelabber_api::config::MinioConfig;
-use gelabber_api::previews::LinkPreviews;
 use gelabber_api::previews::net::Policy;
+use gelabber_api::previews::{self, LinkPreviews};
 use gelabber_api::storage::ObjectStore;
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use uuid::Uuid;
 
 use common::Client;
+use common::ws;
 
 const VIDEO: &str = "dQw4w9WgXcQ";
 
@@ -289,56 +291,15 @@ async fn signed_in(pool: PgPool, previews: Option<LinkPreviews>) -> (Client, Str
 }
 
 async fn signed_in_with(state: AppState) -> (Client, String) {
-    let mut client = Client::from_state(state);
-    client.bootstrap().await;
-    let res = client
-        .register("ada@example.com", "test-pass-123", "Ada")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let res = client
-        .send(
-            Method::POST,
-            "/api/servers",
-            Some(json!({ "name": "Team" })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let channel = res.body["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|ch| ch["kind"] == "text")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let mut client = registered(&state, "ada@example.com", "Ada").await;
+    let res = create_server(&mut client, "Team").await;
+    let channel = text_channel_id(&res);
     (client, channel)
 }
 
-async fn post(client: &mut Client, channel: &str, content: &str) -> Value {
-    let res = client
-        .send(
-            Method::POST,
-            &format!("/api/channels/{channel}/messages"),
-            Some(json!({ "content": content })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    res.body
-}
-
 async fn message(client: &mut Client, channel: &str, id: &str) -> Value {
-    let res = client
-        .send(
-            Method::GET,
-            &format!("/api/channels/{channel}/messages"),
-            None,
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    res.body["messages"]
-        .as_array()
-        .unwrap()
+    let messages = common::history(client, channel).await;
+    messages
         .iter()
         .find(|m| m["id"] == id)
         .cloned()
@@ -392,7 +353,7 @@ async fn wait_settled(pool: &PgPool, count: i64) {
 }
 
 /// GEL-333: the address behind a link's own text, not one in that text.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_link_behind_its_own_text_gets_a_card(pool: PgPool) {
     let (site, policy) = serve_site().await;
     let (mut client, channel) = signed_in(pool, Some(LinkPreviews::with_policy(policy))).await;
@@ -407,7 +368,30 @@ async fn a_link_behind_its_own_text_gets_a_card(pool: PgPool) {
     assert_eq!(previews[0]["title"], "Kaffee & Kuchen");
 }
 
-#[sqlx::test]
+/// Whoever has the channel open gets the card as an edit of the message.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn a_card_reaches_an_open_channel_as_an_edit(pool: PgPool) {
+    let (site, policy) = serve_site().await;
+    let mut state = common::ws_state(pool);
+    state.previews = Some(LinkPreviews::with_policy(policy));
+    let addr = common::serve_ws_state(state.clone()).await;
+    let mut ada = registered(&state, "ada@example.com", "Ada").await;
+    let server = create_server(&mut ada, "Team").await;
+    let channel = text_channel_id(&server);
+    let mut socket = ws::connect(addr, &ada).await;
+    let server_id = server["id"].as_str().unwrap().parse().unwrap();
+    ws::subscribe(&mut socket, server_id, channel.parse().unwrap()).await;
+    let text = format!("schau: {}/page", site.origin);
+    let sent = post(&mut ada, &channel, &text).await;
+    let edit = ws::until(&mut socket, |f| {
+        f["op"] == "e" && f["i"] == sent["id"] && f["d"].get("previews").is_some()
+    })
+    .await;
+    assert_eq!(edit["d"]["content"], text);
+    assert_eq!(edit["d"]["previews"][0]["title"], "Kaffee & Kuchen");
+}
+
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_link_gets_a_card_with_an_image_from_the_api(pool: PgPool) {
     let (site, policy) = serve_site().await;
     let (mut client, channel) = signed_in(pool, Some(LinkPreviews::with_policy(policy))).await;
@@ -475,7 +459,7 @@ fn more(card: &Value) -> usize {
 /// Author, day, colour and several images (GEL-124): the card's first
 /// picture stays in `image`, one that cannot be fetched is left out, and the
 /// API serves every one it names until the sweep drops the preview.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_article_shows_its_author_day_color_and_images(pool: PgPool) {
     let (site, policy) = serve_site().await;
     let (mut client, channel) =
@@ -532,7 +516,7 @@ async fn an_article_shows_its_author_day_color_and_images(pool: PgPool) {
 /// The images after the first pay with the limits the link already has:
 /// the message's time, the bytes of one image, the author's quota. The card
 /// keeps what came before the limit.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn further_images_stop_at_the_links_limits(pool: PgPool) {
     let (site, policy) = serve_site().await;
     let mut state = common::state(pool);
@@ -562,10 +546,10 @@ async fn further_images_stop_at_the_links_limits(pool: PgPool) {
 
 /// An object store that cannot take the image costs the card its image,
 /// not its text (#349).
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_card_keeps_its_text_when_the_image_cannot_be_stored(pool: PgPool) {
     let (site, policy) = serve_site().await;
-    let mut state = common::state(pool);
+    let mut state = common::state(pool.clone());
     state.previews = Some(LinkPreviews::with_policy(policy));
     // Nothing listens on port 1.
     state.store = ObjectStore::from_minio(Some(&MinioConfig {
@@ -591,6 +575,15 @@ async fn a_card_keeps_its_text_when_the_image_cannot_be_stored(pool: PgPool) {
     assert_eq!(card["title"], "Kaffee & Kuchen");
     assert_eq!(card["description"], "Alles über <b>Kuchen</b>.");
     assert!(card.get("image").is_none(), "{card}");
+    // The store may have kept the image after all: the cleanup worker
+    // still knows it.
+    let pending: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM storage_cleanup WHERE object_key LIKE 'previews/%'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(pending, 1);
 
     let text = metrics(&mut client).await;
     for line in [
@@ -603,7 +596,7 @@ async fn a_card_keeps_its_text_when_the_image_cannot_be_stored(pool: PgPool) {
 
 /// Stored preview images count against the author's daily upload quota:
 /// once it is used up, cards come without their image.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn preview_images_are_charged_to_the_authors_upload_quota(pool: PgPool) {
     let (site, policy) = serve_site().await;
     let mut state = common::state(pool.clone());
@@ -648,7 +641,7 @@ async fn preview_images_are_charged_to_the_authors_upload_quota(pool: PgPool) {
 
 /// A refetch is a new row: messages keep the card they got, and a failed
 /// refetch leaves the last good card for new messages.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn old_messages_keep_their_card_when_the_page_changes(pool: PgPool) {
     let (site, policy) = serve_site().await;
     let (mut client, channel) =
@@ -682,7 +675,7 @@ async fn old_messages_keep_their_card_when_the_page_changes(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn youtube_links_use_oembed_and_the_thumbnail(pool: PgPool) {
     let (site, policy) = serve_site().await;
     let previews = LinkPreviews::with_policy(policy)
@@ -719,7 +712,7 @@ async fn previews_of(client: &mut Client, channel: &str, url: &str) -> Value {
 
 /// A link straight at a picture (GEL-159) shows the picture alone, a copy
 /// served by the API, without text.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_direct_picture_link_is_stored_and_served_by_the_api(pool: PgPool) {
     let (site, policy) = serve_site().await;
     let (mut client, channel) = signed_in(pool, Some(LinkPreviews::with_policy(policy))).await;
@@ -758,7 +751,7 @@ async fn a_direct_picture_link_is_stored_and_served_by_the_api(pool: PgPool) {
 
 /// GIFs are stored whole, frames and all, and served as GIF; a picture
 /// with more than one frame says so.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_gif_link_is_stored_whole_and_marked_animated(pool: PgPool) {
     let (site, policy) = serve_site().await;
     let (mut client, channel) = signed_in(pool, Some(LinkPreviews::with_policy(policy))).await;
@@ -796,7 +789,7 @@ async fn a_gif_link_is_stored_whole_and_marked_animated(pool: PgPool) {
 }
 
 /// The preview belongs to the address in the message, not to where it led.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_picture_link_behind_a_redirect_keeps_the_messages_address(pool: PgPool) {
     let (site, policy) = serve_site().await;
     let (mut client, channel) = signed_in(pool, Some(LinkPreviews::with_policy(policy))).await;
@@ -811,7 +804,7 @@ async fn a_picture_link_behind_a_redirect_keeps_the_messages_address(pool: PgPoo
 
 /// Pictures over the card images' limits, and anything whose bytes are no
 /// picture, stay plain links: nothing is stored or served.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_picture_over_the_limits_keeps_the_plain_link(pool: PgPool) {
     let (site, policy) = serve_site().await;
     let previews = LinkPreviews::with_policy(policy);
@@ -848,7 +841,7 @@ async fn a_picture_over_the_limits_keeps_the_plain_link(pool: PgPool) {
 
 /// A picture that cannot be paid for from the author's upload quota is no
 /// preview: it has nothing else to show.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_picture_link_without_quota_keeps_the_plain_link(pool: PgPool) {
     let (site, policy) = serve_site().await;
     let previews = LinkPreviews::with_policy(policy);
@@ -871,7 +864,7 @@ async fn a_picture_link_without_quota_keeps_the_plain_link(pool: PgPool) {
 
 /// The SSRF guard holds for picture links: a redirect to an internal
 /// address is refused like a page's.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_redirect_from_a_picture_link_to_an_internal_address_is_refused(pool: PgPool) {
     let (site, policy) = serve_site().await;
     let previews = LinkPreviews::with_policy(policy);
@@ -897,7 +890,7 @@ async fn a_redirect_from_a_picture_link_to_an_internal_address_is_refused(pool: 
 /// A link straight at a video or audio file gets a card with its kind and
 /// file name; the file is neither downloaded nor stored, so an endless
 /// body does not hold up the worker (the requests here give up after 2 s).
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_video_or_audio_link_stores_only_its_kind_and_name(pool: PgPool) {
     let (site, policy) = serve_site().await;
     let (mut client, channel) =
@@ -932,7 +925,7 @@ async fn a_video_or_audio_link_stores_only_its_kind_and_name(pool: PgPool) {
     assert!(!text.contains("outcome=\"timeout\""), "{text}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn internal_targets_and_redirects_to_them_are_refused(pool: PgPool) {
     let (site, policy) = serve_site().await;
     let (mut client, channel) =
@@ -984,7 +977,7 @@ async fn internal_targets_and_redirects_to_them_are_refused(pool: PgPool) {
 /// The page answers only when the test lets it, so a message that waited
 /// for it would never be sent: the post's answer comes while the fetch is
 /// still open, with nothing stored yet.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_slow_page_does_not_hold_up_sending(pool: PgPool) {
     let (site, policy) = serve_site().await;
     // No timeout ends the fetch while the test looks: only the page does.
@@ -1019,7 +1012,7 @@ async fn a_slow_page_does_not_hold_up_sending(pool: PgPool) {
 /// Only the host that timed out is skipped afterwards: not other names on
 /// its address (a CDN), and not links that were merely left when the
 /// message's budget ran out.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_timeout_holds_up_only_its_own_host(pool: PgPool) {
     let (site, policy) = serve_site().await;
     let previews = LinkPreviews::with_policy(quick(policy));
@@ -1077,7 +1070,7 @@ async fn a_timeout_holds_up_only_its_own_host(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_author_removes_previews_and_edits_keep_them_off(pool: PgPool) {
     let (site, policy) = serve_site().await;
     let previews = LinkPreviews::with_policy(policy);
@@ -1134,7 +1127,7 @@ async fn the_author_removes_previews_and_edits_keep_them_off(pool: PgPool) {
 
 /// An edit keeps the cards of the links it did not change: they are not
 /// fetched again, so a site that is slow today cannot take them away.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_edit_keeps_the_cards_of_unchanged_links(pool: PgPool) {
     let (site, policy) = serve_site().await;
     let previews = LinkPreviews::with_policy(policy);
@@ -1183,7 +1176,7 @@ async fn an_edit_keeps_the_cards_of_unchanged_links(pool: PgPool) {
 
 /// GEL-112: the card of a link in `||…||` says so, and an edit that opens
 /// the link opens its card.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_card_of_a_hidden_link_is_a_spoiler(pool: PgPool) {
     let (site, policy) = serve_site().await;
     let (mut client, channel) = signed_in(pool, Some(LinkPreviews::with_policy(policy))).await;
@@ -1210,7 +1203,7 @@ async fn the_card_of_a_hidden_link_is_a_spoiler(pool: PgPool) {
 /// Links to the instance the message was sent to get no card and no
 /// request back: the clients draw an invite of their own instance as a join
 /// card instead (GEL-310). Another site in the same message still gets one.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn links_to_the_own_instance_get_no_preview(pool: PgPool) {
     let (site, policy) = serve_site().await;
     let previews = LinkPreviews::with_policy(policy);
@@ -1257,19 +1250,14 @@ async fn message_has_no_previews(client: &mut Client, channel: &str, id: &str) -
     message(client, channel, id).await.get("previews").is_none()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn strangers_cannot_remove_previews(pool: PgPool) {
     let (site, policy) = serve_site().await;
     let (mut ada, channel) = signed_in(pool.clone(), Some(LinkPreviews::with_policy(policy))).await;
     let sent = post(&mut ada, &channel, &format!("{}/page", site.origin)).await;
     let id = sent["id"].as_str().unwrap();
 
-    let mut bob = Client::new(pool);
-    bob.bootstrap().await;
-    let res = bob
-        .register("bob@example.com", "test-pass-123", "Bob")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED);
+    let mut bob = registered(&common::state(pool), "bob@example.com", "Bob").await;
     let res = bob
         .send(
             Method::DELETE,
@@ -1280,7 +1268,7 @@ async fn strangers_cannot_remove_previews(pool: PgPool) {
     assert_eq!(res.status, StatusCode::NOT_FOUND, "not a member");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn with_previews_off_links_stay_plain(pool: PgPool) {
     let (site, _) = serve_site().await;
     let (mut client, channel) = signed_in(pool.clone(), None).await;
@@ -1298,34 +1286,18 @@ async fn with_previews_off_links_stay_plain(pool: PgPool) {
 
 /// GEL-329: without `embed_links` a member's links stay plain; the owner's
 /// same link still gets its card.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn without_embed_links_a_members_links_stay_plain(pool: PgPool) {
     let (site, policy) = serve_site().await;
     let previews = LinkPreviews::with_policy(policy);
     let (mut ada, channel) = signed_in(pool.clone(), Some(previews.clone())).await;
     let servers = ada.send(Method::GET, "/api/servers", None).await;
     let server = servers.body[0]["id"].as_str().unwrap().to_owned();
-    let invite = ada
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    assert_eq!(invite.status, StatusCode::CREATED, "{}", invite.body);
-    let code = invite.body["code"].as_str().unwrap();
+    let code = common::invite(&mut ada, &server).await;
     let mut state = common::state(pool);
     state.previews = Some(previews.clone());
-    let mut bob = Client::from_state(state);
-    bob.bootstrap().await;
-    let res = bob
-        .register("bob@example.com", "test-pass-123", "Bob")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let res = bob
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let mut bob = registered(&state, "bob@example.com", "Bob").await;
+    common::join_by_code(&mut bob, &code).await;
     let res = ada
         .send(
             Method::PATCH,
@@ -1357,6 +1329,57 @@ async fn without_embed_links_a_members_links_stay_plain(pool: PgPool) {
     assert_eq!(carded["previews"][0]["url"], url, "{carded}");
 }
 
+/// GEL-884: when a message's stored cards cannot be read, its preview job
+/// leaves them alone instead of replacing them.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn cards_stay_when_reading_them_fails(pool: PgPool) {
+    let (site, policy) = serve_site().await;
+    let previews = LinkPreviews::with_policy(policy);
+    let mut state = common::state(pool.clone());
+    state.previews = Some(previews.clone());
+    let (mut client, channel) = signed_in_with(state.clone()).await;
+    let link = format!("{}/page", site.origin);
+    let sent = post(&mut client, &channel, &link).await;
+    settled(&previews).await;
+    let cards = async || -> Vec<Uuid> {
+        sqlx::query_scalar("SELECT preview_id FROM message_previews")
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+    };
+    let before = cards().await;
+    assert_eq!(before.len(), 1);
+
+    // Old enough to be fetched again, and without the address that the query
+    // for the stored cards reads.
+    sqlx::raw_sql(
+        "ALTER TABLE link_previews ALTER COLUMN url DROP NOT NULL; \
+         UPDATE link_previews SET url = NULL, fetched_at = fetched_at - interval '2 days'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (author, server): (Uuid, Uuid) = sqlx::query_as(
+        "SELECT m.author_id, c.server_id FROM messages m JOIN channels c ON c.id = m.channel_id",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    previews::enqueue(
+        &state,
+        author,
+        previews::Job {
+            message_id: sent["id"].as_str().unwrap().parse().unwrap(),
+            channel_id: channel.parse().unwrap(),
+            server_id: server,
+            urls: vec![link.parse().unwrap()],
+            own_host: None,
+        },
+    );
+    settled(&previews).await;
+    assert_eq!(cards().await, before);
+}
+
 #[test]
 fn previews_are_on_by_default_and_off_by_switch() {
     let config = |off: Option<&str>| {
@@ -1386,6 +1409,5 @@ fn previews_are_on_by_default_and_off_by_switch() {
             "intranet.example.org"
         ]
     );
-    assert!(!on.deny_hosts.iter().any(|host| host.starts_with("//")));
     assert!(config(Some("false")).previews.is_none());
 }

@@ -6,70 +6,18 @@
 //!   cargo test -p gelabber-call --features media --test live -- --ignored --nocapture
 #![cfg(feature = "media")]
 
-use std::io::{BufRead, BufReader};
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gelabber_call::{Call, CallStatus, LiveSource, MicTestUse, VideoKey};
+use gelabber_call::{Call, CallStatus, MicTestUse, VideoKey};
 use gelabber_client::{Client, GatewayEvent, GatewayStatus, ServerFrame, SigKind, TrackKind};
+use gelabber_testing::{People, parity_dir};
 use parking_lot::Mutex;
 use serde_json::Value;
 use uuid::Uuid;
 
 /// The `sig` frames about Lena that her observer saw.
 type Seen = Arc<Mutex<Vec<(SigKind, Option<TrackKind>)>>>;
-
-/// This tree's web/scripts/parity, where the seed writes its fixture.
-fn parity_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/scripts/parity")
-}
-
-/// The folder of the call.mjs that drives the web client the stack serves:
-/// GELABBER_PARITY_CALL_DIR for the previous minor's release, whose own
-/// call.mjs knows its client (desktop/live-stack.sh), else this tree's.
-fn call_dir() -> PathBuf {
-    std::env::var_os("GELABBER_PARITY_CALL_DIR").map_or_else(parity_dir, PathBuf::from)
-}
-
-/// call.mjs, ended with SIGTERM so the browsers leave cleanly.
-struct People(std::process::Child);
-
-impl People {
-    fn start(spec: &[&str]) -> Self {
-        let mut child = std::process::Command::new("node")
-            .current_dir(call_dir().join("../.."))
-            .arg(call_dir().join("call.mjs"))
-            .env("GELABBER_PARITY_FIXTURE", parity_dir().join("fixture.json"))
-            .args(spec)
-            .stdout(std::process::Stdio::piped())
-            .spawn()
-            .expect("node call.mjs");
-        let out = child.stdout.take().expect("stdout");
-        let mut lines = BufReader::new(out).lines();
-        loop {
-            // call.mjs ending first means someone did not get into the call.
-            let line = lines
-                .next()
-                .expect("call.mjs ended before everyone was in the call")
-                .expect("call.mjs output");
-            eprintln!("call.mjs: {line}");
-            if line.contains("in the call") {
-                break;
-            }
-        }
-        Self(child)
-    }
-}
-
-impl Drop for People {
-    fn drop(&mut self) {
-        let _ = std::process::Command::new("kill")
-            .arg(self.0.id().to_string())
-            .status();
-        let _ = self.0.wait();
-    }
-}
 
 fn wait(what: &str, limit: Duration, mut done: impl FnMut() -> bool) {
     let start = Instant::now();
@@ -287,7 +235,7 @@ fn lena_joins_sofa_with_jonas_and_mira() {
     wait("Lena sees Tom", Duration::from_secs(10), || {
         call.with_state(|s| s.participants.iter().any(|p| p.user == tom))
     });
-    call.start_live(LiveSource::Screen { with_audio: true });
+    call.start_live(true);
     wait("own Live preview", Duration::from_secs(10), || {
         call.frame(VideoKey::live(lena))
             .is_some_and(|f| f.serial > 5)
@@ -374,7 +322,7 @@ fn lena_joins_sofa_with_jonas_and_mira() {
         Duration::from_secs(10),
         || lena_at_tom() == Some((false, false)) && tom_call.frame(VideoKey::live(lena)).is_none(),
     );
-    call.start_live(LiveSource::Screen { with_audio: true });
+    call.start_live(true);
     wait(
         "Lena's next Live asks Tom again",
         Duration::from_secs(10),

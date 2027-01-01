@@ -264,6 +264,18 @@ impl NativeConsumer {
             .run(|c| async move { c.set_priority(priority).await })
             .await
     }
+    /// The highest layer mediasoup forwards; one the source lacks is its top.
+    pub async fn prefer_layer(&self, spatial_layer: u8) -> Result<(), SfuError> {
+        self.resource
+            .run(|c| async move {
+                c.set_preferred_layers(ConsumerLayers {
+                    spatial_layer,
+                    temporal_layer: None,
+                })
+                .await
+            })
+            .await
+    }
     pub async fn confirm_closed(&self) {
         self.resource.close();
         let (id, transport, lost) = (self.id, &self.transport, &self.worker_lost);

@@ -1,4 +1,4 @@
-//! "Hierher holen" (GEL-304) in the running app against the stand-in API:
+//! "Hierher wechseln" (GEL-304) in the running app against the stand-in API:
 //! a join while the account sits in a call on another device asks first.
 
 use egui::accesskit::Role;
@@ -13,11 +13,11 @@ use crate::platform::paths::testing::TempConfig;
 
 /// The voice channel "Wohnzimmer" of the stand-in's server.
 const LOUNGE: &str = "00000000-0000-4000-8000-0000000000c2";
-const QUESTION: &str = "Du bist auf einem anderen Gerät im Sprachkanal Wohnzimmer.";
+const QUESTION: &str = "Anruf auf einem anderen Gerät: Wohnzimmer";
 
 /// Alone, "Beitreten" joins at once. With Lena's other device in the
 /// channel it asks: "Abbrechen" joins nowhere, "Zusätzlich beitreten"
-/// joins beside it, "Hierher holen" joins and takes the call over.
+/// joins beside it, "Hierher wechseln" joins and takes the call over.
 #[test]
 fn a_join_while_the_call_runs_on_another_device_asks_first() {
     let _config = TempConfig::new("voice-move-here");
@@ -60,7 +60,7 @@ fn a_join_while_the_call_runs_on_another_device_asks_first() {
     assert!(!call.last_join_moved_here());
 
     join(&mut h);
-    answer(&mut h, "Hierher holen");
+    answer(&mut h, "Hierher wechseln");
     assert_eq!(call.join_attempts(), 3);
     assert!(call.last_join_moved_here());
     assert_eq!(

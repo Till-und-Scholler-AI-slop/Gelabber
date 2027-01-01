@@ -202,6 +202,25 @@ Each voice channel has a chat of its own: the message pane of a text channel (ui
 
 Stage choices (`voice/stageView.ts`): per call key `"{serverId}/{channelId}"`, `{view: null|"raster"|"fokus", pinned: id|null}`. `chooseView` sets view. `pinPicture(id)` sets pinned AND forces view `"fokus"`; `pinPicture(null)` unpins and keeps view. Choices reset when the call ends or moves (`stageView.ts:395-404`). They survive leaving and reopening the page.
 
+### 3.1a The native stage (GEL-915)
+
+`desktop/` left the web's stage here. For the native app this section holds; the stage bar, Raster, Fokus and Kino, the people row and the page before joining in §2.1 and §3.2 to §3.7 describe the web.
+
+| Part | Native |
+|---|---|
+| Files | `stage.rs` (who and what stands where, the choices), `scene.rs` (drawing), `place.rs` (a person), `tile.rs` (a picture), `room_view.rs` (Raum), `fullscreen.rs`, `join_bar.rs`, `page.rs` (header and page) |
+| Places | one per person in the call, in the call's order: avatar with sound only, the camera's picture at the same place. The place's id is the person's, so it glides (`motion::moved_rect`, `STAGE` 240 ms) when somebody joins, a camera starts or a Live takes the wall |
+| Wall | a Live (the first to go live), a chosen camera or the whiteboard, as large as it fits in 16:9; other Lives small at its right edge, the people in a row under it, at least 128 wide, which scrolls with a soft edge |
+| Choices | `Choices`: what is on the wall, `Alle gleich groß`, `Raum`. Per call, never stored |
+| Press | small picture: onto the wall; picture on the wall: back; double click or F: full screen. F takes the picture under the pointer, else the wall, else the whole stage |
+| Header | `Ansicht`, `Chat`, `Mitglieder`; words go before anything overlaps |
+| Before joining | the same places, dimmed, and `Beitreten` with microphone, headset and settings at the foot (`join_bar.rs`). Alone in a call the friends who are online stand there dashed with `Holen` |
+| Whiteboard | in a call it hangs on that call's stage; without one it has its page |
+| Chat | at least 320 wide; folds the member list away where both do not fit; slides in 200 ms while the stage glides along |
+| Floating view | snaps to a corner when it is dropped; its free corner is dragged for the size (kept as a width; `small` and `large` of older versions are read). Messages keep clear of it |
+
+The picture's GPU copy is keyed by the person and the kind of picture (`tile::picture_id`), the same on the stage, in full screen and in the floating view, and the size asked of the sender is the one a glide ends at: moving a place neither drops the copy nor asks for sizes in between.
+
 ### 3.2 Layout algorithms — transcribe exactly (`voice/stage.ts`)
 
 Constants: `STAGE_GAP = 12` (`:92`), `TILE_ASPECT = {min:1, max:16/9}` (`:49`), `STRIP_HEIGHT = 96`, `STRIP_TILE = 171`, `STRIP_GAP = 10` (`:143-145`), `KINO_THUMB = {picture:160, person:90, height:90, gap:8, right:16, bottom:24}` (`:189-196`), `FRAME_LOADING_MS = 300`, `FRAME_STALLED_MS = 8000`, `CONTROLS_IDLE_MS = 3000`, `LONG_PRESS_MS = 500`, slop 10 (`:282-289`).
@@ -230,8 +249,8 @@ fitGrid(count, width, height, gap, aspect = {min:1, max:16/9})   // :56-86
       best = {columns, rows, width: floor(tileW), height: floor(tileH)}
   return best
 
-rasterRects(count, width, height, gap=12)        // :97-119
-  fit = fitGrid(count, width, height, gap); if null return []
+rasterRects(count, width, height)                // :97-119
+  fit = fitGrid(count, width, height, 12); if null return []
   span(n, size) = n*size + (n-1)*gap
   top = round((height - span(fit.rows, fit.height)) / 2)
   for index in 0..count:
@@ -245,8 +264,8 @@ focusOf(shares, cameras, pinned, me)             // :124-140
   ?? first share with userId != me ?? shares[0]
   ?? first camera with userId != me ?? cameras[0] ?? null
 
-focusRects(stripCount, width, height, gap=12)    // :150-185
-  strip = stripCount > 0 ? 96 + gap : 0
+focusRects(stripCount, width, height)            // :150-185
+  strip = stripCount > 0 ? 96 + 12 : 0
   fit = fitGrid(1, width, height - strip, 0, {min:16/9, max:16/9}); if null return null
   tile = max(0, min(171, floor((width - 10*(stripCount-1)) / stripCount)))
   row  = stripCount*tile + (stripCount-1)*10
@@ -631,12 +650,11 @@ Below the main row (`VoiceSessionControls.tsx:144-196`):
 - Microphone sending again (GEL-515): when a signal ends the silent microphone's notice (also one put away), the row says `Mikrofon sendet wieder` for 4 s (`SILENT_MIC_BACK_MS`, desktop `SILENT_MIC_BACK`) in its place (`.voice-session-notice.is-confirmation`): `CheckIcon 15` in online-text, the words in text colour at 500 13px, no action and no close, the row at least as tall as the notice's action (32), so the bar keeps its height until the row goes where the notice took one line (a notice wrapped on a narrow bar is taller). Muting ends it at once. Said once to screen readers like the notice.
 - One notice: flex gap 8, padding-left 4, 400 12px/1.4 muted, `WarningIcon 15` warning + text (flex 1) + xs IconButton `Hinweis schließen` (CloseIcon 14). Only the first not-dismissed notice shows; a dismissed one comes back when its text changes. Texts from `dockNotices` in priority order (`voice/callBar.ts:20-96`):
   1. `unavailable`: browser `Der Browser hat keinen Live-Ton freigegeben. Das Video läuft weiter.`; desktop without app audio `Diese Desktop-App kann keinen Ton von Anwendungen teilen. Das Video läuft weiter.`; desktop `Der Live-Ton konnte nicht aufgenommen werden ({failed}). Das Video läuft weiter.` or, without a reason, `Der Live-Ton konnte nicht aufgenommen werden. Das Video läuft weiter.`
-  2. `Dieser Medienserver unterstützt Live-Ton noch nicht. Das Video läuft weiter.`
-  3. `Der Live-Ton wurde beendet. Das Video läuft weiter.`
-  4. `Kein Ton von „{silent}“.`
-  5. while sharing with no chosen app: `Dein Stream sendet den {scope}.` (the application in effect, not the saved one; scope = `Ton aller Anwendungen außer Gelabber` / `Ton aller Anwendungen`), plus, if the app version carries the call audio, ` Diese App-Version sendet mit dem Live-Ton auch den Ton des Anrufs; ein Update der Desktop-App behebt das.` (`SOURCE_AUDIO_CARRIES_CALL`, `voice/settings.ts:673-674`)
-  6. browser only: `Ton ab dem nächsten Live.`
-  7. browser only, before all others (GEL-230): `Andere hören ihre Stimmen in deinem Live.` while a whole screen is shared with sound in a browser that cannot leave this page out of it (`restrictOwnAudio`; where it is missing the picker is asked not to offer system sound, `systemAudio: "exclude"`). `.has-action` with the sm button `Ton ausschalten`, which ends this Live's sound and leaves `Ton mitsenden` as it is. Once closed it stays away until the Live ends.
+  2. `Der Live-Ton wurde beendet. Das Video läuft weiter.`
+  3. `Kein Ton von „{silent}“.`
+  4. while sharing with no chosen app: `Dein Stream sendet den {scope}.` (the application in effect, not the saved one; scope = `Ton aller Anwendungen außer Gelabber` / `Ton aller Anwendungen`), plus, if the app version carries the call audio, ` Diese App-Version sendet mit dem Live-Ton auch den Ton des Anrufs; ein Update der Desktop-App behebt das.` (`SOURCE_AUDIO_CARRIES_CALL`, `voice/settings.ts:673-674`)
+  5. browser only: `Ton ab dem nächsten Live.`
+  6. browser only, before all others (GEL-230): `Andere hören ihre Stimmen in deinem Live.` while a whole screen is shared with sound in a browser that cannot leave this page out of it (`restrictOwnAudio`; where it is missing the picker is asked not to offer system sound, `systemAudio: "exclude"`). `.has-action` with the sm button `Ton ausschalten`, which ends this Live's sound and leaves `Ton mitsenden` as it is. Once closed it stays away until the Live ends.
 
 Screen-reader announcements (not visual): `Verbindung verloren`, `Getrennt`, `Verbindung wiederhergestellt`, `Mit {channel ?? "dem Sprachkanal"} verbunden`, `Verbindung wird wiederhergestellt` (`voice/callBar.ts:104-124`), the silent microphone's notice text when it comes, and `Mikrofon sendet wieder`.
 

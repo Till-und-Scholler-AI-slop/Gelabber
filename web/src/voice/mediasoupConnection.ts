@@ -14,14 +14,15 @@ import {
   createStream,
   isVideoCodecs,
   type ConsumerAnnouncement,
-  type IceServer,
   type MediaEvent,
   type MediaRequest,
   type VideoCodecs,
 } from "./media.ts";
 import { statsEntriesFromReport, type StatsEntry } from "./diagnostics.ts";
 import type { MediaPriority } from "./mediaPriority.ts";
+import { followCameraSize } from "./cameraSizes.ts";
 import { useMediaSettings } from "./settings.ts";
+import { followUnseenPage } from "./unseenPage.ts";
 import {
   chooseVideoCodec,
   decodesAv1,
@@ -36,8 +37,17 @@ import {
  * at the low layers while the estimate climbs from the default 300. */
 const VIDEO_START_BITRATE_KBPS = 5000;
 
+/** `consumerReady` and `consumerFailed` requests open at once. `MediaPeer`
+ * refuses more than 64 of all kinds. */
+const CONSUMER_REQUESTS = 32;
+
+/** How long "no viewer takes the full layer" holds. The server repeats it
+ * every 20 s (sfu/spare.rs); without word from it the layer is sent again. */
+const SPARED_MS = 60_000;
+
 export type RtpSenderParameters = {
   encodings: Array<{
+    active?: boolean;
     maxBitrate?: number;
     maxFramerate?: number;
     priority?: MediaPriority;
@@ -52,9 +62,10 @@ export type RtpSenderParameters = {
 export type MediaSender = {
   readonly sourceKind: TrackKind;
   readonly producerId: string;
-  readonly epoch: string;
   readonly track: MediaStreamTrack | null;
   readonly rtpSender: RTCRtpSender | undefined;
+  /** No viewer takes its full layer: it need not be sent now. */
+  readonly sparesFullLayer?: boolean;
   replaceTrack(track: MediaStreamTrack | null): Promise<void>;
   getParameters(): RtpSenderParameters;
   setParameters(params: RtpSenderParameters): Promise<void>;
@@ -75,12 +86,10 @@ export type ReceivedSource = ConsumerAnnouncement & {
   track: MediaStreamTrack;
   stream: MediaStream;
   rtpReceiver?: RTCRtpReceiver;
-  layers: { spatial: number | null; temporal: number | null };
 };
 export type MediaConnectionOptions = {
-  role: "voice" | "watch";
   generation: string;
-  iceServers: IceServer[];
+  iceServers: RTCIceServer[];
   request: MediaRequest;
   codecOptions(kind: TrackKind): ProducerCodecOptions;
   onConsumer(source: ReceivedSource): void;
@@ -92,6 +101,8 @@ export type MediaConnectionOptions = {
   /** Video sources went out again in another codec: their senders are new
    * and have none of the old ones' parameters. */
   onRepublished?(): void;
+  /** A sender's `sparesFullLayer` changed. */
+  onFullLayer?(): void;
   deviceFactory?: () => Promise<Device>;
   /** Test injection; production asks the browser. */
   hardwareVideo?: () => Promise<HardwareVideo>;
@@ -103,7 +114,9 @@ export type MediaConnectionOptions = {
   sdkLoadTimeoutMs?: number;
 };
 export interface MediaConnection {
-  start(capabilities: RtpCapabilities): Promise<void>;
+  /** `sends`: something is published right after, so the send transport is
+   * asked for together with the rest. */
+  start(capabilities: RtpCapabilities, sends?: boolean): Promise<void>;
   publish(publication: MediaPublication): Promise<MediaSender>;
   /** Sends `track` in place of the running one of `kind`, under the same
    * producer and in the same codec: receivers notice only the new picture or
@@ -180,7 +193,59 @@ type Publication = {
   paused: boolean;
   /** The mode the server last heard for this screen producer. */
   sharp: boolean;
+  /** Until when its full layer is left out, by `performance.now()`. */
+  sparedUntil: number;
+  /** What it had sent when no viewer took the full layer. */
+  sentUnwanted: LayersSent | null;
 };
+/** What was sent so far of the full layer, and the frames of the smallest. */
+type LayersSent = {
+  at: number;
+  frames: number;
+  bytes: number;
+  /** Bitrate cap of the full layer. */
+  cap: number;
+  leastFrames: number;
+};
+async function layersSent(
+  sender: RTCRtpSender | undefined,
+): Promise<LayersSent | null> {
+  const layers = [...(sender?.getParameters().encodings ?? [])].sort(
+    (a, b) => (a.scaleResolutionDownBy ?? 1) - (b.scaleResolutionDownBy ?? 1),
+  );
+  const [full, least] = [layers[0], layers.at(-1)];
+  if (!sender || !full?.maxBitrate || full === least) return null;
+  const sent = new Map<unknown, RTCOutboundRtpStreamStats>();
+  for (const entry of (await sender.getStats()).values())
+    if (entry.type === "outbound-rtp" && entry.rid) sent.set(entry.rid, entry);
+  const frames = sent.get(full.rid)?.framesEncoded;
+  const bytes = sent.get(full.rid)?.bytesSent;
+  const leastFrames = sent.get(least?.rid)?.framesEncoded;
+  return frames === undefined ||
+    bytes === undefined ||
+    leastFrames === undefined
+    ? null
+    : {
+        at: performance.now(),
+        frames,
+        bytes,
+        cap: full.maxBitrate,
+        leastFrames,
+      };
+}
+/** Whether the line carried the full layer between two looks and had room for
+ * it: every frame, at a third of its bitrate cap or more. Where it only just
+ * fits, or not at all, a layer that was left out does not come back cleanly:
+ * the browser tries it, gives up, and the picture stands still for 1.6 s. */
+function carried(before: LayersSent, now: LayersSent): boolean {
+  const smallest = now.leastFrames - before.leastFrames;
+  const rate = ((now.bytes - before.bytes) * 8_000) / (now.at - before.at);
+  return (
+    smallest > 0 &&
+    now.frames - before.frames >= 0.9 * smallest &&
+    rate >= now.cap / 3
+  );
+}
 const VIDEO_KINDS: readonly TrackKind[] = ["v", "s"];
 /** The sound sent with a video source; the server ends it with its parent. */
 const CHILD: Partial<Record<TrackKind, TrackKind>> = { s: "sa" };
@@ -219,7 +284,10 @@ export class MediasoupConnection implements MediaConnection {
   private sendUses = 0;
   private recvUses = 0;
   private compactingSend = false;
+  /** The SDK takes consumers one by one; the server is told beside it. */
   private consumeChain: Promise<void> = Promise.resolve();
+  private consumerRequests: Array<() => Promise<void>> = [];
+  private consumerRequestsOpen = 0;
   private sdkWaits = new Set<() => void>();
   private sendDeadlineEpochMs: number | undefined;
   /** What every receiver decodes; null until a server says. */
@@ -229,6 +297,14 @@ export class MediasoupConnection implements MediaConnection {
   /** The SDK refused VP9 SVC once; VP9 goes out without layers from then on. */
   private vp9SvcRefused = false;
   private probedDecodesAv1: boolean | null = null;
+  /** Nobody can see the call's cameras now, and the server pauses them. */
+  private unseen = false;
+  private paused = new Set<ReceivedSource>();
+  private stopFollowingPage = () => {};
+  /** The server sends a camera in half its size on request. */
+  private prefersLayers = false;
+  /** Consumer ID -> stops following the size its camera is shown in. */
+  private sizes = new Map<string, () => void>();
   constructor(private readonly options: MediaConnectionOptions) {}
 
   private live(): void {
@@ -329,7 +405,7 @@ export class MediasoupConnection implements MediaConnection {
       this.sdkWaits.delete(cancel);
     }
   }
-  async start(capabilities: RtpCapabilities): Promise<void> {
+  async start(capabilities: RtpCapabilities, sends = false): Promise<void> {
     this.live();
     let factory = this.options.deviceFactory;
     if (!factory) {
@@ -349,15 +425,29 @@ export class MediasoupConnection implements MediaConnection {
     const av1Decoding = await (this.options.decodesAv1 ?? decodesAv1)();
     this.probedDecodesAv1 = av1Decoding;
     this.live();
-    const announced = await this.options.request("capabilities", {
-      rtp: receivableCapabilities(device.recvRtpCapabilities, av1Decoding),
-    });
+    // The server takes a socket's requests in order, so none of these waits
+    // for the answer to the one before it.
+    const answers = Promise.all([
+      this.options.request("capabilities", {
+        rtp: receivableCapabilities(device.recvRtpCapabilities, av1Decoding),
+      }),
+      this.makeTransport("recv"),
+    ]);
+    // A failure here is not the start's: the first publication asks again.
+    if (sends) void this.sendTransport().catch(() => {});
+    const [announced, recv] = await answers;
     this.live();
     if (!isVideoCodecs(announced?.codecs))
       throw new MediaError("negotiation_failed");
     this.noteVideoCodecs(announced.codecs);
-    this.recv = await this.makeTransport("recv");
-    this.live();
+    this.prefersLayers = announced.prefersLayers === true;
+    this.recv = recv;
+    if (announced.pausesConsumers === true)
+      this.stopFollowingPage = followUnseenPage((unseen) => {
+        this.unseen = unseen;
+        if (unseen) this.received.forEach((source) => this.pauseCamera(source));
+        else this.resumeCameras();
+      });
     for (const event of this.queued.splice(0)) this.handleEvent(event);
   }
 
@@ -424,7 +514,7 @@ export class MediasoupConnection implements MediaConnection {
                 ? {
                     height: Math.min(
                       65535,
-                      publication.track.getSettings?.().height ?? 0,
+                      publication.track.getSettings().height ?? 0,
                     ),
                   }
                 : {}),
@@ -456,7 +546,6 @@ export class MediasoupConnection implements MediaConnection {
 
   private async sendTransport(): Promise<Transport> {
     this.live();
-    if (this.options.role === "watch") throw new MediaError("watch_read_only");
     if (this.send) return this.send;
     this.sendCreating ??= this.makeTransport("send")
       .then((transport) => {
@@ -469,7 +558,7 @@ export class MediasoupConnection implements MediaConnection {
       });
     return this.sendCreating;
   }
-  private serialize<T>(_kind: TrackKind, job: () => Promise<T>): Promise<T> {
+  private serialize<T>(job: () => Promise<T>): Promise<T> {
     if (this.closed) return Promise.reject(new MediaError("connection_closed"));
     if (this.sendPending >= 64)
       return Promise.reject(new MediaError("request_overflow"));
@@ -484,7 +573,7 @@ export class MediasoupConnection implements MediaConnection {
     return run;
   }
   publish(input: MediaPublication): Promise<MediaSender> {
-    return this.serialize(input.kind, async () => {
+    return this.serialize(async () => {
       const previousDeadline = this.sendDeadlineEpochMs;
       this.sendDeadlineEpochMs = input.deadlineEpochMs;
       try {
@@ -718,14 +807,14 @@ export class MediasoupConnection implements MediaConnection {
       get producerId() {
         return held.producer.id;
       },
-      get epoch() {
-        return held.input.epoch;
-      },
       get track() {
         return held.producer.track;
       },
       get rtpSender() {
         return held.producer.rtpSender;
+      },
+      get sparesFullLayer() {
+        return performance.now() < held.sparedUntil;
       },
       replaceTrack: async (track) => {
         this.live();
@@ -756,6 +845,8 @@ export class MediasoupConnection implements MediaConnection {
       mime,
       paused: input.paused ?? false,
       sharp: false,
+      sparedUntil: 0,
+      sentUnwanted: null,
     };
     this.publications.set(input.kind, held);
     emitMediaHook("gelabber:media-producer", {
@@ -787,7 +878,7 @@ export class MediasoupConnection implements MediaConnection {
     const vp9Svc =
       hardware.vp9Svc &&
       !this.vp9SvcRefused &&
-      device.handlerName?.startsWith("Chrome") === true;
+      device.handlerName.startsWith("Chrome") === true;
     const { videoEncoder, preferredCodec } = useMediaSettings.getState();
     const gated = {
       ...(videoEncoder === "software" ? SOFTWARE_VIDEO : hardware),
@@ -804,16 +895,43 @@ export class MediasoupConnection implements MediaConnection {
       vp9Svc,
     };
   }
+  private wantFullLayer(held: Publication): void {
+    const spared = held.sender.sparesFullLayer;
+    held.sparedUntil = 0;
+    held.sentUnwanted = null;
+    if (spared) this.options.onFullLayer?.();
+  }
+  /** No viewer takes the full layer. It is left out when the line carried it
+   * since the server said so before. Only where viewers were seen to have it
+   * again within about a second: from Safari it took up to 5 s and more, and
+   * H.264, which comes from a hardware encoder, was not measured. */
+  private async spareFullLayer(held: Publication): Promise<void> {
+    if (
+      held.mime !== "video/vp8" ||
+      !/^(Chrome|Firefox)/.test(this.device?.handlerName ?? "")
+    )
+      return;
+    if (held.sender.sparesFullLayer) {
+      held.sparedUntil = performance.now() + SPARED_MS;
+      return;
+    }
+    const before = held.sentUnwanted;
+    const now = await layersSent(held.producer.rtpSender);
+    // Wanted, or said again, while the browser counted.
+    if (held.sentUnwanted !== before) return;
+    held.sentUnwanted = now;
+    if (!before || !now || !carried(before, now)) return;
+    held.sparedUntil = performance.now() + SPARED_MS;
+    this.options.onFullLayer?.();
+  }
   private noteVideoCodecs(next: VideoCodecs): void {
     // The event can overtake the `capabilities` result, and the other way.
     if (this.videoCodecs && next.revision <= this.videoCodecs.revision) return;
     this.videoCodecs = { video: [...next.video], revision: next.revision };
     if (this.publications.size > 0)
-      void this.serialize("v", () => this.recodeVideo()).catch(
-        (error: unknown) => {
-          if (!this.closed) this.options.onError(error);
-        },
-      );
+      void this.serialize(() => this.recodeVideo()).catch((error: unknown) => {
+        if (!this.closed) this.options.onError(error);
+      });
   }
   /** Sends each video source again whose best codec changed, with its
    * sound after it. Viewers get it as a new source of the same capture. */
@@ -851,7 +969,7 @@ export class MediasoupConnection implements MediaConnection {
   private needsCompaction(uses: number, active: number): boolean {
     const dead = uses - active;
     return (
-      Boolean(this.device?.handlerName?.startsWith("Firefox")) &&
+      Boolean(this.device?.handlerName.startsWith("Firefox")) &&
       dead >= 16 &&
       dead > 2 * active
     );
@@ -930,12 +1048,12 @@ export class MediasoupConnection implements MediaConnection {
     }
   }
   setSourcePaused(kind: TrackKind, paused: boolean): Promise<void> {
-    return this.serialize(kind, () => this.pauseNow(kind, paused));
+    return this.serialize(() => this.pauseNow(kind, paused));
   }
   setScreenMode(sharp: boolean): Promise<void> {
     // Set at once, so a screen published right after picks it up.
     this.screenSharp = sharp;
-    return this.serialize("s", () => this.sendScreenMode());
+    return this.serialize(() => this.sendScreenMode());
   }
   private async sendScreenMode(): Promise<void> {
     this.live();
@@ -956,7 +1074,7 @@ export class MediasoupConnection implements MediaConnection {
     if (this.publications.get("s") === held) held.sharp = sharp;
   }
   replaceTrack(kind: TrackKind, track: MediaStreamTrack): Promise<boolean> {
-    return this.serialize(kind, async () => {
+    return this.serialize(async () => {
       const held = this.publications.get(kind);
       if (!held) return false;
       await this.replaceNow(held, { ...held.input, track });
@@ -964,7 +1082,7 @@ export class MediasoupConnection implements MediaConnection {
     });
   }
   closeSource(kind: TrackKind, expectedProducerId?: string): Promise<void> {
-    return this.serialize(kind, async () => {
+    return this.serialize(async () => {
       const held = this.publications.get(kind);
       if (
         !held ||
@@ -1045,6 +1163,13 @@ export class MediasoupConnection implements MediaConnection {
         }
       return;
     }
+    if (event.op === "fullLayer") {
+      for (const held of this.publications.values())
+        if (held.producer.id === event.producerId)
+          if (event.wanted) this.wantFullLayer(held);
+          else void this.spareFullLayer(held).catch(() => {});
+      return;
+    }
     if (event.op === "codecs") {
       this.noteVideoCodecs(event);
       return;
@@ -1063,9 +1188,8 @@ export class MediasoupConnection implements MediaConnection {
     }
     if ("consumerId" in event && this.removed.has(consumerKey(event))) return;
     if (!this.recv) {
-      if (this.queueEvent(event)) {
-        /* queued or coalesced */
-      } else this.fail(new MediaError("event_overflow"), "recv");
+      if (!this.queueEvent(event))
+        this.fail(new MediaError("event_overflow"), "recv");
       return;
     }
     if (event.op === "consumer") {
@@ -1089,9 +1213,8 @@ export class MediasoupConnection implements MediaConnection {
     }
     const held = this.received.get(event.consumerId);
     if (!held) {
-      if (this.queueEvent(event)) {
-        /* queued or coalesced */
-      } else this.fail(new MediaError("event_overflow"), "recv");
+      if (!this.queueEvent(event))
+        this.fail(new MediaError("event_overflow"), "recv");
       return;
     }
     if (held.generation !== event.generation) return;
@@ -1101,10 +1224,6 @@ export class MediasoupConnection implements MediaConnection {
       else held.consumer.resume();
     }
     if (event.op === "layers") {
-      held.layers = {
-        spatial: event.spatialLayer,
-        temporal: event.temporalLayer,
-      };
       emitMediaHook("gelabber:media-layers", {
         ...event,
         producerId: held.producerId,
@@ -1181,7 +1300,6 @@ export class MediasoupConnection implements MediaConnection {
         track: consumer.track,
         stream: createStream([consumer.track]) as MediaStream,
         rtpReceiver: consumer.rtpReceiver,
-        layers: { spatial: null, temporal: null },
       };
       this.received.set(event.consumerId, source);
       if (event.paused) consumer.pause();
@@ -1206,89 +1324,136 @@ export class MediasoupConnection implements MediaConnection {
         this.removeConsumer(event.consumerId);
         return;
       }
-      await this.options.request("consumerReady", {
-        consumerId: event.consumerId,
-        generation: event.generation,
-      });
-      if (this.closed || this.removed.has(consumerKey(event))) {
-        this.removeConsumer(event.consumerId);
-        return;
-      }
-      const queued = this.queued.filter(
-        (e) =>
-          "consumerId" in e &&
-          e.consumerId === event.consumerId &&
-          e.generation === event.generation,
-      );
-      this.queued = this.queued.filter(
-        (e) =>
-          !("consumerId" in e) ||
-          e.consumerId !== event.consumerId ||
-          e.generation !== event.generation,
-      );
-      for (const pending of queued) this.handleEvent(pending);
+      // Everything queued while the SDK worked is older than what arrives
+      // from here on, so it goes first.
+      this.applyQueued(event);
+      this.tell(() => this.ready(source));
     } catch (error) {
       consumer?.close();
       this.removeConsumer(event.consumerId);
-      if (!this.closed) {
+      this.tell(() => this.consumerFailed(event, error));
+    }
+  }
+  private applyQueued(source: ConsumerAnnouncement): void {
+    const key = consumerKey(source);
+    const mine = (event: MediaEvent) =>
+      "consumerId" in event && consumerKey(event) === key;
+    const queued = this.queued.filter(mine);
+    this.queued = this.queued.filter((event) => !mine(event));
+    for (const event of queued) this.handleEvent(event);
+  }
+  /** Runs a consumer's request to the server beside the others', at most
+   * `CONSUMER_REQUESTS` at once. */
+  private tell(request: () => Promise<void>): void {
+    this.consumerRequests.push(request);
+    this.sendConsumerRequests();
+  }
+  private sendConsumerRequests(): void {
+    while (this.consumerRequestsOpen < CONSUMER_REQUESTS) {
+      const request = this.consumerRequests.shift();
+      if (!request) return;
+      this.consumerRequestsOpen += 1;
+      void request().finally(() => {
+        this.consumerRequestsOpen -= 1;
+        this.sendConsumerRequests();
+      });
+    }
+  }
+  private async ready(source: ReceivedSource): Promise<void> {
+    // Closed or compacted away meanwhile; its ID may name a newer consumer.
+    const gone = () => this.received.get(source.consumerId) !== source;
+    if (gone()) return;
+    try {
+      await this.options.request("consumerReady", {
+        consumerId: source.consumerId,
+        generation: source.generation,
+      });
+      if (this.unseen) this.pauseCamera(source);
+      if (!gone()) this.followSize(source);
+    } catch (error) {
+      if (gone()) return;
+      this.removeConsumer(source.consumerId);
+      await this.consumerFailed(source, error);
+    }
+  }
+  /** The server stops sending this camera; its video keeps the last picture.
+   * The microphones and the Lives, whose sound goes on, stay as they are. */
+  private pauseCamera(source: ReceivedSource): void {
+    if (source.k !== "v" || this.paused.has(source)) return;
+    this.paused.add(source);
+    this.tell(async () => {
+      if (this.received.get(source.consumerId) !== source) return;
+      await this.options
+        .request("pauseConsumer", {
+          consumerId: source.consumerId,
+          generation: source.generation,
+        })
+        .catch(() => {});
+    });
+  }
+  private resumeCameras(): void {
+    for (const source of this.paused) this.tell(() => this.ready(source));
+    this.paused.clear();
+  }
+  /** A camera shown small arrives in half its size; a Live never does. */
+  private followSize(source: ReceivedSource): void {
+    const { consumerId, generation, k, track } = source;
+    if (!this.prefersLayers || k !== "v" || this.sizes.has(consumerId)) return;
+    const stop = followCameraSize(track, (half) =>
+      this.tell(async () => {
+        if (this.received.get(consumerId) !== source) return;
         await this.options
-          .request("consumerFailed", {
-            consumerId: event.consumerId,
-            generation: event.generation,
+          .request("preferLayer", {
+            consumerId,
+            generation,
+            layer: half ? 1 : null,
           })
           .catch(() => {});
-        this.options.onError(error);
-      }
-    }
+      }),
+    );
+    this.sizes.set(consumerId, stop);
+  }
+  private async consumerFailed(
+    source: ConsumerAnnouncement,
+    error: unknown,
+  ): Promise<void> {
+    if (this.closed) return;
+    await this.options
+      .request("consumerFailed", {
+        consumerId: source.consumerId,
+        generation: source.generation,
+      })
+      .catch(() => {});
+    this.options.onError(error);
   }
   private removeConsumer(id: string): void {
     const source = this.received.get(id);
     if (!source) return;
     this.received.delete(id);
+    this.paused.delete(source);
+    this.sizes.get(id)?.();
+    this.sizes.delete(id);
     source.consumer.close();
     this.options.onConsumerClosed(source);
   }
   async getStats(): Promise<StatsEntry[]> {
     this.live();
-    const scopes: Array<{
-      transport: Transport;
-      direction: "send" | "recv";
-      report: () => Promise<RTCStatsReport>;
-    }> = [];
     // A transport's report holds every producer's and consumer's rows; their
     // own reports are subsets with the same ids.
-    if (this.send) {
-      const transport = this.send;
-      scopes.push({
-        transport,
-        direction: "send",
-        report: () => transport.getStats(),
-      });
-    }
-    if (this.recv) {
-      const transport = this.recv;
-      scopes.push({
-        transport,
-        direction: "recv",
-        report: () => transport.getStats(),
-      });
-    }
-    const reports: Array<{ id: string; rows: StatsEntry[] }> = [];
-    // Diagnostic collection must not consume the SDK budget needed for control.
-    for (let offset = 0; offset < scopes.length; offset += 16) {
-      reports.push(
-        ...(await Promise.all(
-          scopes
-            .slice(offset, offset + 16)
-            .map(async ({ transport, direction, report }) => ({
-              id: transport.id,
-              rows: statsEntriesFromReport(
-                await this.sdk(report, direction, false),
-              ),
-            })),
-        )),
-      );
-    }
+    const report = async (
+      transport: Transport,
+      direction: "send" | "recv",
+    ) => ({
+      id: transport.id,
+      // Diagnostic collection must not consume the SDK budget needed for control.
+      rows: statsEntriesFromReport(
+        await this.sdk(() => transport.getStats(), direction, false),
+      ),
+    });
+    const reports = await Promise.all([
+      ...(this.send ? [report(this.send, "send")] : []),
+      ...(this.recv ? [report(this.recv, "recv")] : []),
+    ]);
     this.live();
     const qualified = new Map<string, StatsEntry>();
     for (const { id, rows } of reports)
@@ -1307,6 +1472,7 @@ export class MediasoupConnection implements MediaConnection {
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.stopFollowingPage();
     for (const cancel of [...this.sdkWaits]) cancel();
     this.sdkWaits.clear();
     for (const held of this.publications.values()) held.producer.close();
@@ -1318,6 +1484,7 @@ export class MediasoupConnection implements MediaConnection {
     this.send = null;
     this.recv = null;
     this.queued = [];
+    this.consumerRequests = [];
     this.sendChain = Promise.resolve();
   }
 }

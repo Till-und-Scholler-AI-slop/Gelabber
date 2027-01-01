@@ -25,13 +25,15 @@ const FIXTURE = fileURLToPath(
   new URL("./tokens.fixture.json", import.meta.url),
 );
 
-/** The tokens both clients compute: hex colours and px radii. */
+/** The tokens both clients compute: hex colours and px radii. What floats
+ * has its own palette in both; model.test.ts checks this one. */
 function picked(theme, saturation) {
   return Object.fromEntries(
     Object.entries(themeVariables(theme, saturation))
       .filter(
         ([name, value]) =>
           name.startsWith("--lr-") &&
+          !name.startsWith("--lr-float") &&
           (/^#[0-9a-f]{6}$/i.test(value) || /^\d+(\.\d+)?px$/.test(value)),
       )
       .map(([name, value]) => [name, value.toLowerCase()])

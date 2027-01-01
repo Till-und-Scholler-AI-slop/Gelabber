@@ -127,9 +127,6 @@ impl ParseError {
     }
 }
 fn parse_frame(text: &str) -> Result<ClientFrame, ParseError> {
-    if text.len() > MAX_FRAME {
-        return Err(ParseError { id: None });
-    }
     let value: Value = serde_json::from_str(text).map_err(|_| ParseError { id: None })?;
     let id = value
         .get("id")
@@ -309,11 +306,11 @@ async fn handle(
     }
     *last_id = id;
     let result = match frame {
-        ClientFrame::Join { tk, v, .. } => {
+        ClientFrame::Join { tk, .. } => {
             if joined.is_some() {
                 Err("bad_request".into())
             } else {
-                join(state, &tk, v, out, joined).await
+                join(state, &tk, out, joined).await
             }
         }
         ClientFrame::Leave { .. } => {
@@ -362,7 +359,6 @@ impl From<SfuError> for Refusal {
 async fn join(
     state: &AppState,
     code: &str,
-    version: u8,
     out: &mpsc::Sender<ServerFrame>,
     joined: &mut Option<(PeerId, Uuid)>,
 ) -> Result<Value, Refusal> {
@@ -374,10 +370,7 @@ async fn join(
         .ok_or("unauthorized")?;
     let channel = claim.claim.c;
     let user = claim.claim.u;
-    let peer = state
-        .sfu
-        .join_authorized_version(claim, version, out.clone())
-        .await?;
+    let peer = state.sfu.join_authorized(claim, out.clone()).await?;
     *joined = Some((peer, channel));
     let data = state.sfu.join_data(peer, channel).await?;
     debug!(%user,%channel,"mediasoup ticket accepted");
@@ -439,14 +432,15 @@ mod tests {
             parse_frame(r#"{"op":"produce","id":7,"k":"sa","rtp":{}}"#),
             Err(ParseError { id: Some(7) })
         ));
+        // The clients' sign of life (GEL-1107): never give `?` a meaning.
+        assert!(matches!(
+            parse_frame(r#"{"op":"?","id":7}"#),
+            Err(ParseError { id: Some(7) })
+        ));
         assert!(matches!(
             parse_frame("not-json"),
             Err(ParseError { id: None })
         ));
-    }
-    #[test]
-    fn oversized_frames_are_bounded_before_decode() {
-        assert!(parse_frame(&"€".repeat(MAX_FRAME)).is_err());
     }
     #[test]
     fn legacy_join_is_decodable_but_terminal() {

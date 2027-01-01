@@ -84,7 +84,7 @@ use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{delete, get, patch};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, PgPool};
+use sqlx::{FromRow, PgConnection, PgPool};
 use tracing::{info, warn};
 use uuid::Uuid;
 
@@ -103,6 +103,7 @@ use crate::servers::channel::{self, ChannelKind};
 use crate::servers::membership::{self, Membership};
 use crate::servers::permissions::Permission;
 use crate::servers::safety::{self, Safety};
+use crate::servers::stats;
 use crate::state::AppState;
 
 use self::forwards::Forward;
@@ -178,9 +179,7 @@ pub struct Message {
     pub revision: i64,
     /// Immutable INSERT order for cross-device read boundaries.
     pub created_order: i64,
-    #[serde(default)]
     pub attachments: Vec<Attachment>,
-    #[serde(default)]
     pub reactions: Vec<reactions::Reaction>,
     /// A GIF, with or without text, never with attachments.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -213,7 +212,7 @@ pub struct Message {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reply: Option<replies::Reply>,
     /// Link previews (#254), filled in after sending by an edit event.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub previews: Vec<LinkPreview>,
     /// The sender's send attempt (#355), echoed on the create response and
     /// its event only: the sending client swaps its pending row for this
@@ -235,7 +234,7 @@ pub struct Message {
     /// On an edit's answer and event only: the people of a server channel
     /// the edit mentions by name or role for the first time (GEL-217).
     /// They hear of it as of a new message that mentions them.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub mentioned_now: Vec<Uuid>,
 }
 
@@ -541,6 +540,40 @@ async fn list_messages(
     Ok(Json(page))
 }
 
+/// The topic of a server's text channel and its newest page of messages as
+/// `viewer` reads them, for the people they name; `None` for a channel that is
+/// not there, of another kind or server, or not the viewer's to read.
+pub(crate) async fn newest_in_server(
+    state: &AppState,
+    server_id: Uuid,
+    channel_id: Uuid,
+    viewer: Uuid,
+) -> Result<Option<(Option<String>, Vec<Message>)>, ApiError> {
+    let access = match messaging_channel(&state.db, channel_id, viewer).await {
+        Ok(access) => access,
+        Err(ApiError::NotFound | ApiError::Forbidden(_)) => return Ok(None),
+        Err(err) => return Err(err),
+    };
+    let MessagingChannel::Server { member, channel } = &access else {
+        return Ok(None);
+    };
+    if member.server.id != server_id || channel.kind != ChannelKind::Text {
+        return Ok(None);
+    }
+    let mut page = load_page(
+        &state.db,
+        channel_id,
+        viewer,
+        access.history_from(),
+        None,
+        None,
+        validate::LIMIT_DEFAULT,
+    )
+    .await?;
+    replies::for_messages(&state.db, &mut page.messages, Some(access.reader(viewer))).await?;
+    Ok(Some((channel.topic.clone(), page.messages)))
+}
+
 async fn create_message(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
@@ -751,7 +784,7 @@ async fn check_draft(
             "SELECT id FROM attachments WHERE id = ANY($1) AND content_type = ANY($2)",
         )
         .bind(&attachment_ids)
-        .bind(attachments::PICTURE_TYPES)
+        .bind(&attachments::validate::IMAGE_TYPES[..])
         .fetch_all(&state.db)
         .await?;
         if descriptions.iter().any(|(id, _)| !pictures.contains(id)) {
@@ -854,6 +887,11 @@ pub(crate) async fn send_message(
     };
 
     let mut tx = state.db.begin().await?;
+    // Read before the channel lock, which everyone who writes here waits for.
+    let activity = match access.server_id() {
+        Some(server) => stats::due(&mut tx, server, user.id).await?,
+        None => stats::Due::default(),
+    };
     let access = lock_access(&mut tx, channel_id, user.id).await?;
     match sending {
         Sending::Post(_) => access.require_post()?,
@@ -905,11 +943,16 @@ pub(crate) async fn send_message(
         }
         _ => channel_id,
     };
+    // Before the message draws its revision: the list has the DM again when
+    // the message comes.
+    if let MessagingChannel::Dm { .. } = &access {
+        crate::dms::reopen(&mut tx, channel_id, sender_only.then_some(user.id)).await?;
+    }
     let row = sqlx::query_as::<_, MessageInsert>(
         concat!(
             "INSERT INTO messages (channel_id, author_id, content, gif, mentions, mentions_everyone, reply_to, here_users, sender_only, hidden_mentions, client_nonce, mention_roles, reply_mention, \
-                  forward_channel_id, forward_message_id, forward_created_at, suppress_embeds, created_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, ", sent_now!(), ") \
+                  forward_channel_id, forward_message_id, forward_created_at, suppress_embeds, revision, created_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, nextval('gateway_revision_seq'), ", sent_now!(), ") \
              RETURNING id, channel_id, content, created_at, edited_at, revision, created_order, gif, mentions, hidden_mentions, mentions_everyone, mention_roles"
         ),
     )
@@ -969,11 +1012,15 @@ pub(crate) async fn send_message(
         due.remove(&mut tx).await?;
     }
     if let MessagingChannel::Server { member, channel } = &access {
-        crate::servers::membership::touch(&mut tx, member.server.id, user.id).await?;
+        if activity.touch {
+            membership::touch(&mut tx, member.server.id, user.id).await?;
+        }
         // The statistics count people (GEL-292).
         if !user.bot {
-            let counted = channel.parent_id.unwrap_or(channel.id);
-            crate::servers::stats::message(&mut tx, member.server.id, counted, user.id).await?;
+            if activity.active {
+                stats::active(&mut tx, member.server.id, user.id).await?;
+            }
+            stats::message(&mut tx, channel.parent_id.unwrap_or(channel.id)).await?;
         }
     }
     let mut message = row.into_message(&user);
@@ -991,9 +1038,6 @@ pub(crate) async fn send_message(
         });
     }
     message.sender_only = sender_only;
-    if let MessagingChannel::Dm { .. } = &access {
-        crate::dms::reopen(&mut tx, channel_id, sender_only.then_some(user.id)).await?;
-    }
     let follows = match sending {
         Sending::Post(new) => {
             posts::insert(&mut tx, new, &message).await?;
@@ -1002,7 +1046,11 @@ pub(crate) async fn send_message(
         _ if access.post().is_some() => posts::replied(&mut tx, &message).await?,
         _ => Follows::default(),
     };
-    persist_event(
+    // It has its revision, and neither reactions nor link previews yet.
+    if reply_to.is_some() {
+        replies::for_messages(&mut *tx, std::slice::from_mut(&mut message), None).await?;
+    }
+    enqueue_event(
         &mut tx,
         access.event_server_id(),
         EventKind::C,
@@ -1012,6 +1060,7 @@ pub(crate) async fn send_message(
     .await?;
     tx.commit().await?;
     info!(channel_id = %written_to, message_id = %message.id, "message created");
+    attachments::media::wake(&state, &message.attachments);
     if let (Some(_), Some(pick), Some(gifs)) = (&message.gif, &body.gif, &state.gifs) {
         // The slug as Klipy handed it out, search token included: the
         // token ties the share to the search that found it.
@@ -1216,8 +1265,7 @@ async fn update_message(
         spoilers,
         removed: removed.iter().map(|a| a.id).collect(),
     };
-    // Attachments only, also with the text sent along unchanged (the desktop
-    // app does, for servers from before #575).
+    // Attachments only, also with the text sent along unchanged, as the apps do.
     if content == current.content {
         let message = edit_files_only(
             &state,
@@ -1760,10 +1808,10 @@ async fn delete_message(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// How many messages one transaction of [`delete_recent_in_server`] deletes.
+/// How many messages one transaction of [`delete_written_in_server`] deletes.
 const DELETE_BATCH: i64 = 200;
 
-/// A message [`delete_recent_in_server`] deleted.
+/// A message [`delete_written_in_server`] deleted.
 #[derive(FromRow)]
 struct Deleted {
     id: Uuid,
@@ -1779,27 +1827,30 @@ struct Deleted {
     pushed: bool,
 }
 
-/// Deletes `author`'s messages in the server's channels written at or after
-/// `since` (a ban, GEL-118), each as [`delete_message`] does: a delete
+/// Deletes `author`'s messages in the server's channels written from `since`
+/// to `until` (a ban, GEL-118), each as [`delete_message`] does: a delete
 /// event for the channel and a recall of its pushes, and the forum posts
-/// `author` opened since then that nobody else wrote in. One channel and up to
+/// `author` opened in that time that nobody else wrote in. One channel and up to
 /// [`DELETE_BATCH`] messages per transaction, so no channel lock is held
-/// long. The caller makes sure `author` writes nothing new there.
-pub(crate) async fn delete_recent_in_server(
+/// long.
+pub(crate) async fn delete_written_in_server(
     state: &AppState,
     server: Uuid,
     author: Uuid,
     since: DateTime<Utc>,
+    until: DateTime<Utc>,
 ) -> Result<(), ApiError> {
     loop {
         let mut tx = state.db.begin().await?;
         let channel: Option<(Uuid, Option<Uuid>)> = sqlx::query_as(
             "SELECT m.channel_id, c.parent_id FROM messages m JOIN channels c ON c.id = m.channel_id \
-             WHERE c.server_id = $1 AND m.author_id = $2 AND m.created_at >= $3 LIMIT 1",
+             WHERE c.server_id = $1 AND m.author_id = $2 \
+               AND m.created_at BETWEEN $3 AND $4 LIMIT 1",
         )
         .bind(server)
         .bind(author)
         .bind(since)
+        .bind(until)
         .fetch_optional(&mut *tx)
         .await?;
         let Some((channel, forum)) = channel else {
@@ -1809,7 +1860,8 @@ pub(crate) async fn delete_recent_in_server(
         let deleted: Vec<Deleted> = sqlx::query_as(
             "DELETE FROM messages m USING users u \
              WHERE u.id = m.author_id AND m.id IN (SELECT id FROM messages \
-                 WHERE channel_id = $1 AND author_id = $2 AND created_at >= $3 LIMIT $4) \
+                 WHERE channel_id = $1 AND author_id = $2 \
+                   AND created_at BETWEEN $3 AND $4 LIMIT $5) \
              RETURNING m.id, m.created_at, m.sender_only, u.name AS author_name, \
                  m.mentions_everyone, m.mentions || m.hidden_mentions AS mentioned, \
                  m.content, m.mention_roles, m.reply_to, \
@@ -1818,6 +1870,7 @@ pub(crate) async fn delete_recent_in_server(
         .bind(channel)
         .bind(author)
         .bind(since)
+        .bind(until)
         .bind(DELETE_BATCH)
         .fetch_all(&mut *tx)
         .await?;
@@ -1866,12 +1919,13 @@ pub(crate) async fn delete_recent_in_server(
         }
     }
     let mut tx = state.db.begin().await?;
-    let empty = posts::remove_empty(&mut tx, author, Some((server, since))).await?;
+    let empty = posts::remove_empty(&mut tx, author, Some((server, since, until))).await?;
     tx.commit().await?;
     posts::announce_removed(state, &empty).await;
     Ok(())
 }
 
+/// Gives `message` a new revision and queues it as everyone reads it now.
 async fn persist_event(
     db: &mut sqlx::PgConnection,
     server: Uuid,
@@ -1880,6 +1934,26 @@ async fn persist_event(
     reader: Option<Reader>,
 ) -> Result<(), ApiError> {
     reactions::populate(db, message).await?;
+    // The quote as everyone reads it; the answer's below (GEL-21).
+    replies::for_messages(&mut *db, std::slice::from_mut(message), None).await?;
+    previews::for_messages(&mut *db, std::slice::from_mut(message)).await?;
+    message.revision = delivery::revision(db).await?;
+    sqlx::query("UPDATE messages SET revision=$2 WHERE id=$1")
+        .bind(message.id)
+        .bind(message.revision)
+        .execute(&mut *db)
+        .await?;
+    enqueue_event(db, server, kind, message, reader).await
+}
+
+/// Queues `message`, complete and with its revision, for the sockets.
+async fn enqueue_event(
+    db: &mut sqlx::PgConnection,
+    server: Uuid,
+    kind: EventKind,
+    message: &mut Message,
+    reader: Option<Reader>,
+) -> Result<(), ApiError> {
     // A sender-only message (#619) is read by its author alone, in a DM,
     // which shows its whole history.
     let reader = if message.sender_only {
@@ -1890,15 +1964,6 @@ async fn persist_event(
     } else {
         reader
     };
-    // The quote as everyone reads it; the answer's below (GEL-21).
-    replies::for_messages(&mut *db, std::slice::from_mut(message), None).await?;
-    previews::for_messages(&mut *db, std::slice::from_mut(message)).await?;
-    message.revision = delivery::revision(db).await?;
-    sqlx::query("UPDATE messages SET revision=$2 WHERE id=$1")
-        .bind(message.id)
-        .bind(message.revision)
-        .execute(&mut *db)
-        .await?;
     let mut shared = message.clone();
     // Whether a reader sees the original's channel is theirs alone: each
     // socket is given its own ([`forwards::origins`]).
@@ -1995,12 +2060,22 @@ pub(crate) async fn write_line(
     .bind(sqlx::types::Json(line))
     .fetch_one(&mut *db)
     .await?;
+    let mut message = stored(db, id, None).await?;
+    persist_event(db, server, EventKind::C, &mut message, None).await
+}
+
+/// Message `id` as `viewer` reads it, or everyone, without its attachments.
+async fn stored(
+    tx: &mut PgConnection,
+    id: Uuid,
+    viewer: Option<Uuid>,
+) -> Result<Message, ApiError> {
     let row = sqlx::query_as::<_, MessageRow>(MESSAGE_BY_ID_SQL)
         .bind(id)
-        .bind(None::<Uuid>)
-        .fetch_one(&mut *db)
+        .bind(viewer)
+        .fetch_one(&mut *tx)
         .await?;
-    persist_event(db, server, EventKind::C, &mut Message::from(row), None).await
+    Ok(Message::from(row))
 }
 
 /// GEL-21: puts what everyone reads on `message` (text, edit time, alt
@@ -2126,13 +2201,8 @@ async fn suppress_previews(
     }
     if removed {
         // Read again under the lock: an edit may have landed since `current`.
-        let row = sqlx::query_as::<_, MessageRow>(MESSAGE_BY_ID_SQL)
-            .bind(message_id)
-            .bind(None::<Uuid>)
-            .fetch_one(&mut *tx)
-            .await?;
-        let mut message = Message::from(row);
-        message.attachments = current.attachments;
+        let mut message = stored(&mut tx, message_id, None).await?;
+        message.attachments = attachments::for_message(&mut *tx, message_id).await?;
         persist_event(
             &mut tx,
             access.event_server_id(),
@@ -2195,12 +2265,7 @@ pub(crate) async fn attach_previews(
         .execute(&mut *tx)
         .await?;
     }
-    let row = sqlx::query_as::<_, MessageRow>(MESSAGE_BY_ID_SQL)
-        .bind(job.message_id)
-        .bind(None::<Uuid>)
-        .fetch_one(&mut *tx)
-        .await?;
-    let mut message = Message::from(row);
+    let mut message = stored(&mut tx, job.message_id, None).await?;
     message.attachments = attachments::for_message(&mut *tx, job.message_id).await?;
     persist_event(&mut tx, job.server_id, EventKind::E, &mut message, None).await?;
     tx.commit().await?;
@@ -2445,16 +2510,28 @@ pub(crate) async fn lock_access(
     channel_id: Uuid,
     user_id: Uuid,
 ) -> Result<MessagingChannel, ApiError> {
-    sqlx::query(
+    let server: Option<Uuid> = sqlx::query_scalar(
         "SELECT s.id FROM servers s JOIN channels c ON c.server_id=s.id WHERE c.id=$1 FOR SHARE OF s",
     )
     .bind(channel_id)
     .fetch_optional(&mut *tx)
     .await?;
+    // A server channel's lists and its deletion need the server row
+    // exclusively, so it is read before the lock, which others wait for. A
+    // post's title and deletion need only the channel lock.
+    let settled = match server {
+        Some(_) => channel::get(&mut *tx, channel_id)
+            .await?
+            .filter(|channel| channel.kind != ChannelKind::Post),
+        None => None,
+    };
     delivery::lock_channel(&mut *tx, channel_id).await?;
-    let channel = channel::get(&mut *tx, channel_id)
-        .await?
-        .ok_or(ApiError::NotFound)?;
+    let channel = match settled {
+        Some(channel) => channel,
+        None => channel::get(&mut *tx, channel_id)
+            .await?
+            .ok_or(ApiError::NotFound)?,
+    };
     if let Some(server) = channel.server_id {
         let member = membership::load(&mut *tx, server, user_id).await?;
         return server_channel(member, channel);

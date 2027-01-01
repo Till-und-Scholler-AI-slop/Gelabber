@@ -1,22 +1,13 @@
 //! Group conversations among friends (GEL-311): created, named, added to
 //! and left by their members, and read by each from when they joined.
 
-use crate::common;
+use crate::common::{self, person, post_message as say};
 
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use common::{Client, Response};
-
-async fn person(state: &gelabber_api::AppState, name: &str) -> Client {
-    let mut client = Client::with_state(state.clone());
-    client.bootstrap().await;
-    let email = format!("{}@example.com", name.to_lowercase());
-    let res = client.register(&email, "test-pass-123", name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
 
 /// Ada is friends with each of the others; they are not friends with each
 /// other.
@@ -69,31 +60,10 @@ async fn group_of_three(w: &mut World) -> String {
     res.body["id"].as_str().unwrap().to_owned()
 }
 
-async fn say(client: &mut Client, channel: &str, text: &str) -> Value {
-    let res = client
-        .send(
-            Method::POST,
-            &format!("/api/channels/{channel}/messages"),
-            Some(json!({ "content": text })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    res.body
-}
-
 /// The texts `client` reads in `channel`, system lines by their kind.
 async fn history(client: &mut Client, channel: &str) -> Vec<String> {
-    let res = client
-        .send(
-            Method::GET,
-            &format!("/api/channels/{channel}/messages"),
-            None,
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    let mut texts: Vec<String> = res.body["messages"]
-        .as_array()
-        .unwrap()
+    let messages = common::history(client, channel).await;
+    let mut texts: Vec<String> = messages
         .iter()
         .map(|m| match m["system"]["kind"].as_str() {
             Some(kind) => format!("[{kind}]"),
@@ -106,17 +76,8 @@ async fn history(client: &mut Client, channel: &str) -> Vec<String> {
 
 /// The system lines of `channel`, oldest first.
 async fn lines(client: &mut Client, channel: &str) -> Vec<Value> {
-    let res = client
-        .send(
-            Method::GET,
-            &format!("/api/channels/{channel}/messages"),
-            None,
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    let mut lines: Vec<Value> = res.body["messages"]
-        .as_array()
-        .unwrap()
+    let messages = common::history(client, channel).await;
+    let mut lines: Vec<Value> = messages
         .iter()
         .filter(|m| !m["system"].is_null())
         .cloned()
@@ -136,7 +97,7 @@ async fn list_ids(client: &mut Client) -> Vec<String> {
         .collect()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_group_starts_with_friends_and_lists_everyone_in_it(pool: PgPool) {
     let mut w = World::new(common::state(pool)).await;
     let (ada, bob, cara) = (World::id(&w.ada), World::id(&w.bob), World::id(&w.cara));
@@ -191,7 +152,7 @@ async fn a_group_starts_with_friends_and_lists_everyone_in_it(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn creating_checks_the_people_and_the_name(pool: PgPool) {
     let mut w = World::new(common::state(pool)).await;
     let (ada, bob, cara) = (World::id(&w.ada), World::id(&w.bob), World::id(&w.cara));
@@ -221,7 +182,7 @@ async fn creating_checks_the_people_and_the_name(pool: PgPool) {
     assert!(list_ids(&mut w.ada).await.is_empty());
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn only_friends_of_the_one_who_adds_join_and_the_refusal_names_them(pool: PgPool) {
     let mut w = World::new(common::state(pool.clone())).await;
     let (bob, cara, dan) = (World::id(&w.bob), World::id(&w.cara), World::id(&w.dan));
@@ -259,7 +220,7 @@ async fn block(client: &mut Client, user: &str) {
     assert!(res.status.is_success(), "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_block_either_way_keeps_people_apart(pool: PgPool) {
     let mut w = World::new(common::state(pool)).await;
     let (bob, cara, dan) = (World::id(&w.bob), World::id(&w.cara), World::id(&w.dan));
@@ -291,7 +252,7 @@ async fn a_block_either_way_keeps_people_apart(pool: PgPool) {
     assert!(lines(&mut w.ada, &id).await.is_empty());
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn renaming_writes_a_line_with_the_new_name(pool: PgPool) {
     let mut w = World::new(common::state(pool)).await;
     let id = group_of_three(&mut w).await;
@@ -360,7 +321,7 @@ async fn renaming_writes_a_line_with_the_new_name(pool: PgPool) {
     assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn adding_writes_one_line_and_a_group_holds_ten(pool: PgPool) {
     let mut w = World::new(common::state(pool)).await;
     let id = group_of_three(&mut w).await;
@@ -421,7 +382,7 @@ async fn adding_writes_one_line_and_a_group_holds_ten(pool: PgPool) {
     assert_eq!(res.status, StatusCode::CONFLICT, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn creating_and_adding_have_a_limit_per_account(pool: PgPool) {
     let mut w = World::new(common::state(pool)).await;
     let (bob, cara) = (World::id(&w.bob), World::id(&w.cara));
@@ -435,7 +396,7 @@ async fn creating_and_adding_have_a_limit_per_account(pool: PgPool) {
     assert_eq!(last, StatusCode::TOO_MANY_REQUESTS);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn leaving_writes_a_line_and_the_last_one_out_deletes_the_group(pool: PgPool) {
     let mut w = World::new(common::state(pool.clone())).await;
     let id = group_of_three(&mut w).await;
@@ -470,7 +431,7 @@ async fn leaving_writes_a_line_and_the_last_one_out_deletes_the_group(pool: PgPo
     assert_eq!((channels, messages), (0, 0));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn someone_added_again_reads_only_from_then_on(pool: PgPool) {
     let mut w = World::new(common::state(pool)).await;
     let id = group_of_three(&mut w).await;
@@ -517,7 +478,7 @@ async fn someone_added_again_reads_only_from_then_on(pool: PgPool) {
     assert_eq!(row.unwrap()["unread_count"], 2, "{}", unread.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn pinning_works_and_closing_is_refused(pool: PgPool) {
     let mut w = World::new(common::state(pool)).await;
     let id = group_of_three(&mut w).await;
@@ -554,7 +515,7 @@ fn names(body: &Value, id: &str) -> bool {
     body.to_string().contains(id)
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn who_left_reads_and_does_nothing_more_there(pool: PgPool) {
     let mut w = World::new(common::state(pool)).await;
     let id = group_of_three(&mut w).await;
@@ -652,15 +613,14 @@ async fn who_left_reads_and_does_nothing_more_there(pool: PgPool) {
     }
     // The bookmark stays, without the message.
     let saved = w.bob.send(Method::GET, "/api/me/bookmarks", None).await;
-    let saved = &saved.body["bookmarks"][0];
-    assert!(
-        saved["saved"].is_null() || saved["saved"]["message"].is_null(),
-        "{saved}"
-    );
+    let bookmarks = saved.body["bookmarks"].as_array().unwrap();
+    assert_eq!(bookmarks.len(), 1, "{}", saved.body);
+    assert_eq!(bookmarks[0]["message_id"], message, "{}", saved.body);
+    assert_eq!(bookmarks[0]["saved"], Value::Null, "{}", saved.body);
 }
 
 /// Each answer that lists conversations or what is in them has the group.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn every_list_has_the_group(pool: PgPool) {
     let mut w = World::new(common::state(pool)).await;
     let id = group_of_three(&mut w).await;
@@ -745,7 +705,7 @@ fn frame_about<'a>(op: &'a str, channel: &'a str) -> impl Fn(&Value) -> bool + '
 }
 
 /// Every member's sockets hear of a change.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn group_frames_reach_every_socket_of_the_members(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool).await;
     let mut w = World::new(state).await;
@@ -770,7 +730,7 @@ async fn group_frames_reach_every_socket_of_the_members(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn who_leaves_hears_nothing_more_of_the_group(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool).await;
     let mut w = World::new(state).await;
@@ -812,7 +772,7 @@ async fn who_leaves_hears_nothing_more_of_the_group(pool: PgPool) {
     assert_eq!(err["e"], "not_found");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_mention_reaches_only_members_and_everyone_reaches_nobody(pool: PgPool) {
     let mut w = World::new(common::state(pool)).await;
     let id = group_of_three(&mut w).await;
@@ -849,7 +809,7 @@ async fn a_mention_reaches_only_members_and_everyone_reaches_nobody(pool: PgPool
 
 /// A forward out of a group says to a member where the original is: in
 /// every answer that carries it, and in its live and its replayed event.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_forward_out_of_a_group_names_it_to_a_member(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool).await;
     let mut w = World::new(state).await;

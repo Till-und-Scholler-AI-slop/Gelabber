@@ -1,59 +1,55 @@
-//! "Regeln" (GEL-160, web pages/RulesSettings.tsx): the text, whether
-//! members have to accept it, and for the owner "Alle erneut fragen".
+//! Whether members have to accept the server's rules (GEL-160, web
+//! pages/RulesSettings.tsx), and for the owner "Alle erneut fragen".
 
 use egui::Ui;
-use gelabber_client::{OpState, Role, Rules, ServerDetail};
+use gelabber_client::{OpState, Role, ServerDetail};
 use gelabber_i18n::server_settings as texts;
 use uuid::Uuid;
 
-use super::server_text::{self, RULES};
 use crate::app::AppCtx;
 use crate::screens::settings::controls::{self, Confirm, Status};
 use crate::theme::space;
 use crate::widgets::{Button, InlineStatus};
 
 #[derive(Default)]
-pub(super) struct Section {
-    text: server_text::Form,
+pub(super) struct Rules {
     /// The requirement picked, until the server answered.
     pick: Option<bool>,
     /// How "Alle erneut fragen" went.
     status: Status,
 }
 
-impl Section {
-    pub(super) fn unsaved(&self) -> bool {
-        self.text.unsaved()
-    }
-
+impl Rules {
+    /// Whether the rules have to be accepted; there is nothing to accept
+    /// without a text.
     pub(super) fn show(&mut self, ui: &mut Ui, app: &mut AppCtx, detail: &ServerDetail) {
-        let rules = detail.rules.as_ref();
-        controls::column(ui, 560.0, |ui| {
-            let saved = rules.map_or("", |rules| rules.text.as_str());
-            self.text.show(ui, app, detail, &RULES, saved);
-            let Some(rules) = rules else {
-                return;
-            };
-            ui.add_space(space::S5);
-            self.requirement(ui, app, detail.server.id, rules);
-            if rules.required && detail.server.role == Role::Owner {
-                ui.add_space(space::S3);
-                self.ask_again(ui, app, detail.server.id);
-            }
-        });
+        let Some(rules) = detail.rules.as_ref() else {
+            return;
+        };
+        ui.add_space(space::S6);
+        self.requirement(ui, app, detail.server.id, rules);
+        if rules.required && detail.server.role == Role::Owner {
+            ui.add_space(space::S3);
+            self.ask_again(ui, app, detail.server.id);
+        }
     }
 
-    fn requirement(&mut self, ui: &mut Ui, app: &AppCtx, server: Uuid, rules: &Rules) {
+    fn requirement(
+        &mut self,
+        ui: &mut Ui,
+        app: &AppCtx,
+        server: Uuid,
+        rules: &gelabber_client::Rules,
+    ) {
         let saving = pending(app, &format!("rules_required:{server}"));
         if !saving {
             self.pick = None;
         }
         let mut on = self.pick.unwrap_or(rules.required);
-        if controls::switch_row_open(
+        if controls::switch_row(
             ui,
             "rules-required",
-            texts::rules_required_label(),
-            Some(texts::rules_required_hint()),
+            controls::Named::new(texts::rules_required_label()).hint(texts::rules_required_hint()),
             &mut on,
             saving,
         ) {

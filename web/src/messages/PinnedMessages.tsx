@@ -4,36 +4,16 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { scopeGeneration, useUserId } from "../auth/scope.ts";
 import { BlockedFold } from "../blocks/BlockedFold.tsx";
 import { useBlockedRuns } from "../blocks/useBlockedRuns.ts";
-import { BotLabel } from "../components/BotLabel.tsx";
-import { FileSummary } from "../components/FileSummary.tsx";
-import { formatFull, formatWhen } from "../components/messageTime.ts";
+import { CloseIcon, FileIcon } from "../components/Icons.tsx";
 import { personName } from "../components/personName.ts";
-import { Button } from "../components/ui/Button.tsx";
+import { SmallRow } from "../components/SmallRow.tsx";
+import { SkeletonRows } from "../components/ui/Skeleton.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { messageExcerpt, type Names } from "./excerpt.ts";
 import { markPinsSeen, type Pins } from "./pins.ts";
 import { useSpoilersShown } from "./spoilers.ts";
 import type { Message } from "./types.ts";
-
-/** The pin list of a conversation, shown where its history was (GEL-116). */
-export function PinnedMessages({
-  onClose,
-  ...pins
-}: PinListProps & { onClose: () => void }) {
-  const t = useT(chat);
-  return (
-    <section className="lr-search" aria-label={t("pins.title")}>
-      <div className="lr-search-summary">
-        <span>{t("pins.title")}</span>
-        <button type="button" onClick={onClose} className="lr-search-close">
-          {t("pane.backToChat")}
-        </button>
-      </div>
-      <PinList {...pins} />
-    </section>
-  );
-}
 
 export type PinListProps = {
   channelId: string;
@@ -45,6 +25,8 @@ export type PinListProps = {
   onJump: (id: string) => void;
   /** None where the user may not unpin. */
   onUnpin?: (message: Message) => void;
+  /** Only the first of them: a part of the overview. */
+  few?: number;
 };
 
 export function PinList({
@@ -54,6 +36,7 @@ export function PinList({
   fold,
   onJump,
   onUnpin,
+  few,
 }: PinListProps) {
   const t = useT(chat);
   const client = useQueryClient();
@@ -61,11 +44,12 @@ export function PinList({
   const generation = scopeGeneration();
   const unseen = query.data?.unseen ?? false;
   useEffect(() => {
-    if (unseen) markPinsSeen(client, { userId, generation }, channelId);
-  }, [unseen, client, userId, generation, channelId]);
+    if (unseen && few === undefined)
+      markPinsSeen(client, { userId, generation }, channelId);
+  }, [few, unseen, client, userId, generation, channelId]);
   const rows = useMemo(
-    () => query.data?.pins.map((pin) => pin.message) ?? [],
-    [query.data],
+    () => query.data?.pins.slice(0, few).map((pin) => pin.message) ?? [],
+    [query.data, few],
   );
   const runs = useBlockedRuns(rows, fold);
   const spoilersShown = useSpoilersShown();
@@ -77,10 +61,10 @@ export function PinList({
     <div
       ref={list}
       tabIndex={-1}
-      className="lr-search-results"
+      className={few === undefined ? "lr-search-results" : undefined}
       aria-busy={query.isFetching || undefined}
     >
-      {query.isPending ? <p>{t("pins.loading")}</p> : null}
+      {query.isPending ? <SkeletonRows count={3} avatars /> : null}
       {query.isError && !query.data ? (
         <div role="alert">
           <p>{t("pins.failed")}</p>
@@ -107,66 +91,38 @@ export function PinList({
         // A voice message is named by its excerpt already.
         const files = message.attachments.filter((file) => !file.voice);
         return (
-          <article
+          <SmallRow
             key={message.id}
-            className="lr-pin"
-            aria-label={t("menu.label", { name })}
+            author={message.author}
+            at={message.created_at}
+            label={t("search.hitLabel", { name, text })}
+            onOpen={() => onJump(message.id)}
+            actions={
+              onUnpin
+                ? [
+                    {
+                      label: t("pins.unpin"),
+                      icon: <CloseIcon size={14} />,
+                      onSelect: () => {
+                        // The button goes with its row.
+                        list.current?.focus({ preventScroll: true });
+                        onUnpin(message);
+                      },
+                    },
+                  ]
+                : []
+            }
           >
-            <p>
-              <strong>
-                {name}
-                <BotLabel of={message.author} />
-              </strong>
-              <time
-                dateTime={message.created_at}
-                title={formatFull(message.created_at)}
-              >
-                {formatWhen(message.created_at)}
-              </time>
-            </p>
-            {text ? <p className="lr-message-excerpt-text">{text}</p> : null}
-            {files.length > 0 ? (
-              <ul
-                className="lr-composer-attachments"
-                aria-label={t("composer.attachmentsLabel")}
-              >
-                {files.map((file) => (
-                  <li key={file.id} className="lr-composer-attachment">
-                    {file.spoiler && !spoilersShown ? (
-                      // "Springen" leads to where it can be revealed.
-                      <div>
-                        <p>{t("attachment.spoiler")}</p>
-                      </div>
-                    ) : (
-                      <FileSummary file={file} />
-                    )}
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-            <div className="lr-pin-actions">
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() => onJump(message.id)}
-              >
-                {t("pane.jump")}
-              </Button>
-              {onUnpin ? (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => {
-                    // The button goes with its row.
-                    list.current?.focus({ preventScroll: true });
-                    onUnpin(message);
-                  }}
-                >
-                  {t("pins.unpin")}
-                </Button>
-              ) : null}
-            </div>
-          </article>
+            {text}
+            {files.map((file) => (
+              <span key={file.id} className="lr-small-row__file">
+                <FileIcon size={14} />
+                {file.spoiler && !spoilersShown
+                  ? t("attachment.spoiler")
+                  : file.filename}
+              </span>
+            ))}
+          </SmallRow>
         );
       })}
     </div>

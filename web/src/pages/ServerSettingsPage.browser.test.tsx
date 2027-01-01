@@ -22,12 +22,13 @@ import {
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
+// The app's sheet: the rows have their real heights.
+import "../index.css";
 import { scopeGeneration } from "../auth/scope.ts";
 import { useConfirm } from "../components/confirm.ts";
 import { ConfirmHost } from "../components/ConfirmHost.tsx";
 import { useSession } from "../auth/session.ts";
 import { directoryKeys } from "../discover/queries.ts";
-import { useKeptSteps } from "../servers/firstSteps.ts";
 import { useLastChannel } from "../servers/lastChannel.ts";
 import { serverKeys } from "../servers/queries.ts";
 import { useLeaveFromMenu } from "../servers/leave.ts";
@@ -42,50 +43,26 @@ import type {
 import { getGateway } from "../ws/client.ts";
 import type { ErrFrame } from "../ws/protocol.ts";
 import { useRealtimeBridge } from "../ws/useRealtime.ts";
+import {
+  serverSettingsHash,
+  type ServerSettingsPageId,
+} from "./serverSettingsPages.ts";
 import { ServerSettingsPage } from "./ServerSettingsPage.tsx";
 import { recordSettingsOrigin } from "./settingsClose.ts";
+import {
+  fakeMember,
+  fakeRole,
+  fakeServerDetail,
+} from "../servers/fixtures.testing.ts";
 
-const SERVER: ServerDetail = {
-  default_notify_level: "all",
-  afk_channel_id: null,
-  afk_timeout_s: 900,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
+const SERVER = fakeServerDetail({
   id: "s1",
   name: "Wohnzimmer",
   owner_id: "lena",
   created_at: "2026-09-13T00:00:00Z",
   role: "member",
   permissions: [],
-  member_permissions: [],
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
-  categories: [],
-  channels: [],
-  members: [],
-  roles: [],
-  emoji: [],
-  welcome: null,
-  directory_join_mode: null,
-  channel_notices: [],
-  forums: true,
-  rules: null,
-};
+});
 
 const LOUNGE = "0190f6b2-0000-7000-8000-0000000000c1";
 
@@ -104,13 +81,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-/** The settings page of `server` at `/s/s1/settings`, as u1 sees it, in
- * `layout`. */
+/** The page `at` of the settings of `server`, as u1 sees it, in `layout`. */
 async function open(
   server: ServerDetail,
-  directory = false,
+  at: ServerSettingsPageId,
   history: RouterHistory = createMemoryHistory({
-    initialEntries: ["/s/s1/settings"],
+    initialEntries: [`/s/s1/settings#${serverSettingsHash(at)}`],
   }),
   layout: () => ReactNode = () => <Outlet />,
 ) {
@@ -120,7 +96,7 @@ async function open(
   const generation = scopeGeneration();
   client.setQueryData(serverKeys.detail("u1", generation, "s1"), server);
   client.setQueryData(directoryKeys.status("u1", generation), {
-    enabled: directory,
+    enabled: true,
     languages: [],
     topics: [],
   });
@@ -152,9 +128,12 @@ async function open(
     ]),
     history,
   });
+  await page.viewport(1000, 800);
   await render(
     <QueryClientProvider client={client}>
-      <RouterProvider router={router as never} />
+      <div style={{ display: "flex", height: "100vh" }}>
+        <RouterProvider router={router as never} />
+      </div>
       <ConfirmHost />
     </QueryClientProvider>,
   );
@@ -163,49 +142,72 @@ async function open(
 
 it("opened without an origin, the page closes to the server's last channel", async () => {
   useLastChannel.getState().remember("u1", "s1", "c9");
-  const router = await open(SERVER);
+  const router = await open(SERVER, "mitglieder");
 
   await page.getByRole("button", { name: "Einstellungen schließen" }).click();
   await expect.poll(() => router.state.location.pathname).toBe("/s/s1/c/c9");
 });
 
-it("goes to a section linked to while the page is open (GEL-146)", async () => {
+const goTo = (
+  router: Awaited<ReturnType<typeof open>>,
+  at: ServerSettingsPageId,
+) =>
+  router.navigate({
+    to: "/s/$serverId/settings",
+    params: { serverId: "s1" },
+    hash: serverSettingsHash(at),
+  });
+
+it("goes to a page linked to while another is open, and says so (GEL-146)", async () => {
+  stubApi(() => undefined);
   const router = await open(
     { ...SERVER, permissions: ["moderate_members"] },
-    true,
+    "mitglieder",
   );
-  const heading = page.getByRole("heading", { name: "Verzeichnis" });
-  await expect.element(heading).toBeVisible();
-  // Twice: the reader may have scrolled on in between.
-  for (let time = 0; time < 2; time += 1) {
-    await router.navigate({
-      to: "/s/$serverId/settings",
-      params: { serverId: "s1" },
-      hash: "server-settings-verzeichnis",
-    });
-    await expect.element(heading).toHaveFocus();
-    (document.activeElement as HTMLElement).blur();
-  }
+  // The address a notification still has.
+  await router.navigate({
+    to: "/s/$serverId/settings",
+    params: { serverId: "s1" },
+    hash: "server-settings-beitrittsanfragen",
+  });
+  await expect
+    .element(page.getByRole("heading", { name: "Offen", level: 1 }))
+    .toHaveFocus();
+  await expect
+    .element(page.getByRole("searchbox", { name: "Mitglieder suchen" }))
+    .not.toBeInTheDocument();
+});
+
+it("keeps what is typed on a page while another is open", async () => {
+  stubApi(() => undefined);
+  const router = await open(
+    { ...SERVER, permissions: ["manage_server"] },
+    "auftritt",
+  );
+  await nameField().fill("Küche");
+  await goTo(router, "statistik");
+  await expect
+    .element(page.getByRole("heading", { name: "Statistik", level: 1 }))
+    .toBeVisible();
+  await expect.element(nameField()).not.toBeInTheDocument();
+  await goTo(router, "auftritt");
+  await expect.element(nameField()).toHaveValue("Küche");
 });
 
 it("filters the members as one types into the search (GEL-166)", async () => {
-  const member = (user_id: string, name: string) => ({
-    user_id,
-    name,
-    username: name.toLowerCase(),
-    avatar_url: null,
-    nickname: null,
-    server_avatar_url: null,
-    joined_at: "2026-09-13T00:00:00Z",
-    deactivated: false,
-    bot: false,
-    role: "member" as const,
-    role_ids: [],
-  });
-  await open({
-    ...SERVER,
-    members: [member("u1", "Mira"), member("u2", "Jonas"), member("u3", "Ada")],
-  });
+  const member = (user_id: string, name: string) =>
+    fakeMember(user_id, name, { joined_at: "2026-09-13T00:00:00Z" });
+  await open(
+    {
+      ...SERVER,
+      members: [
+        member("u1", "Mira"),
+        member("u2", "Jonas"),
+        member("u3", "Ada"),
+      ],
+    },
+    "mitglieder",
+  );
   const row = (name: string) =>
     page.getByRole("listitem").filter({ hasText: name });
   const search = page.getByRole("searchbox", { name: "Mitglieder suchen" });
@@ -217,7 +219,7 @@ it("filters the members as one types into the search (GEL-166)", async () => {
 
   await search.fill("niemand");
   await expect
-    .element(page.getByText("Keine Mitglieder gefunden"))
+    .element(page.getByText("Keine Mitglieder gefunden."))
     .toBeVisible();
 });
 
@@ -244,18 +246,13 @@ function stubSafety(answer: (body: unknown) => [number, unknown]) {
             min_account_age_days: 7,
             flagged_members: [],
           };
-      return Promise.resolve(
-        new Response(JSON.stringify(body), {
-          status,
-          headers: { "Content-Type": "application/json" },
-        }),
-      );
+      return Promise.resolve(Response.json(body, { status }));
     }),
   );
   return puts;
 }
 
-const safety = () => page.getByRole("region", { name: "Sicherheit" });
+const safety = () => page.getByRole("region", { name: "Schutz" });
 const limitField = () =>
   safety().getByRole("textbox", { name: "Erwähnungen pro Nachricht" });
 const wordsField = () =>
@@ -266,7 +263,7 @@ it("saves the limit and the words as the server stores them (GEL-154)", async ()
     200,
     { ...(sent as object), flagged_members: [] },
   ]);
-  await open({ ...SERVER, permissions: ["manage_server"] });
+  await open({ ...SERVER, permissions: ["manage_server"] }, "schutz");
 
   await expect.element(limitField()).toHaveValue("20");
   await expect.element(wordsField()).toHaveValue("spam");
@@ -298,148 +295,77 @@ it("saves the limit and the words as the server stores them (GEL-154)", async ()
 });
 
 it("saves the default notifications at once, Alle Nachrichten as all (GEL-203)", async () => {
-  const patches: unknown[] = [];
   const manager = {
     ...SERVER,
     permissions: ["manage_server" as const],
     default_notify_level: "mentions" as const,
   };
-  vi.stubGlobal(
-    "fetch",
-    vi.fn((input: RequestInfo | URL, init: RequestInit = {}) => {
-      const path = new URL(String(input), location.href).pathname;
-      let body: unknown = { csrf_token: "csrf" };
-      if (/\/(invites|bots|webhooks)$/.test(path)) body = [];
-      if (path === "/api/servers/s1/safety")
-        body = {
-          mention_limit: null,
-          blocked_name_words: [],
-          wait_minutes: null,
-          min_account_age_days: null,
-          flagged_members: [],
-        };
-      if (path === "/api/servers/s1" && init.method === "PATCH") {
-        const sent = JSON.parse(String(init.body)) as object;
-        patches.push(sent);
-        body = { ...manager, ...sent };
-      }
-      return Promise.resolve(
-        new Response(JSON.stringify(body), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        }),
-      );
-    }),
-  );
-  await open(manager);
-  const choice = page.getByRole("group", {
-    name: "Standard-Benachrichtigungen",
-  });
-  const all = choice.getByRole("radio", { name: "Alle Nachrichten" });
-
+  const patches = stubPatches(manager);
+  await open(manager, "mitglieder");
+  const more = page.getByRole("button", { name: "Weitere Aktionen" });
+  await more.click();
+  await page
+    .getByRole("menuitem", { name: "Standard für neue Mitglieder" })
+    .click();
   await expect
-    .element(choice.getByRole("radio", { name: "Nur @Erwähnungen" }))
+    .element(page.getByRole("menuitemradio", { name: "Nur @Erwähnungen" }))
     .toBeChecked();
-  await expect
-    .element(choice)
-    .toHaveAccessibleDescription(
-      "Für Mitglieder ohne eigene Einstellung für diesen Server: Push, Zähler und Hinweise folgen dieser Stufe.",
-    );
-  await all.click();
-
-  await expect.element(all).toBeChecked();
+  await page.getByRole("menuitemradio", { name: "Alle Nachrichten" }).click();
   await expect.poll(() => patches).toEqual([{ default_notify_level: "all" }]);
 });
 
-describe("the server's accent colour (GEL-232)", () => {
+it("saves the server's accent colour at once, one of its own too, and none again (GEL-232)", async () => {
   const manager = {
     ...SERVER,
     permissions: ["manage_server" as const],
     accent: null as string | null,
   };
-  const hex = () =>
-    page.getByRole("textbox", { name: "Server-Akzentfarbe Hexwert" });
-  const remove = () => page.getByRole("button", { name: "Farbe entfernen" });
+  const patches = stubPatches(manager);
+  await open(manager, "auftritt");
+  const accents = page.getByRole("radiogroup", { name: "Akzentfarbe" });
+  await accents.getByRole("radio", { name: "Blau" }).click();
+  await expect.poll(() => patches).toEqual([{ accent: "#6fb3d9" }]);
 
-  /** Each `PATCH` body; the server then holds the colour. */
-  function stubPatches() {
-    const patches: unknown[] = [];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn((input: RequestInfo | URL, init: RequestInit = {}) => {
-        const path = new URL(String(input), location.href).pathname;
-        let body: unknown = { csrf_token: "csrf" };
-        if (/\/(invites|bots|webhooks)$/.test(path)) body = [];
-        if (path === "/api/servers/s1/safety")
-          body = {
-            mention_limit: null,
-            blocked_name_words: [],
-            wait_minutes: null,
-            min_account_age_days: null,
-            flagged_members: [],
-          };
-        if (path === "/api/servers/s1" && init.method === "PATCH") {
-          const sent = JSON.parse(String(init.body)) as { accent: string };
-          patches.push(sent);
-          body = { ...manager, accent: sent.accent || null };
-        }
-        return Promise.resolve(
-          new Response(JSON.stringify(body), {
-            status: 200,
-            headers: { "Content-Type": "application/json" },
-          }),
-        );
-      }),
-    );
-    return patches;
-  }
+  await accents.getByRole("button", { name: "Eigene" }).click();
+  await page.getByRole("textbox", { name: /Hexwert/ }).fill("#3AA89F");
+  await page.getByRole("button", { name: "Übernehmen" }).click();
+  await expect.poll(() => patches.at(-1)).toEqual({ accent: "#3aa89f" });
 
-  it("is saved, and removed again", async () => {
-    const patches = stubPatches();
-    await open(manager);
-    await expect.element(remove()).not.toBeInTheDocument();
-    await hex().fill("#3AA89F");
-    await userEvent.keyboard("{Enter}");
-    await expect.element(remove()).toBeVisible();
-    // Left, the field shows the colour as it is saved.
-    await userEvent.tab();
-    expect(patches).toEqual([{ accent: "#3aa89f" }]);
-    await expect.element(hex()).toHaveValue("#3aa89f");
-    await remove().click();
-    await expect.element(remove()).not.toBeInTheDocument();
-    expect(patches.at(-1)).toEqual({ accent: "" });
-  });
+  await accents.getByRole("radio", { name: "Keine" }).click();
+  await expect.poll(() => patches.at(-1)).toEqual({ accent: "" });
 });
 
 // GEL-157: new members wait, and young accounts with them.
-it("saves the waiting period and the account age, Aus as null (GEL-157)", async () => {
+it("saves the waiting period and the account age at once, without the typed limit (GEL-157)", async () => {
   const puts = stubSafety((sent) => [
     200,
     { ...(sent as object), flagged_members: [] },
   ]);
-  await open({ ...SERVER, permissions: ["manage_server"] });
-  const wait = () =>
-    safety().getByRole("combobox", { name: "Wartezeit für neue Mitglieder" });
-  const age = () =>
-    safety().getByRole("combobox", { name: "Konto muss älter sein als" });
-
-  await expect.element(wait()).toHaveDisplayValue("Aus");
-  await expect.element(age()).toHaveDisplayValue("7 Tage");
-  await wait().selectOptions("10 Minuten");
-  await age().selectOptions("Aus");
-  await safety().getByRole("button", { name: "Speichern" }).click();
-
-  await expect.element(safety().getByText("Gespeichert.")).toBeVisible();
-  expect(puts).toEqual([
-    {
-      mention_limit: 20,
-      blocked_name_words: ["spam"],
-      wait_minutes: 10,
-      min_account_age_days: null,
-    },
-  ]);
-  await expect.element(wait()).toHaveDisplayValue("10 Minuten");
-  await expect.element(age()).toHaveDisplayValue("Aus");
+  await open({ ...SERVER, permissions: ["manage_server"] }, "schutz");
+  const wait = safety().getByRole("combobox", {
+    name: "Wartezeit für neue Mitglieder",
+  });
+  const age = safety().getByRole("combobox", {
+    name: "Konto muss älter sein als",
+  });
+  await expect.element(wait).toHaveDisplayValue("Aus");
+  await expect.element(age).toHaveDisplayValue("1 Woche");
+  await limitField().fill("50");
+  await wait.selectOptions("10 Min.");
+  await expect.poll(() => puts.length).toBe(1);
+  await expect.element(age).toBeEnabled();
+  await age.selectOptions("Aus");
+  await expect
+    .poll(() => puts)
+    .toEqual(
+      [7, null].map((min_account_age_days) => ({
+        mention_limit: 20,
+        blocked_name_words: ["spam"],
+        wait_minutes: 10,
+        min_account_age_days,
+      })),
+    );
+  await expect.element(limitField()).toHaveValue("50");
 });
 
 it("shows what keeps the safety settings from saving under the field (GEL-154)", async () => {
@@ -451,7 +377,7 @@ it("shows what keeps the safety settings from saving under the field (GEL-154)",
       fields: { blocked_name_words: "too_many" },
     },
   ]);
-  await open({ ...SERVER, permissions: ["manage_server"] });
+  await open({ ...SERVER, permissions: ["manage_server"] }, "schutz");
   await expect.element(limitField()).toHaveValue("20");
 
   // Out of range: said before anything is sent.
@@ -459,9 +385,7 @@ it("shows what keeps the safety settings from saving under the field (GEL-154)",
   await safety().getByRole("button", { name: "Speichern" }).click();
   await expect
     .element(limitField())
-    .toHaveAccessibleDescription(
-      "Gib eine Zahl von 5 bis 100 ein oder lass das Feld leer.",
-    );
+    .toHaveAccessibleDescription(/Gib eine Zahl von 5 bis 100 ein/);
   expect(puts).toEqual([]);
 
   // The server's refusal, under the field it names.
@@ -469,7 +393,7 @@ it("shows what keeps the safety settings from saving under the field (GEL-154)",
   await safety().getByRole("button", { name: "Speichern" }).click();
   await expect
     .element(wordsField())
-    .toHaveAccessibleDescription("Höchstens 100 Wörter.");
+    .toHaveAccessibleDescription(/Höchstens 100 Wörter/);
   expect(puts).toHaveLength(1);
 });
 
@@ -511,42 +435,30 @@ function stubApi(route: (call: Call) => [number, unknown] | undefined) {
       return Promise.resolve(
         status === 204
           ? new Response(null, { status })
-          : new Response(JSON.stringify(answer), {
-              status,
-              headers: { "Content-Type": "application/json" },
-            }),
+          : Response.json(answer, { status }),
       );
     }),
   );
   return writes;
 }
 
-const role = (id: string, name: string, position: number): ServerRole => ({
-  id,
-  server_id: "s1",
-  name,
-  color: "blue",
-  color2: null,
-  icon: null,
-  permissions: [],
-  position,
-  hoist: false,
-  mentionable: false,
-  self_assignable: false,
-  description: null,
-  created_at: "2026-09-13T00:00:00Z",
-});
+/** Each `PATCH` body; the server then holds it, and no colour for "". */
+function stubPatches(server: ServerDetail) {
+  const patches: unknown[] = [];
+  stubApi(({ method, path, body }) => {
+    if (method !== "PATCH" || path !== "/api/servers/s1") return undefined;
+    patches.push(body);
+    const stored = { ...server, ...(body as Partial<ServerDetail>) };
+    return [200, { ...stored, accent: stored.accent || null }];
+  });
+  return patches;
+}
+
+const role = (id: string, name: string, position: number): ServerRole =>
+  fakeRole(id, name, { position, created_at: "2026-09-13T00:00:00Z" });
 const person = (user_id: string, name: string, role_ids: string[] = []) =>
-  ({
-    user_id,
-    name,
-    username: name.toLowerCase(),
-    avatar_url: null,
-    nickname: null,
-    server_avatar_url: null,
+  fakeMember(user_id, name, {
     joined_at: "2026-09-13T00:00:00Z",
-    deactivated: false,
-    bot: false,
     role: user_id === "lena" ? "owner" : "member",
     role_ids,
   }) satisfies Member;
@@ -578,7 +490,7 @@ const bar = () => page.getByRole("group", { name: "Ausgewählte Mitglieder" });
 
 it("offers a checkbox only on members ranked below the caller (GEL-121)", async () => {
   stubApi(() => undefined);
-  await open(moderated(["moderate_members"]));
+  await open(moderated(["moderate_members"]), "mitglieder");
 
   await expect.element(checkbox("Jonas")).toBeVisible();
   await expect.element(checkbox("Ada")).toBeVisible();
@@ -603,7 +515,7 @@ it("bans the selected in one request and names whom the server refused (GEL-121)
       ? [200, { banned: ["u2"], refused: ["u3"] }]
       : undefined,
   );
-  await open(moderated(["moderate_members"]));
+  await open(moderated(["moderate_members"]), "mitglieder");
 
   await checkbox("Jonas").click();
   await checkbox("Ada").click();
@@ -651,7 +563,7 @@ it("removes the selected in one request, a reason only when typed (GEL-121)", as
       ? [200, { kicked: ["u2"], refused: [] }]
       : undefined,
   );
-  await open(moderated(["moderate_members"]));
+  await open(moderated(["moderate_members"]), "mitglieder");
 
   await checkbox("Jonas").click();
   await bar().getByRole("button", { name: "Entfernen" }).click();
@@ -689,7 +601,7 @@ it("gives the selected one role the caller may assign (GEL-121)", async () => {
     if (path === "/api/servers") return [200, [server]];
     return undefined;
   });
-  await open(server);
+  await open(server, "mitglieder");
 
   await checkbox("Jonas").click();
   await checkbox("Ada").click();
@@ -735,10 +647,11 @@ it("bans the account behind a join request and takes the request off the queue (
     }
     return undefined;
   });
-  await open(moderated(["moderate_members"]), true);
+  await open(moderated(["moderate_members"]), "offen");
 
   const queue = page.getByRole("list", { name: "Beitrittsanfragen" });
-  await queue.getByRole("button", { name: "Sperren" }).click();
+  await queue.getByRole("button", { name: "Weitere Aktionen für Kai" }).click();
+  await page.getByRole("menuitem", { name: "Sperren" }).click();
   const dialog = page.getByRole("alertdialog", { name: "Kai sperren?" });
   await expect
     .element(dialog.getByRole("radiogroup", { name: "Nachrichten löschen" }))
@@ -764,7 +677,7 @@ const BAN = {
   banned_by_name: "Mira",
   reason: null,
 };
-const bansRegion = () => page.getByRole("region", { name: "Gesperrte Konten" });
+const bansRegion = () => page.getByRole("region", { name: "Gesperrt" });
 const revokeAll = () =>
   bansRegion().getByRole("button", {
     name: "Alle aktiven Einladungslinks widerrufen",
@@ -794,14 +707,10 @@ it("says what a ban does not stop, and revokes every live invite link after aski
     if (method === "DELETE") return [204, null];
     return undefined;
   });
-  await open(moderated(["moderate_members", "manage_server"]));
+  await open(moderated(["moderate_members", "manage_server"]), "sperren");
 
   await expect
-    .element(
-      bansRegion().getByText(
-        "Eine Sperre gilt für das Konto. Gelabber speichert dafür keine IP-Adressen oder Gerätedaten. Mit einem zweiten Konto kann jemand über einen noch gültigen Einladungslink wieder beitreten.",
-      ),
-    )
+    .element(bansRegion().getByText("Gilt für das Konto, nicht für das Gerät."))
     .toBeVisible();
   await revokeAll().click();
   const question = page.getByRole("alertdialog", {
@@ -809,9 +718,7 @@ it("says what a ban does not stop, and revokes every live invite link after aski
   });
   await expect
     .element(
-      question.getByText(
-        "Wer einen dieser Links hat, kann damit nicht mehr beitreten.",
-      ),
+      question.getByText("Mit diesen Links kann niemand mehr beitreten."),
     )
     .toBeVisible();
   await question.getByRole("button", { name: "Widerrufen" }).click();
@@ -833,7 +740,7 @@ it("says what a ban does not stop, and revokes every live invite link after aski
     .getByRole("button", { name: "Widerrufen" })
     .click();
   await expect
-    .element(bansRegion().getByText("Keine aktiven Einladungslinks"))
+    .element(bansRegion().getByText("Keine aktiven Einladungslinks."))
     .toBeVisible();
 });
 
@@ -841,59 +748,18 @@ it("offers no invite revocation without manage_server (GEL-121)", async () => {
   stubApi(({ path }) =>
     path === "/api/servers/s1/bans" ? [200, [BAN]] : undefined,
   );
-  await open(moderated(["moderate_members"]));
+  await open(moderated(["moderate_members"]), "sperren");
   await expect.element(bansRegion().getByText("Bea")).toBeVisible();
   await expect.element(revokeAll()).not.toBeInTheDocument();
 });
 
 it("offers no invite revocation while nobody is banned (GEL-121)", async () => {
   stubApi(() => undefined);
-  await open(moderated(["moderate_members", "manage_server"]));
+  await open(moderated(["moderate_members", "manage_server"]), "sperren");
   await expect
     .element(bansRegion().getByText("Niemand ist gesperrt."))
     .toBeVisible();
   await expect.element(revokeAll()).not.toBeInTheDocument();
-});
-
-it("sets the AFK channel and the time at once (GEL-198)", async () => {
-  const voice = (id: string, name: string, kind = "voice") =>
-    ({ id, name, kind }) as Channel;
-  const server: ServerDetail = {
-    ...SERVER,
-    role: "owner",
-    channels: [
-      voice("c1", "allgemein", "text"),
-      voice("c2", "Sofa"),
-      voice("c3", "Pause"),
-    ],
-    afk_channel_id: null,
-    afk_timeout_s: 900,
-    system_channel_id: null,
-  };
-  const sent: unknown[] = [];
-  vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => {
-    if (init?.method !== "PATCH") return new Response("{}", { status: 404 });
-    const body = JSON.parse(String(init.body)) as Partial<ServerDetail>;
-    sent.push(body);
-    Object.assign(server, body);
-    return Response.json(server);
-  });
-  await open(server);
-  const channel = page.getByLabelText("AFK-Kanal");
-  const time = page.getByLabelText("Zeit bis AFK");
-  const names = [...channel.element().querySelectorAll("option")].map(
-    (option) => option.textContent,
-  );
-  expect(names).toEqual(["Keiner", "Sofa", "Pause"]);
-  await expect.element(time).toBeDisabled();
-  await expect.element(time).toHaveValue("900");
-
-  await channel.selectOptions("Pause");
-  await expect.element(time).toBeEnabled();
-  await time.selectOptions("5 Minuten");
-  await expect
-    .poll(() => sent)
-    .toEqual([{ afk_channel_id: "c3" }, { afk_timeout_s: 300 }]);
 });
 
 it("switches the welcome messages on and off and picks their channel (GEL-138)", async () => {
@@ -916,12 +782,10 @@ it("switches the welcome messages on and off and picks their channel (GEL-138)",
     server.system_channel_id = body.system_channel_id || null;
     return Response.json(server);
   });
-  await open(server);
+  await open(server, "regeln");
   const lines = page.getByRole("switch", { name: /^Willkommensnachrichten/ });
   const channel = page.getByLabelText("Kanal für Willkommensnachrichten");
-  const note = page.getByText("Neue Mitglieder sehen die Zeile nicht", {
-    exact: false,
-  });
+  const note = page.getByText("Neue Mitglieder sehen diesen Kanal nicht.");
   await expect.element(lines).not.toBeChecked();
   await expect.element(channel).not.toBeInTheDocument();
 
@@ -964,11 +828,10 @@ it("writes the welcome text with a preview, saves and removes it (GEL-156)", asy
       : null;
     return [200, server];
   });
-  await open({ ...server });
-  const form = page.getByRole("region", { name: "Allgemein" });
+  await open({ ...server }, "regeln");
+  const form = page.getByRole("region", { name: "Regeln und Begrüßung" });
   const field = form.getByRole("combobox", { name: "Willkommenstext" });
-  // After the name's, before the accent colour's.
-  const save = form.getByRole("button", { name: "Speichern" }).nth(1);
+  const save = form.getByRole("button", { name: "Speichern" });
   await field.fill("**Hallo** @Tom, schau in #lounge");
   const preview = () => document.querySelector(".server-text__preview");
   await expect
@@ -983,7 +846,7 @@ it("writes the welcome text with a preview, saves and removes it (GEL-156)", asy
     .toEqual([`**Hallo** @Tom, schau in <#${LOUNGE}>`]);
   await expect.element(field).toHaveValue("**Hallo** @Tom, schau in #lounge");
   await expect
-    .element(page.getByRole("button", { name: "Zurücksetzen" }))
+    .element(page.getByRole("button", { name: "Verwerfen" }))
     .not.toBeInTheDocument();
 
   await field.fill("");
@@ -998,25 +861,27 @@ it("does not send a welcome text over 2000 characters (GEL-156)", async () => {
     if (method === "PATCH") sent.push(body);
     return undefined;
   });
-  await open({ ...SERVER, permissions: ["manage_server"] });
-  const form = page.getByRole("region", { name: "Allgemein" });
+  await open({ ...SERVER, permissions: ["manage_server"] }, "regeln");
+  const form = page.getByRole("region", { name: "Regeln und Begrüßung" });
   const field = form.getByRole("combobox", { name: "Willkommenstext" });
   await field.fill("a".repeat(2001));
   await expect.element(field).toHaveAttribute("aria-invalid", "true");
   await expect.element(form.getByText("2001 / 2000 Zeichen")).toBeVisible();
-  await form.getByRole("button", { name: "Speichern" }).nth(1).click();
+  await form.getByRole("button", { name: "Speichern" }).click();
   await expect.element(field).toHaveFocus();
   expect(sent).toEqual([]);
 
-  await page.getByRole("button", { name: "Zurücksetzen" }).click();
+  await page.getByRole("button", { name: "Verwerfen" }).click();
   await expect.element(field).toHaveValue("");
 });
 
 describe("the rules in the settings (GEL-160)", () => {
-  const rules = page.getByRole("region", { name: "Regeln" });
+  const rules = page.getByRole("region", {
+    name: "Regeln und Begrüßung",
+  });
   const field = rules.getByRole("combobox", { name: "Regeln" });
   const required = rules.getByRole("switch", {
-    name: /^Mitglieder müssen die Regeln akzeptieren/,
+    name: /^Regeln müssen akzeptiert werden/,
   });
   const askAgain = rules.getByRole("button", { name: "Alle erneut fragen" });
 
@@ -1034,7 +899,7 @@ describe("the rules in the settings (GEL-160)", () => {
       };
       return [200, server];
     });
-    await open({ ...server });
+    await open({ ...server }, "regeln");
     await expect.element(required).not.toBeInTheDocument();
     await field.fill("**Seid nett**");
     await expect
@@ -1059,7 +924,7 @@ describe("the rules in the settings (GEL-160)", () => {
         ? [200, { ...written, version: 2 }]
         : undefined,
     );
-    await open({ ...SERVER, role: "owner", rules: written });
+    await open({ ...SERVER, role: "owner", rules: written }, "regeln");
     const question = page.getByRole("alertdialog", {
       name: "Alle erneut fragen?",
     });
@@ -1078,11 +943,14 @@ describe("the rules in the settings (GEL-160)", () => {
 
   it("offer whoever manages the server no way to ask again", async () => {
     stubApi(() => undefined);
-    await open({
-      ...SERVER,
-      permissions: ["manage_server"],
-      rules: { text: "Seid nett", required: true, version: 1 },
-    });
+    await open(
+      {
+        ...SERVER,
+        permissions: ["manage_server"],
+        rules: { text: "Seid nett", required: true, version: 1 },
+      },
+      "regeln",
+    );
     await expect.element(required).toBeChecked();
     await expect.element(askAgain).not.toBeInTheDocument();
   });
@@ -1094,7 +962,10 @@ it("uploads a picked server image only once its crop is applied (GEL-328)", asyn
       ? [200, { ...SERVER, icon_url: "/media/icons/s1.webp" }]
       : undefined,
   );
-  await open({ ...SERVER, role: "owner", permissions: ["manage_server"] });
+  await open(
+    { ...SERVER, role: "owner", permissions: ["manage_server"] },
+    "auftritt",
+  );
   const canvas = new OffscreenCanvas(400, 300);
   canvas.getContext("2d")!.fillRect(0, 0, 400, 300);
   await userEvent.upload(
@@ -1124,13 +995,13 @@ it("uploads a banner cropped to 3:1, shows it and removes it (GEL-130)", async (
       ? [200, { ...manager, banner_url: method === "PUT" ? stored : null }]
       : undefined,
   );
-  await open(manager);
-  const banner = page.getByRole("group", { name: "Banner" });
+  await open(manager, "auftritt");
+  const banner = () =>
+    document.querySelector<HTMLImageElement>(".server-card__banner img");
+  const change = page.getByRole("button", { name: "Banner ändern" });
   await expect
-    .element(banner.getByText("Wer einen Einladungslink hat", { exact: false }))
+    .element(page.getByRole("button", { name: "Banner hinzufügen" }))
     .toBeVisible();
-  const remove = banner.getByRole("button", { name: "Entfernen" });
-  await expect.element(remove).not.toBeInTheDocument();
 
   await userEvent.upload(
     page.getByLabelText("Banner auswählen"),
@@ -1140,28 +1011,21 @@ it("uploads a banner cropped to 3:1, shows it and removes it (GEL-130)", async (
     .getByRole("dialog", { name: "Bild zuschneiden" })
     .getByRole("button", { name: "Anwenden" })
     .click();
-  await expect.element(remove).toBeVisible();
+  await expect.poll(() => banner()?.src).toBe(stored);
   const image = await createImageBitmap(writes[0]!.body as Blob);
   expect([image.width, image.height]).toEqual([960, 320]);
-  expect(banner.element().querySelector("img")!.src).toBe(stored);
 
-  await remove.click();
-  await expect.poll(() => banner.element().querySelector("img")).toBeNull();
-  await expect.element(remove).not.toBeInTheDocument();
+  await change.click();
+  await page.getByRole("menuitem", { name: "Banner entfernen" }).click();
+  await expect.poll(banner).toBeNull();
+  await expect.element(change).not.toBeInTheDocument();
   expect(writes.map(({ method }) => method)).toEqual(["PUT", "DELETE"]);
 });
 
 const descriptionField = () =>
-  page
-    .getByRole("region", { name: "Allgemein" })
-    .getByRole("textbox", { name: "Beschreibung" });
-// The first of two: the other saves the welcome text (GEL-156).
+  page.getByRole("textbox", { name: "Beschreibung" });
 const saveGeneral = () =>
-  page
-    .getByRole("region", { name: "Allgemein" })
-    .getByRole("button", { name: "Speichern" })
-    .first()
-    .click();
+  page.getByRole("button", { name: "Speichern" }).click();
 
 it("saves the description alone, in one line (GEL-130)", async () => {
   const manager = {
@@ -1174,7 +1038,7 @@ it("saves the description alone, in one line (GEL-130)", async () => {
       ? [200, { ...manager, ...(body as object) }]
       : undefined,
   );
-  await open(manager);
+  await open(manager, "auftritt");
   await expect.element(descriptionField()).toHaveValue("Filme.");
   await descriptionField().fill("Jeden Freitag\nein Film.");
   await expect
@@ -1182,7 +1046,7 @@ it("saves the description alone, in one line (GEL-130)", async () => {
     .toHaveValue("Jeden Freitag ein Film.");
   await saveGeneral();
   await expect
-    .element(page.getByRole("button", { name: "Zurücksetzen" }))
+    .element(page.getByRole("button", { name: "Verwerfen" }))
     .not.toBeInTheDocument();
   expect(writes.map(({ body }) => body)).toEqual([
     { description: "Jeden Freitag ein Film." },
@@ -1194,7 +1058,7 @@ it("saves the description alone, in one line (GEL-130)", async () => {
     .element(descriptionField())
     .toHaveAccessibleDescription(/Die Beschreibung ist zu lang\./);
   expect(writes).toHaveLength(1);
-  await page.getByRole("button", { name: "Zurücksetzen" }).click();
+  await page.getByRole("button", { name: "Verwerfen" }).click();
   await expect
     .element(descriptionField())
     .toHaveValue("Jeden Freitag ein Film.");
@@ -1218,36 +1082,18 @@ it("says why a listed server keeps its description (GEL-130)", async () => {
         ]
       : undefined,
   );
-  await open(manager);
+  await open(manager, "auftritt");
   await descriptionField().fill("");
   await saveGeneral();
   await expect
     .element(descriptionField())
-    .toHaveAccessibleDescription(
-      /Im Verzeichnis braucht der Server eine Beschreibung\./,
-    );
+    .toHaveAccessibleDescription(/Beschreibung/);
   await expect.element(descriptionField()).toHaveValue("");
-});
-
-it("ticks the owner's first step once the settings were open (GEL-115)", async () => {
-  useKeptSteps.setState({ byUser: {} });
-  await open({
-    ...SERVER,
-    role: "owner",
-    owner_id: "u1",
-    created_at: new Date().toISOString(),
-  });
-  await expect
-    .poll(() => useKeptSteps.getState().byUser.u1?.s1?.openedSettings)
-    .toBe(true);
 });
 
 // GEL-134: unsaved forms, and the server's name before it is gone.
 
-const nameField = () =>
-  page
-    .getByRole("region", { name: "Allgemein" })
-    .getByRole("textbox", { name: "Servername" });
+const nameField = () => page.getByRole("textbox", { name: "Servername" });
 const question = () =>
   page.getByRole("alertdialog", { name: "Änderungen verwerfen?" });
 const closeSettings = () =>
@@ -1256,7 +1102,10 @@ const closeSettings = () =>
 it("asks before it leaves with an unsaved name", async () => {
   stubApi(() => undefined);
   useLastChannel.getState().remember("u1", "s1", "c9");
-  const router = await open({ ...SERVER, permissions: ["manage_server"] });
+  const router = await open(
+    { ...SERVER, permissions: ["manage_server"] },
+    "auftritt",
+  );
   await nameField().fill("Küche");
 
   await closeSettings();
@@ -1270,12 +1119,16 @@ it("asks before it leaves with an unsaved name", async () => {
   await expect.poll(() => router.state.location.pathname).toBe("/s/s1/c/c9");
 });
 
-it("asks once for several unsaved forms", async () => {
+it("asks once for several unsaved pages", async () => {
   stubSafety(() => [200, {}]);
   useLastChannel.getState().remember("u1", "s1", "c9");
-  const router = await open({ ...SERVER, permissions: ["manage_server"] });
-  await expect.element(limitField()).toHaveValue("20");
+  const router = await open(
+    { ...SERVER, permissions: ["manage_server"] },
+    "auftritt",
+  );
   await nameField().fill("Küche");
+  await goTo(router, "schutz");
+  await expect.element(limitField()).toHaveValue("20");
   await limitField().fill("30");
 
   await closeSettings();
@@ -1293,7 +1146,7 @@ it("has the browser ask before the tab closes on an unsaved name", async () => {
   document.body.append(frame);
   await loaded;
   const tab = frame.contentWindow!;
-  tab.history.replaceState(null, "", "/s/s1/settings");
+  tab.history.replaceState(null, "", "/s/s1/settings#server-settings-auftritt");
   const history = createBrowserHistory({ window: tab });
   const closing = () => {
     const event = new Event("beforeunload", { cancelable: true });
@@ -1301,12 +1154,16 @@ it("has the browser ask before the tab closes on an unsaved name", async () => {
     return event.defaultPrevented;
   };
   try {
-    await open({ ...SERVER, permissions: ["manage_server"] }, false, history);
+    await open(
+      { ...SERVER, permissions: ["manage_server"] },
+      "auftritt",
+      history,
+    );
     await expect.element(nameField()).toHaveValue("Wohnzimmer");
     expect(closing()).toBe(false);
     await nameField().fill("Küche");
     await expect.poll(closing).toBe(true);
-    await page.getByRole("button", { name: "Zurücksetzen" }).click();
+    await page.getByRole("button", { name: "Verwerfen" }).click();
     await expect.poll(closing).toBe(false);
   } finally {
     history.destroy();
@@ -1314,21 +1171,19 @@ it("has the browser ask before the tab closes on an unsaved name", async () => {
   }
 });
 
-it("resets a form to the saved values, and then leaves without a question", async () => {
+it("discards to the saved values, and then leaves without a question", async () => {
   stubSafety(() => [200, {}]);
   useLastChannel.getState().remember("u1", "s1", "c9");
-  const router = await open({ ...SERVER, permissions: ["manage_server"] });
-  const reset = page.getByRole("button", { name: "Zurücksetzen" });
+  const router = await open(
+    { ...SERVER, permissions: ["manage_server"] },
+    "schutz",
+  );
+  const discard = page.getByRole("button", { name: "Verwerfen" });
   await expect.element(limitField()).toHaveValue("20");
-  await expect.element(reset).not.toBeInTheDocument();
-
-  await nameField().fill("Küche");
-  await reset.click();
-  await expect.element(nameField()).toHaveValue("Wohnzimmer");
+  await expect.element(discard).not.toBeInTheDocument();
   await limitField().fill("3");
-  await reset.click();
+  await discard.click();
   await expect.element(limitField()).toHaveValue("20");
-  await expect.element(reset).not.toBeInTheDocument();
 
   await closeSettings();
   await expect.poll(() => router.state.location.pathname).toBe("/s/s1/c/c9");
@@ -1342,15 +1197,11 @@ it("has nothing unsaved once the name is saved", async () => {
       : undefined,
   );
   useLastChannel.getState().remember("u1", "s1", "c9");
-  const router = await open(manager);
+  const router = await open(manager, "auftritt");
   await nameField().fill("Küche");
-  await page
-    .getByRole("region", { name: "Allgemein" })
-    .getByRole("button", { name: "Speichern" })
-    .first()
-    .click();
+  await saveGeneral();
   await expect
-    .element(page.getByRole("button", { name: "Zurücksetzen" }))
+    .element(page.getByRole("button", { name: "Verwerfen" }))
     .not.toBeInTheDocument();
   await expect.element(nameField()).toHaveValue("Küche");
 
@@ -1386,7 +1237,7 @@ async function openWithGateway() {
   onTestFinished(() => onErr.mockRestore());
   const router = await open(
     { ...SERVER, permissions: ["manage_server"] },
-    false,
+    "auftritt",
     undefined,
     () => {
       useRealtimeBridge("s1");
@@ -1421,7 +1272,7 @@ it("asks only whether to leave the server, from its menu", async () => {
   stubApi(() => [204, null]);
   const router = await open(
     { ...SERVER, permissions: ["manage_server"] },
-    false,
+    "auftritt",
     undefined,
     () => {
       const leave = useLeaveFromMenu();
@@ -1449,9 +1300,10 @@ it("deletes the server only once its exact name is typed", async () => {
   const writes = stubApi(({ method }) =>
     method === "DELETE" ? [204, null] : undefined,
   );
-  const router = await open(owned());
+  const router = await open(owned(), "auftritt");
   // Unsaved edits go with the server: no second question.
   await nameField().fill("Küche");
+  await goTo(router, "weitergeben");
   await page.getByRole("button", { name: "Server löschen" }).click();
   const dialog = page.getByRole("dialog", {
     name: "Server „Wohnzimmer“ endgültig löschen?",
@@ -1473,8 +1325,8 @@ it("hands the server to the member searched for, once its name is typed", async 
   const writes = stubApi(({ path }) =>
     path.endsWith("/transfer") ? [204, null] : undefined,
   );
-  await open(owned());
-  await page.getByRole("button", { name: "Übergeben…" }).click();
+  await open(owned(), "weitergeben");
+  await page.getByRole("button", { name: "Übergeben …" }).click();
   const dialog = page.getByRole("dialog", { name: "Server übergeben" });
   const submit = dialog.getByRole("button", { name: "Übergeben" });
   // The name alone does not do: nobody is chosen yet.
@@ -1497,4 +1349,190 @@ it("hands the server to the member searched for, once its name is typed", async 
       path: "/api/servers/s1/transfer",
       body: { user_id: "u2" },
     });
+});
+
+describe("the members of a big server", () => {
+  const COUNT = 2000;
+  const name = (n: number) => `Mitglied ${String(n).padStart(4, "0")}`;
+  const ROLE: ServerRole = {
+    id: "r1",
+    name: "Eine Rolle mit einem langen Namen",
+    color: "blue",
+    position: 1,
+    permissions: [],
+  } as never;
+  /** Every third holds the role, so its row wraps on a phone. */
+  const people = (count: number): Member[] =>
+    Array.from({ length: count }, (_, i) =>
+      fakeMember(`m${i + 1}`, name(i + 1), {
+        username: `m${i + 1}`,
+        joined_at: "2026-09-13T00:00:00Z",
+        role_ids: i % 3 === 0 ? [ROLE.id] : [],
+      }),
+    );
+  const checkbox = (n: number) =>
+    page.getByRole("checkbox", { name: `${name(n)} auswählen` });
+  const scroller = () => document.querySelector(".settings-scroll")!;
+  const section = () => page.getByRole("region", { name: /^Mitglieder/ });
+  const drawn = () =>
+    section()
+      .getByRole("listitem")
+      .elements()
+      .filter((row) => row.classList.contains("server-settings-row"));
+
+  async function openBig(
+    count = COUNT,
+    // The other sections stay as they are while they load.
+    answer: (path: string) => Promise<Response> = () => new Promise(() => {}),
+  ) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) =>
+        answer(new URL(String(input), location.href).pathname),
+      ),
+    );
+    await open(
+      {
+        ...SERVER,
+        owner_id: "u1",
+        role: "owner",
+        permissions: ["moderate_members"],
+        roles: [ROLE],
+        members: people(count),
+      },
+      "mitglieder",
+      undefined,
+      () => (
+        <div style={{ display: "flex", width: "100%", height: 600 }}>
+          <Outlet />
+        </div>
+      ),
+    );
+    await expect.element(checkbox(1)).toBeInTheDocument();
+  }
+
+  /** Scrolls the page until the row of member `n` is in it. */
+  async function scrollTo(n: number) {
+    const list = section().element().querySelector(".server-settings-list")!;
+    await expect
+      .poll(() => {
+        if (checkbox(n).query()) return true;
+        const box = list.getBoundingClientRect();
+        scroller().scrollBy({
+          top:
+            box.top +
+            ((n - 0.5) / COUNT) * box.height -
+            scroller().getBoundingClientRect().top -
+            300,
+        });
+        return false;
+      })
+      .toBe(true);
+  }
+
+  it("draws the rows near the view only, from the first to the last", async () => {
+    await openBig();
+    expect(drawn().length).toBeLessThan(60);
+    for (const n of [1000, COUNT]) {
+      await scrollTo(n);
+      await expect.element(checkbox(n)).toBeVisible();
+      expect(drawn().length).toBeLessThan(60);
+      const row = checkbox(n).element().closest("li")!;
+      expect(row.getAttribute("aria-posinset")).toBe(String(n));
+      expect(row.getAttribute("aria-setsize")).toBe(String(COUNT));
+    }
+  });
+
+  it("draws every row of a server of up to 500", async () => {
+    await openBig(500);
+    expect(drawn()).toHaveLength(500);
+  });
+
+  it("keeps the selection of members out of view", async () => {
+    await openBig();
+    await checkbox(2).click();
+    await scrollTo(1500);
+    await checkbox(1500).click();
+    await expect.element(page.getByText("2 ausgewählt")).toBeInTheDocument();
+    await scrollTo(1000);
+    // The row focused last stays, the one before it is gone.
+    await expect.element(checkbox(2)).not.toBeInTheDocument();
+    await scrollTo(2);
+    await expect.element(checkbox(2)).toBeChecked();
+  });
+
+  it("finds a member far down", async () => {
+    await openBig();
+    await page
+      .getByRole("searchbox", { name: "Mitglieder suchen" })
+      .fill(name(1777));
+    await expect.element(checkbox(1777)).toBeVisible();
+    expect(drawn()).toHaveLength(1);
+  });
+
+  it("goes on by Tab from the focused row after it left the view", async () => {
+    await openBig();
+    await checkbox(5).click();
+    await scrollTo(1000);
+    expect(document.activeElement).toBe(checkbox(5).element());
+    // Out of the row, past its date and its menu, or back.
+    const reach = async (n: number, options?: { shift: boolean }) => {
+      for (let i = 0; i < 4; i += 1) {
+        await userEvent.tab(options);
+        if (document.activeElement === checkbox(n).query()) break;
+      }
+      expect(document.activeElement).toBe(checkbox(n).element());
+    };
+    await reach(6);
+    await reach(7);
+    await expect.element(checkbox(7)).toBeInViewport();
+    await reach(6, { shift: true });
+    await reach(5, { shift: true });
+    await reach(4, { shift: true });
+  });
+
+  it("is entered by Tab at its first member", async () => {
+    await openBig();
+    const lastFilter = section().getByRole("combobox").last();
+    await scrollTo(1000);
+    (lastFilter.element() as HTMLElement).focus({ preventScroll: true });
+    await userEvent.tab();
+    expect(document.activeElement).toBe(checkbox(1).element());
+  });
+
+  it("keeps a row's open menu while the page scrolls", async () => {
+    await openBig();
+    await section()
+      .getByRole("button", { name: `Rollen für ${name(3)}` })
+      .click();
+    const menu = page.getByRole("dialog", { name: `Rollen für ${name(3)}` });
+    await expect.element(menu).toBeVisible();
+    scroller().scrollBy({ top: 40_000 });
+    await expect.element(checkbox(3)).not.toBeInViewport();
+    await expect.element(menu).toBeInTheDocument();
+  });
+
+  it("holds the rows in view while wrapped ones above are measured", async () => {
+    await openBig();
+    await page.viewport(390, 700);
+    await scrollTo(1000);
+    const heights = () =>
+      new Set(drawn().map((row) => row.getBoundingClientRect().height)).size;
+    await expect.poll(heights).toBeGreaterThan(1);
+    const top = (row: Element) => row.getBoundingClientRect().top;
+    for (let step = 0; step < 15; step += 1) {
+      const edge = top(scroller()) + 100;
+      const row = drawn().find((each) => top(each) > edge)!;
+      const before = top(row);
+      const scrolled = new Promise((resolve) =>
+        scroller().addEventListener("scroll", resolve, { once: true }),
+      );
+      scroller().scrollBy({ top: -100 });
+      await scrolled;
+      // The rows that came in above are measured before the next paint.
+      for (let frame = 0; frame < 3; frame += 1)
+        await new Promise(requestAnimationFrame);
+      expect(Math.abs(top(row) - before - 100)).toBeLessThan(3);
+    }
+  });
 });

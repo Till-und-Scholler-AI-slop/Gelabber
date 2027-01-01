@@ -1,4 +1,4 @@
-// GEL-196: "Springen zu …" in the header of the channel list and of the
+// GEL-196: "Suche" in the header of the channel list and of the
 // direct messages opens the quick switcher, also from the phone's drawer.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -21,7 +21,7 @@ import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 vi.mock("../friends/queries.ts", () => ({
-  usePendingRequests: () => ({ friends: 0, messages: 0 }),
+  usePendingRequestCount: () => 0,
 }));
 vi.mock("../operatorMessages/OperatorConversation.tsx", () => ({
   OperatorConversationEntry: () => null,
@@ -29,54 +29,9 @@ vi.mock("../operatorMessages/OperatorConversation.tsx", () => ({
 
 import "../index.css";
 import { useSession } from "../auth/store.ts";
-import type { ServerDetail } from "../servers/types.ts";
-import { ChannelSidebar } from "./ChannelSidebar.tsx";
 import { DmSidebar } from "./DmSidebar.tsx";
 import { drawerOver, openedState } from "./navigationDrawer.ts";
 import { closeSwitcher, useSwitcherOpen } from "./switcherOpen.ts";
-
-// May nothing: the button does not depend on a right.
-const SERVER: ServerDetail = {
-  default_notify_level: "all",
-  afk_channel_id: null,
-  afk_timeout_s: 900,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
-  id: "s1",
-  name: "Wohnzimmer",
-  owner_id: "jonas",
-  created_at: "2026-12-01T00:00:00Z",
-  role: "member",
-  permissions: [],
-  member_permissions: [],
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
-  categories: [],
-  channels: [],
-  members: [],
-  roles: [],
-  emoji: [],
-  welcome: null,
-  directory_join_mode: null,
-  channel_notices: [],
-  forums: true,
-  rules: null,
-};
 
 beforeEach(() => {
   useSession.setState({
@@ -112,13 +67,8 @@ async function mount(sidebar: ReactNode) {
   return history;
 }
 
-describe.each([
-  [
-    "channel list",
-    () => <ChannelSidebar server={SERVER} activeChannelId={undefined} />,
-  ],
-  ["direct messages", () => <DmSidebar dms={[]} activeChannelId={undefined} />],
-])("the header of the %s", (_, sidebar) => {
+describe("the header of the direct messages", () => {
+  const sidebar = () => <DmSidebar dms={[]} activeChannelId={undefined} />;
   it("opens the quick switcher", async () => {
     await mount(sidebar());
     await page.getByRole("button", { name: "Springen zu …" }).click();

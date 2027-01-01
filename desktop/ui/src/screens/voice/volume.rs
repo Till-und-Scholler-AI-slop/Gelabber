@@ -4,17 +4,15 @@
 
 use std::collections::HashMap;
 
-use egui::{Color32, Id, Sense, Ui, UiBuilder, vec2};
+use egui::{Color32, Ui, vec2};
 use gelabber_call::Call;
 use gelabber_i18n::voice as texts;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use super::levels::{self, Kept};
-use crate::screens::settings::controls;
-use crate::text::{self, Block, TextStyle};
+use crate::text::{self, Block};
 use crate::theme::Theme;
-use crate::widgets::Checkbox;
 
 /// `MAX_PLAYBACK_VOLUME`.
 pub const MAX_PLAYBACK: f64 = 4.0;
@@ -93,110 +91,6 @@ impl Kept for Level {
 
 pub fn level(ctx: &egui::Context, user: Uuid) -> Level {
     levels::level(ctx, user)
-}
-
-/// `UserVolumeControl`: "Lautstärke" and the percentage, the slider,
-/// "Lokal stummschalten" with "Zurücksetzen", and the hint. Grid gap 10.
-pub fn control(ui: &mut Ui, call: &Call, user: Uuid) {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let mut lv = level(ui.ctx(), user);
-    let before = lv;
-    let width = ui.available_width();
-    let body = TextStyle::new(14.0, 400.0, 1.5);
-    // Row: label and value.
-    let (row, _) = ui.allocate_exact_size(vec2(width, 21.0), Sense::hover());
-    Block::single(ui, texts::user_volume_volume(), body, c.text).paint(ui.painter(), row.min);
-    let pct = texts::percent(&((lv.volume * 100.0).round() as i64).to_string());
-    let value = Block::single(ui, &pct, body, c.muted);
-    value.paint(
-        ui.painter(),
-        egui::pos2(row.right() - value.width(), row.top()),
-    );
-    ui.add_space(10.0);
-    let mut pos = position(lv.volume);
-    let slider = egui::Rect::from_min_size(ui.cursor().min, vec2(width, 20.0));
-    let changed = controls::place(ui, UiBuilder::new().max_rect(slider), |ui| {
-        controls::slider_named(
-            ui,
-            ("user-volume", user),
-            texts::user_volume_volume(),
-            &mut pos,
-            (0.0, 200.0, 1.0),
-            lv.muted,
-        )
-    });
-    ui.allocate_exact_size(vec2(width, 20.0), Sense::hover());
-    if changed {
-        lv.volume = volume(pos);
-    }
-    ui.add_space(10.0);
-    // Row: local mute and reset.
-    let (row, _) = ui.allocate_exact_size(vec2(width, 21.0), Sense::hover());
-    let check = egui::Rect::from_min_size(
-        egui::pos2(row.left(), row.center().y - 10.0),
-        vec2(20.0, 20.0),
-    );
-    ui.put(
-        check,
-        Checkbox::new(&mut lv.muted).label(texts::user_volume_mute_locally()),
-    );
-    let label = Block::single(ui, texts::user_volume_mute_locally(), body, c.text);
-    label.paint(ui.painter(), egui::pos2(row.left() + 28.0, row.top()));
-    let mute_hit = ui.interact(
-        egui::Rect::from_min_size(row.min + vec2(28.0, 0.0), vec2(label.width(), 21.0)),
-        Id::unique(("user-volume-mute", user)),
-        Sense::click(),
-    );
-    if mute_hit.clicked() {
-        lv.muted = !lv.muted;
-    }
-    let changed_level = lv != Level::default();
-    let reset_color = if changed_level {
-        c.accent_text
-    } else {
-        c.muted
-    };
-    let reset = Block::single(
-        ui,
-        texts::user_volume_reset(),
-        text::UI.weight(400.0),
-        reset_color,
-    );
-    let reset_rect = egui::Rect::from_min_size(
-        egui::pos2(row.right() - reset.width(), row.top()),
-        vec2(reset.width(), 21.0),
-    );
-    reset.paint(
-        ui.painter(),
-        egui::pos2(reset_rect.left(), row.center().y - reset.height() / 2.0),
-    );
-    let reset_hit = ui.interact(
-        reset_rect,
-        Id::unique(("user-volume-reset", user)),
-        if changed_level {
-            Sense::click()
-        } else {
-            Sense::hover()
-        },
-    );
-    reset_hit.widget_info(|| {
-        egui::WidgetInfo::labeled(
-            egui::Role::Button,
-            changed_level,
-            texts::user_volume_reset(),
-        )
-    });
-    if reset_hit.clicked() {
-        lv = Level::default();
-    }
-    ui.add_space(10.0);
-    let hint = Block::wrapped(ui, texts::user_volume_hint(), text::META, c.muted, width);
-    let (r, _) = ui.allocate_exact_size(vec2(width, hint.height()), Sense::hover());
-    hint.paint(ui.painter(), r.min);
-    if lv != before {
-        levels::set(ui.ctx(), call, user, lv);
-    }
 }
 
 /// The volume chip on a card (`VolumeChip`): `{pct} %` while not 100 %

@@ -9,6 +9,10 @@ import type { QueryClient } from "@tanstack/react-query";
 import type { ScopeStamp } from "../auth/scope.ts";
 import { translate } from "../i18n/catalog.ts";
 import { dms } from "../i18n/catalogs/dms.ts";
+import {
+  noticeCue,
+  showNoticeNotification,
+} from "../messages/accountNotices.ts";
 import { plainText } from "../messages/markdown.ts";
 import { readableMentions } from "../messages/mentions.ts";
 import {
@@ -19,12 +23,8 @@ import {
 import { dmNoticeDecision, previewText } from "../messages/notify.ts";
 import { useMessageToasts } from "../messages/toasts.ts";
 import { isDoNotDisturb } from "../presence/mode.ts";
-import { useInstallation } from "../pwa/install.ts";
-import { oneCue, showMessageNotification } from "../pwa/notifications.ts";
 import { announcedElsewhere } from "../pwa/notifiers.ts";
-import { playMessageSound } from "../voice/callSounds.ts";
-import { useVoice } from "../voice/session.ts";
-import { useMediaSettings } from "../voice/settings.ts";
+import { announces, useMediaSettings } from "../voice/settings.ts";
 import {
   OPERATOR_CONVERSATION,
   OPERATOR_PATH,
@@ -68,7 +68,7 @@ export function announceOperatorMessage(
   const settings = useMediaSettings.getState();
   const decision = dmNoticeDecision({
     toasts: settings.messageToasts,
-    desktop: settings.desktopNotify,
+    desktop: announces("dm"),
     openConversationSound: settings.openConversationSound,
     hidden: document.hidden,
     focused: document.hasFocus(),
@@ -82,12 +82,7 @@ export function announceOperatorMessage(
     readableMentions(plainText(message.content), []),
     false,
   );
-  const cue = () => {
-    if (useInstallation.getState().mobile || useVoice.getState().deafened)
-      return;
-    void oneCue(stamp.userId, playMessageSound);
-  };
-  if (decision.sound) cue();
+  if (decision.sound) noticeCue(stamp.userId, "dm");
   if (decision.toast)
     useMessageToasts.getState().push({
       channelId: OPERATOR_CONVERSATION,
@@ -103,7 +98,7 @@ export function announceOperatorMessage(
   const hide = hidesContent(
     client.getQueryState<NotificationPrivacy>(privacyKey(stamp)),
   );
-  void showMessageNotification(
+  showNoticeNotification(
     {
       ...operatorNotificationText(context.instance, message.content, hide),
       channelId: OPERATOR_CONVERSATION,
@@ -115,9 +110,6 @@ export function announceOperatorMessage(
       counted: true,
     },
     context.open,
-  ).then((shown) => {
-    // A desktop shows it silently; this window showed it, so it plays the
-    // cue, as for a direct message.
-    if (shown === "worker" || shown === "page") cue();
-  });
+    "dm",
+  );
 }

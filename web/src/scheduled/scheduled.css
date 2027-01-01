@@ -1,34 +1,9 @@
-/* Scheduled messages (GEL-96): the arrow at the composer's send button, the
+/* Scheduled messages (GEL-96): the menu of the composer's send button, the
    line above the composer and the list's dialog. Imported by each. */
 
 .lr-composer-send-group {
   display: flex;
   flex-shrink: 0;
-}
-.lr-composer-schedule {
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-  width: 24px;
-  height: 34px;
-  border-radius: var(--lr-radius);
-  color: var(--lr-muted);
-}
-.lr-composer-schedule:hover:not(:disabled, [aria-disabled="true"]),
-.lr-composer-schedule[aria-expanded="true"] {
-  background: var(--lr-hover);
-  color: var(--lr-text);
-}
-.lr-composer-schedule:disabled,
-.lr-composer-schedule[aria-disabled="true"] {
-  opacity: 0.55;
-  cursor: default;
-}
-@media (pointer: coarse) {
-  .lr-composer-schedule {
-    width: 32px;
-    height: 44px;
-  }
 }
 .lr-composer-scheduling {
   display: flex;
@@ -96,22 +71,6 @@
   padding: 0;
   list-style: none;
 }
-.scheduled-list > li + li {
-  border-top: 1px solid var(--lr-border);
-}
-.scheduled-row {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: var(--lr-space-3) 0;
-}
-.scheduled-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 2px 12px;
-}
 .scheduled-target {
   min-width: 0;
   overflow: hidden;
@@ -123,7 +82,6 @@
 a.scheduled-target:hover {
   text-decoration: underline;
 }
-.scheduled-time,
 .scheduled-reply,
 .scheduled-files li {
   display: flex;
@@ -131,16 +89,6 @@ a.scheduled-target:hover {
   gap: 5px;
   color: var(--lr-muted);
   font: var(--lr-type-meta);
-}
-.scheduled-text {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 4;
-  line-clamp: 4;
-  font: var(--lr-type-body);
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
 }
 .scheduled-files {
   display: flex;
@@ -165,8 +113,19 @@ a.scheduled-target:hover {
   color: var(--lr-danger);
   font: var(--lr-type-meta);
 }
-.scheduled-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
+/* A press on the row opens its conversation; what can be done about it
+   shows under the pointer. */
+.scheduled-row > svg {
+  flex-shrink: 0;
+  width: 24px;
+  margin-top: 2px;
+  color: var(--lr-muted);
+}
+a.scheduled-target::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.scheduled-row:has(a.scheduled-target):hover {
+  background: var(--lr-hover);
 }

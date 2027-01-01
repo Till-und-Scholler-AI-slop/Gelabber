@@ -11,7 +11,6 @@ import {
 } from "./model.ts";
 
 export type ThemePreference = "light" | "dark" | "system";
-export type ResolvedTheme = Exclude<ThemePreference, "system">;
 
 export const THEME_STORAGE_KEY = "gelabber.theme";
 
@@ -35,61 +34,6 @@ export function loadThemePreference(storage?: ThemeStorage): ThemePreference {
   }
 }
 
-export function saveThemePreference(
-  preference: ThemePreference,
-  storage?: ThemeStorage,
-): void {
-  try {
-    const target =
-      storage ??
-      (typeof localStorage === "undefined" ? undefined : localStorage);
-    if (!target) return;
-    target.setItem(THEME_STORAGE_KEY, preference);
-  } catch {
-    // Storage can be blocked in private or hardened browser contexts.
-  }
-}
-
-export function resolveTheme(
-  preference: ThemePreference,
-  systemDark: boolean,
-): ResolvedTheme {
-  if (preference === "system") return systemDark ? "dark" : "light";
-  return preference;
-}
-
-export function applyTheme(
-  preference: ThemePreference,
-  systemDark = typeof window !== "undefined" &&
-    window.matchMedia("(prefers-color-scheme: dark)").matches,
-): ResolvedTheme {
-  const resolved = resolveTheme(preference, systemDark);
-  if (typeof document !== "undefined") {
-    document.documentElement.classList.toggle("dark", resolved === "dark");
-    document.documentElement.dataset.theme = resolved;
-    document.documentElement.style.colorScheme = resolved;
-  }
-  return resolved;
-}
-
-type ThemeState = {
-  preference: ThemePreference;
-  setPreference: (preference: ThemePreference) => void;
-};
-
-export const useTheme = create<ThemeState>((set) => ({
-  preference: loadThemePreference(),
-  setPreference: (preference) => {
-    saveThemePreference(preference);
-    applyTheme(preference);
-    set({ preference });
-  },
-}));
-
-export function resetThemeForTests(): void {
-  useTheme.setState({ preference: "system" });
-}
-
 /** The theme on the page as drawn outside the sidebars, faded to
  *  `saturation`, for what CSS cannot decide, such as a contrast. Null until
  *  the app has put one there. */
@@ -103,8 +47,9 @@ export const useShownTheme = create<{
 const SIDEBARS =
   ":where(.workspace-drawer, .server-rail, .channel-sidebar, .member-panel, .user-panel)";
 /** What opens from a sidebar or stands in it as a card of its own keeps the
- * page's colours. */
-const APART = `${SIDEBARS} :where(dialog, .ui-popover, .ui-tooltip, .shell-menu, .profile-card)`;
+ * page's colours, in a layer below ui.css: what floats takes its own from
+ * them there. */
+const APART = `${SIDEBARS} :where(dialog, .ui-popover, .ui-tooltip, .ui-float, .profile-card)`;
 
 function rule(
   selector: string,
@@ -125,7 +70,7 @@ export function sidebarCss(
 ): string {
   const sidebars = sidebarPalette(theme);
   return sidebars
-    ? `${rule(SIDEBARS, sidebars, saturation)}\n${rule(APART, chatPalette(theme), saturation)}`
+    ? `${rule(SIDEBARS, sidebars, saturation)}\n@layer base{${rule(APART, chatPalette(theme), saturation)}}`
     : "";
 }
 

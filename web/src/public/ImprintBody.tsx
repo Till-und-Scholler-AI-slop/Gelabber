@@ -3,21 +3,16 @@
 // name, street, city and email are all set, so no placeholder is ever shown;
 // the reference's note about yellow placeholders is a design note.
 
-import { richPieces, translateIn } from "../i18n/catalog.ts";
+import { translateIn } from "../i18n/catalog.ts";
 import { public as publicPages } from "../i18n/catalogs/public.ts";
 import type { Locale } from "../i18n/locale.ts";
 import { KEY, value } from "./keys.ts";
+import { Linked } from "./Linked.tsx";
 import { If } from "./Template.tsx";
 import { textsIn } from "./text.ts";
 
 export function ImprintBody({ locale }: { locale: Locale }) {
   const text = textsIn(locale);
-  const report = richPieces(
-    translateIn(locale, publicPages, "legal.reportText", {
-      action: text("legal.reportAction"),
-      email: value(KEY.reportEmail),
-    }),
-  );
   return (
     <>
       <p className="legal-lead">{text("legal.imprintLead")}</p>
@@ -52,15 +47,13 @@ export function ImprintBody({ locale }: { locale: Locale }) {
       <section>
         <h2>{text("legal.report")}</h2>
         <p>
-          {report.map((piece, index) =>
-            typeof piece === "string" ? (
-              piece
-            ) : (
-              <a key={index} href={`mailto:${value(KEY.reportEmail)}`}>
-                {piece.text}
-              </a>
-            ),
-          )}
+          <Linked
+            text={translateIn(locale, publicPages, "legal.reportText", {
+              action: text("legal.reportAction"),
+              email: value(KEY.reportEmail),
+            })}
+            href={`mailto:${value(KEY.reportEmail)}`}
+          />
         </p>
       </section>
     </>

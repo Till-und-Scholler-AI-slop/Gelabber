@@ -52,7 +52,7 @@ mod tests {
 
     use egui::accesskit::Role;
     use egui_kittest::Harness;
-    use egui_kittest::kittest::{NodeT, Queryable};
+    use egui_kittest::kittest::Queryable;
     use serde_json::json;
 
     use crate::app::testkit::{
@@ -61,6 +61,7 @@ mod tests {
     };
     use crate::platform::paths::testing::TempConfig;
     use crate::screens::settings::prefs;
+    use crate::screens::shell::overlays::person_card;
     use crate::screens::shell::{Memory, overlays, restore_memory};
     use crate::setup::Launcher;
 
@@ -111,7 +112,7 @@ mod tests {
         })
     }
 
-    /// Jonas's profile over the open channel, with its actions.
+    /// Jonas's card over the open channel, with its other actions.
     fn profile(api: &FakeApi) -> Harness<'static, Launcher> {
         let mut harness = launcher(api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
         wait_until_idle(&mut harness);
@@ -120,18 +121,15 @@ mod tests {
             HOME.parse().expect("id"),
             JONAS.parse().expect("id"),
         );
-        wait_for_label(&mut harness, "Nachricht senden");
+        person_card::testing::more(&mut harness);
         harness
     }
 
     /// The whole server's search by Jonas, whom Lena blocks.
     fn finds_jonas(harness: &mut Harness<'_, Launcher>, api: &FakeApi) {
         wait_for_label(harness, "1 Treffer");
-        let field = harness.get_by_role_and_label(Role::TextInput, "Suchen");
-        assert_eq!(
-            field.accesskit_node().value().as_deref(),
-            Some("from:jonas ")
-        );
+        // As a filter in the field, which can be taken out.
+        harness.get_by_label("Filter „Von Jonas“ entfernen");
         assert_eq!(focused_label(harness).as_deref(), Some("Suchen"));
         assert!(api.asked(&format!(
             "GET /api/servers/{HOME}/messages/search?author={JONAS}&sort=newest&limit=25"
@@ -149,9 +147,10 @@ mod tests {
         let mut harness = profile(&api);
         // The entry covers the server, whatever the device remembers.
         prefs::update(&harness.ctx, |p| p.search_conversation_only = true);
-        click_role(&mut harness, Role::Button, ENTRY);
-        wait_for(&mut harness, "the dialog closed", |h| {
-            h.query_by_label("Nachricht senden").is_none()
+        click_role(&mut harness, Role::MenuItem, ENTRY);
+        wait_for(&mut harness, "the card to close", |h| {
+            h.query_by_role_and_label(Role::Heading, "Profil von Jonas")
+                .is_none()
         });
         finds_jonas(&mut harness, &api);
         wait_for_path(&mut harness, &format!("/s/{HOME}/c/{ALLGEMEIN}"));

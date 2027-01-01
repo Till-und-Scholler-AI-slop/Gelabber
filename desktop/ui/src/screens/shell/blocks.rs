@@ -2,10 +2,9 @@
 //! the user blocks (`ClosedBar`) or whose other person deleted their
 //! account (GEL-291), and the "Blockiert" settings area (`BlockedArea`).
 
-use chrono::{Datelike, Timelike};
 use egui::{Id, Rect, Ui, UiBuilder, pos2, vec2};
 use gelabber_client::{DirectMessage, OpState};
-use gelabber_i18n::{blocks as t, intl};
+use gelabber_i18n::blocks as t;
 
 use crate::app::AppCtx;
 use crate::screens::settings::controls;
@@ -78,10 +77,8 @@ pub fn peer_deleted_bar(ui: &mut Ui, rect: Rect) {
     crate::widgets::announce(&said, egui::Role::Status, words);
 }
 
-/// Einstellungen → Blockiert (`BlockedArea`): the hint, then everyone the
-/// user blocks, newest first, each with "Blockierung aufheben".
-pub fn area(ui: &mut Ui, app: &mut AppCtx) {
-    let c = Theme::of(ui.ctx()).c;
+/// Everyone the user blocks, newest first, each with "Blockierung aufheben".
+pub fn list(ui: &mut Ui, app: &mut AppCtx) {
     let width = ui.available_width();
     let (list, failed) = app.client.with_state(|s| {
         (
@@ -89,14 +86,6 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx) {
             matches!(s.op("blocks"), Some(OpState::Failed(_))),
         )
     });
-    controls::paragraph(
-        ui,
-        t::area_hint(),
-        text::BODY.line_height(1.6),
-        c.muted,
-        width,
-    );
-    ui.add_space(16.0);
     let Some(list) = list else {
         if failed {
             if load_error(ui, t::area_load_failed(), false) {
@@ -113,29 +102,12 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx) {
         return;
     };
     if list.is_empty() {
-        controls::paragraph(
-            ui,
-            t::area_empty(),
-            text::BODY.line_height(1.6),
-            c.muted,
-            width,
-        );
+        controls::empty(ui, t::area_empty());
         return;
     }
     for person in &list {
         let user = person.id;
-        let local = person.created_at.with_timezone(&chrono::Local);
-        let since = t::area_since(&intl::format_date(
-            &intl::DateTime {
-                year: local.year(),
-                month: local.month(),
-                day: local.day(),
-                weekday: local.weekday().num_days_from_monday(),
-                hour: local.hour(),
-                minute: local.minute(),
-            },
-            intl::DateStyle::Long,
-        ));
+        let since = t::area_since(&crate::rules::format_day(person.created_at));
         let busy = app
             .client
             .with_state(|s| matches!(s.op(&format!("unblock:{user}")), Some(OpState::Pending)));
@@ -148,14 +120,11 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx) {
         let row = RowPerson {
             id: user,
             name: &person.name,
-            style: Default::default(),
             avatar_url: person.avatar_url.as_deref(),
-            frame: None,
             under: Some(&since),
-            note: None,
-            clickable: false,
+            ..RowPerson::default()
         };
-        if person_row(ui, app, &row, None, buttons, width).is_some() {
+        if person_row(ui, app, &row, Vec::new(), buttons, width).is_some() {
             app.client.unblock_user(user);
         }
     }

@@ -172,11 +172,11 @@ fn the_rows_offer_what_the_caller_can_do() {
             .description()
             .is_some_and(|d| d.starts_with("Du kannst ab dem ") && d.ends_with("wieder anfragen."))
     );
-    // "Deutsch · 3 Mitglieder" under the rows; the sidebar lists only the
-    // languages with listings.
-    let all = harness.query_all_by_role_and_label(Role::Button, "Alle");
-    assert_eq!(all.count(), 2, "of the languages and of the topics");
-    harness.get_by_role_and_label(Role::Button, "English");
+    // The menu lists only the languages with listings; without topics
+    // there is no menu of them.
+    assert!(harness.query_by_label("Alle Kategorien").is_none());
+    click_role(&mut harness, Role::Button, "Alle Sprachen");
+    wait_for_label(&mut harness, "English");
     assert!(harness.query_by_label("Español").is_none());
     // The rail's tile is there and marks the page.
     harness.get_by_role_and_label(Role::Link, "Entdecken");
@@ -236,21 +236,22 @@ fn the_filter_and_the_search_live_in_the_address() {
     let _config = TempConfig::new("discover-filter");
     let api = api(true, Arc::default());
     let mut harness = launcher(&api, "/discover");
-    wait_for_label(&mut harness, "English");
-    click_role(&mut harness, Role::Button, "English");
+    wait_for_label(&mut harness, "Alle Sprachen");
+    click_role(&mut harness, Role::Button, "Alle Sprachen");
+    click_role(&mut harness, Role::MenuItem, "English");
     wait_until_idle(&mut harness);
     assert_eq!(
         route(&mut harness),
         Route::Discover(DiscoverSearch::new(None, Some("en"), None))
     );
     let field = harness
-        .query_all_by_label("Nach Name oder Beschreibung suchen")
+        .query_all_by_label("Server suchen")
         .find(|n| n.accesskit_node().role() == Role::TextInput)
         .expect("the search");
     field.focus();
     harness.step();
     harness
-        .query_all_by_label("Nach Name oder Beschreibung suchen")
+        .query_all_by_label("Server suchen")
         .find(|n| n.accesskit_node().role() == Role::TextInput)
         .expect("the search")
         .type_text("rust");
@@ -290,7 +291,10 @@ fn a_request_is_sent_and_can_be_withdrawn() {
     let mut harness = launcher(&api, "/discover");
     wait_for_label(&mut harness, "Beitritt anfragen");
     click_role(&mut harness, Role::Button, "Beitritt anfragen");
-    wait_for_label(&mut harness, "Anfrage an Modellbau-Keller");
+    wait_for(&mut harness, "the dialog", |h| {
+        h.query_by_role_and_label(Role::Heading, "Beitritt anfragen")
+            .is_some()
+    });
     harness
         .query_all_by_label("Nachricht (optional)")
         .find(|n| n.accesskit_node().role() == Role::TextInput)
@@ -307,7 +311,8 @@ fn a_request_is_sent_and_can_be_withdrawn() {
         Some(r#"{"message":"Hallo!"}"#)
     );
     wait_for(&mut harness, "the dialog to close", |h| {
-        h.query_by_label("Anfrage an Modellbau-Keller").is_none()
+        h.query_by_role_and_label(Role::Heading, "Beitritt anfragen")
+            .is_none()
     });
     assert_eq!(harness.query_all_by_label("Angefragt").count(), 2);
     click_role(&mut harness, Role::Button, "Mehr zu Modellbau-Keller");
@@ -344,28 +349,31 @@ fn a_report_needs_a_reason_and_for_other_details() {
             .is_none()
     );
     click_role(&mut harness, Role::MenuItem, "Melden");
-    wait_for_label(
-        &mut harness,
-        "Meldung zu Filmclub. Sie geht an den Betreiber.",
-    );
-    click_role(&mut harness, Role::Button, "Melden");
-    wait_for_label(&mut harness, "Bitte einen Grund wählen.");
+    wait_for_label(&mut harness, "Was ist passiert?");
+    // Nothing to send without a reason.
+    let waits = |h: &Harness| {
+        h.get_by_role_and_label(Role::Button, "Melden")
+            .accesskit_node()
+            .is_disabled()
+    };
+    assert!(waits(&harness));
     click_role(&mut harness, Role::RadioButton, "Sonstiges");
     wait_until_idle(&mut harness);
+    assert!(!waits(&harness));
     click_role(&mut harness, Role::Button, "Melden");
     wait_until_idle(&mut harness);
     let details = harness
-        .query_all_by_label("Details")
+        .query_all_by_label("Was ist passiert? (nötig)")
         .find(|n| n.accesskit_node().role() == Role::MultilineTextInput)
         .expect("details");
     assert_eq!(
         details.accesskit_node().description().as_deref(),
-        Some("Bei „Sonstiges“ bitte kurz beschreiben, worum es geht.")
+        Some("Beschreib kurz, worum es geht.")
     );
     details.focus();
     harness.step();
     harness
-        .query_all_by_label("Details")
+        .query_all_by_label("Was ist passiert? (nötig)")
         .find(|n| n.accesskit_node().role() == Role::MultilineTextInput)
         .expect("details")
         .type_text("Werbung");
@@ -407,19 +415,41 @@ fn a_topic_filters_next_to_the_language() {
         _ => answer(true, &Sent::default(), method, path, body),
     });
     let mut harness = launcher(&api, "/discover?lang=de");
-    wait_for_label(&mut harness, "Musik");
-    assert!(harness.query_by_label("Gaming").is_none());
+    wait_for_label(&mut harness, "Alle Kategorien");
     wait_until(&mut harness, "the row's meta line", |h| {
         h.output().shapes.iter().any(|s| match &s.shape {
-            egui::Shape::Text(t) => t.galley.text() == "Deutsch · Musik · 3 Mitglieder",
+            egui::Shape::Text(t) => t.galley.text() == "Deutsch, Musik, 3 Mitglieder",
             _ => false,
         })
     });
-    click_role(&mut harness, Role::Button, "Musik");
+    click_role(&mut harness, Role::Button, "Alle Kategorien");
+    wait_for_label(&mut harness, "Musik");
+    assert!(harness.query_by_label("Gaming").is_none());
+    click_role(&mut harness, Role::MenuItem, "Musik");
     wait_until_idle(&mut harness);
     assert_eq!(
         route(&mut harness),
         Route::Discover(DiscoverSearch::new(None, Some("de"), Some("music")))
     );
     assert!(api.asked("GET /api/directory/listings?language=de&topic=music"));
+}
+
+/// A listing's tile is the server's picture.
+#[test]
+fn a_listing_shows_the_servers_picture() {
+    const ICON: &str = "/api/server-icons/x/1.png";
+    let _config = TempConfig::new("discover-icon");
+    let api = FakeApi::start(true, |method, path, body| match (method, path) {
+        ("GET", "/server-icons/x/1.png") => Some(Reply::file(crate::images::tests::png(64, 64))),
+        ("GET", "/directory/listings") => {
+            let mut row = listing(FILMCLUB, "Filmclub", "de", "open", false, Value::Null);
+            row["icon_url"] = json!(ICON);
+            Some(Reply::json(json!({"listings": [row], "next_offset": null})))
+        }
+        _ => answer(true, &Sent::default(), method, path, body),
+    });
+    let mut harness = launcher(&api, "/discover");
+    wait_for(&mut harness, "the picture", |h| {
+        crate::images::tests::pictured(h, ICON).is_some()
+    });
 }

@@ -14,6 +14,7 @@ import { useKeptSteps } from "../servers/firstSteps.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import { useCollapsedWelcome } from "../servers/welcome.ts";
 import { Welcome } from "./Welcome.tsx";
+import { fakeServerDetail } from "../servers/fixtures.testing.ts";
 
 const navigate = vi.hoisted(() => vi.fn());
 vi.mock("@tanstack/react-router", async (original) => ({
@@ -21,25 +22,7 @@ vi.mock("@tanstack/react-router", async (original) => ({
   useNavigate: () => navigate,
 }));
 
-const MEMBER: ServerDetail = {
-  default_notify_level: "all",
-  afk_channel_id: null,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
-  afk_timeout_s: 900,
+const MEMBER = fakeServerDetail({
   id: "s1",
   name: "Werkstatt",
   owner_id: "u9",
@@ -47,22 +30,7 @@ const MEMBER: ServerDetail = {
   created_at: "2026-01-01T00:00:00Z",
   role: "member",
   permissions: [],
-  member_permissions: [],
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
-  categories: [],
-  channels: [],
-  members: [],
-  roles: [],
-  emoji: [],
-  directory_join_mode: null,
-  channel_notices: [],
-  forums: true,
-  rules: null,
-  welcome: null,
-};
+});
 const says = (text: string, updated_at = "2026-12-22T10:00:00Z") => ({
   ...MEMBER,
   welcome: { text, updated_at },
@@ -154,7 +122,7 @@ it("asks only those who may write it for a missing text", async () => {
   expect(navigate).toHaveBeenCalledWith({
     to: "/s/$serverId/settings",
     params: { serverId: "s1" },
-    hash: "server-settings-allgemein",
+    hash: "server-settings-auftritt",
   });
 });
 
@@ -170,6 +138,6 @@ it("leaves the prompt to the first steps while they are shown", async () => {
   await expect
     .element(button("Willkommenstext hinzufügen"))
     .not.toBeInTheDocument();
-  useKeptSteps.getState().keep("u1", "s1", { hidden: true });
+  useKeptSteps.getState().hide("u1", "s1");
   await expect.element(button("Willkommenstext hinzufügen")).toBeVisible();
 });

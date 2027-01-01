@@ -4,39 +4,30 @@
 use crate::{Locale, get};
 
 crate::strings! {
-    sidebar_label = "Direktnachrichten" | "Direct messages";
     sidebar_title = "Direktnachrichten" | "Direct messages";
-    sidebar_empty = "Noch keine Direktnachrichten." | "No direct messages yet.";
     /// In place of the composer when the other person deleted their
     /// account (GEL-291).
-    composer_peer_deleted = "Dieses Konto wurde gelöscht. Du kannst die Unterhaltung lesen, aber nicht mehr schreiben."
-        | "This account was deleted. You can read the conversation but not write here any more.";
-    list_label = "Unterhaltungen" | "Conversations";
+    composer_peer_deleted = "Dieses Konto wurde gelöscht." | "This account was deleted.";
     new_message = "Neue Nachricht" | "New message";
     group_alone = "Nur du" | "Only you";
     new_message_placeholder = "Name suchen" | "Search for a name";
     new_message_continue = "Unterhaltung fortsetzen" | "Continue conversation";
-    new_message_nobody = "Keine Personen. Schreiben kannst du Freunden und Mitgliedern deiner Server."
-        | "Nobody here. You can message friends and members of your servers.";
+    new_message_nobody = "Keine Personen." | "Nobody here.";
     new_message_friend_code = "Freundescode eingeben" | "Enter a friend code";
     new_message_discover = "Server entdecken" | "Discover servers";
     open_failed = "Unterhaltung nicht geöffnet." | "Conversation not opened.";
-    conversation_gone = "Diese Unterhaltung gibt es nicht mehr, etwa weil das andere Konto gelöscht wurde."
-        | "This conversation no longer exists, for example because the other account was deleted.";
-    index_load_failed = "Die Direktnachrichten konnten nicht geladen werden."
-        | "Couldn’t load your direct messages.";
+    conversation_gone = "Diese Unterhaltung gibt es nicht mehr." | "This conversation no longer exists.";
+    index_load_failed = "Direktnachrichten nicht geladen." | "Direct messages not loaded.";
     index_pick = "Wähle eine Unterhaltung." | "Pick a conversation.";
-    index_empty = "Keine Direktnachrichten" | "No direct messages";
-    index_empty_hint = "Schreiben kannst du Freunden und Mitgliedern deiner Server."
-        | "You can message friends and members of your servers.";
+    index_empty = "Noch keine Direktnachrichten." | "No direct messages yet.";
 
     // The official messages from the operators (GEL-191): their entry at
     // the top of the list and their read-only conversation.
     operator_official = "Offiziell" | "Official";
     /// After the instance's name: "{instance} (Operator)".
     operator_suffix = "(Operator)" | "(Operator)";
-    operator_note = "Nachrichten der Betreiber dieser Instanz. Antworten ist hier nicht möglich."
-        | "Messages from the operators of this instance. Replies are not possible here.";
+    /// Prevents: writing to an account that does not read.
+    operator_note = "Antworten geht hier nicht." | "You can’t reply here.";
     operator_reply_mail = "Per E-Mail antworten" | "Reply by email";
     operator_contact = "Betreiber kontaktieren" | "Contact the operators";
     operator_empty = "Noch keine offiziellen Nachrichten." | "No official messages yet.";
@@ -57,42 +48,36 @@ crate::strings! {
     // A conversation's row (GEL-282): the mark of a pinned one, its
     // menu's entries, the toast once closed (with "Rückgängig") and what a
     // failure says.
-    row_pinned = "Angeheftet" | "Pinned";
-    row_pin = "Anheften" | "Pin";
-    row_unpin = "Lösen" | "Unpin";
+    row_pinned = "Angepinnt" | "Pinned";
+    row_pin = "Anpinnen" | "Pin";
+    row_unpin = "Abpinnen" | "Unpin";
     row_close = "Unterhaltung schließen" | "Close conversation";
     row_closed = "Unterhaltung geschlossen." | "Conversation closed.";
     row_not_closed = "Unterhaltung nicht geschlossen." | "Conversation not closed.";
-    row_not_pinned = "Unterhaltung nicht angeheftet." | "Conversation not pinned.";
-    row_not_unpinned = "Unterhaltung nicht gelöst." | "Conversation not unpinned.";
+    row_not_pinned = "Unterhaltung nicht angepinnt." | "Conversation not pinned.";
+    row_not_unpinned = "Unterhaltung nicht abgepinnt." | "Conversation not unpinned.";
 
     // Groups of friends (GEL-311): "Neue Nachricht" picks up to nine,
     // a group's header and its row menu.
     new_message_people = "Personen" | "People";
     new_message_write = "Nachricht schreiben" | "Write message";
-    new_message_group_hint = "Wähle bis zu neun Freunde. Mit zwei oder mehr entsteht eine Gruppe."
-        | "Pick up to nine friends. Two or more make a group.";
+    /// Prevents: choosing more people than fit.
+    new_message_group_hint = "Bis zu neun Freunde." | "Up to nine friends.";
     new_message_limit = "Höchstens neun Personen." | "Nine people at most.";
     group_create = "Gruppe erstellen" | "Create group";
-    /// The first line of a group's history.
-    group_start = "Anfang der Gruppe." | "Start of the group.";
     /// The header's button that opens the group's name and members.
     group_details = "Gruppe: Name und Mitglieder" | "Group: name and members";
     group_name = "Gruppenname (optional)" | "Group name (optional)";
-    group_name_placeholder = "Ohne Namen zeigt die Gruppe ihre Mitglieder." | "Without a name the group shows its members.";
-    group_not_created = "Gruppe nicht erstellt." | "Group not created.";
+    group_name_placeholder = "Gruppenname" | "Group name";
     group_rename = "Gruppe umbenennen" | "Rename group";
-    group_not_renamed = "Gruppe nicht umbenannt." | "Group not renamed.";
     group_members = "Mitglieder" | "Members";
     group_add = "Freunde hinzufügen" | "Add friends";
-    group_add_none = "Keine Freunde, die noch nicht in der Gruppe sind." | "No friends who aren't in the group yet.";
+    group_add_none = "Alle deine Freunde sind schon dabei." | "All your friends are already here.";
     group_add_confirm = "Hinzufügen" | "Add";
-    group_not_added = "Niemand hinzugefügt." | "Nobody added.";
     group_full = "Eine Gruppe hat höchstens zehn Mitglieder." | "A group has ten members at most.";
     group_leave = "Gruppe verlassen" | "Leave group";
-    group_leave_note = "Du bekommst keine Nachrichten mehr aus der Gruppe. Deine Nachrichten bleiben dort."
-        | "You won't get messages from the group any more. Your messages stay there.";
-    group_left = "Gruppe verlassen." | "Group left.";
+    /// Prevents: expecting the messages to go too.
+    group_leave_note = "Deine Nachrichten bleiben." | "Your messages stay.";
     group_not_left = "Gruppe nicht verlassen." | "Group not left.";
 
     // The peer's profile beside a DM (GEL-324): the header's toggle, its
@@ -147,16 +132,16 @@ pub fn system_call(by: Option<&str>, seconds: Option<u64>) -> String {
         return match (get(), by) {
             (Locale::De, Some(by)) => format!("Verpasster Anruf von {by}"),
             (Locale::En, Some(by)) => format!("Missed call from {by}"),
-            (Locale::De, None) => "Du hast angerufen · keine Antwort".into(),
-            (Locale::En, None) => "You called · no answer".into(),
+            (Locale::De, None) => "Du hast angerufen, keine Antwort".into(),
+            (Locale::En, None) => "You called, no answer".into(),
         };
     };
     let lasted = call_length(seconds);
     match (get(), by) {
-        (Locale::De, Some(by)) => format!("Anruf von {by} · {lasted}"),
-        (Locale::En, Some(by)) => format!("Call from {by} · {lasted}"),
-        (Locale::De, None) => format!("Du hast angerufen · {lasted}"),
-        (Locale::En, None) => format!("You called · {lasted}"),
+        (Locale::De, Some(by)) => format!("Anruf von {by}, {lasted}"),
+        (Locale::En, Some(by)) => format!("Call from {by}, {lasted}"),
+        (Locale::De, None) => format!("Du hast angerufen, {lasted}"),
+        (Locale::En, None) => format!("You called, {lasted}"),
     }
 }
 

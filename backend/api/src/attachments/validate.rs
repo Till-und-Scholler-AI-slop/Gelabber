@@ -108,7 +108,7 @@ fn canonical(value: &str) -> &str {
     }
 }
 
-/// The pictures clients show.
+/// The pictures clients show. Only they take an alt text.
 pub const IMAGE_TYPES: [&str; 4] = ["image/jpeg", "image/png", "image/gif", "image/webp"];
 
 pub fn is_image(content_type: &str) -> bool {
@@ -145,7 +145,7 @@ pub fn filename(raw: &str, errors: &mut FieldErrors) -> Option<String> {
         errors.insert("filename", "too_long");
         return None;
     }
-    if name.chars().any(|c| c.is_control() || c == '\0') {
+    if name.chars().any(char::is_control) {
         errors.insert("filename", "invalid");
         return None;
     }

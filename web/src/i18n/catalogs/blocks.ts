@@ -10,14 +10,12 @@ export const blocks = defineCatalog(
     "action.unblock": "Blockierung aufheben",
     "confirm.title": "{name} blockieren?",
     "confirm.message":
-      "Die Person kann dir nicht mehr schreiben und keine Freundschaftsanfrage schicken. Du bekommst keine Benachrichtigungen mehr von ihr, und ihre Nachrichten auf gemeinsamen Servern werden eingeklappt. Eine bestehende Freundschaft endet und kommt nicht von selbst zurück. Die Person bekommt keine Nachricht darüber. Sie kann aber merken, dass du für sie offline bist und dein Profil fast leer ist.",
+      "Ihr könnt euch nicht mehr schreiben. Eure Freundschaft endet.",
     "block.done": "{name} blockiert.",
     "block.failed": "Nicht blockiert.",
     "unblock.failed": "Blockierung nicht aufgehoben.",
-    "area.hint":
-      "Wen du blockierst, kann dir nicht schreiben und keine Freundschaftsanfrage schicken. Die Person bekommt keine Nachricht darüber. Sie kann aber merken, dass du für sie offline bist und dein Profil fast leer ist.",
-    "area.empty": "Du blockierst niemanden.",
-    "area.loadFailed": "Die Liste konnte nicht geladen werden.",
+    "area.empty": "Niemand blockiert.",
+    "area.loadFailed": "Liste nicht geladen.",
     "area.since": "Seit {date}",
     "composer.blocked": "Du hast {name} blockiert.",
     folded: {
@@ -32,14 +30,12 @@ export const blocks = defineCatalog(
     "action.unblock": "Unblock",
     "confirm.title": "Block {name}?",
     "confirm.message":
-      "They can’t message you or send friend requests. You’ll stop getting their notifications, and their messages on shared servers are collapsed. An existing friendship ends and doesn’t come back on its own. They get no message about it. They may notice, though, that you appear offline to them and your profile is almost empty.",
+      "You can no longer message each other. Your friendship ends.",
     "block.done": "{name} blocked.",
     "block.failed": "Not blocked.",
     "unblock.failed": "Not unblocked.",
-    "area.hint":
-      "People you block can’t message you or send friend requests. They get no message about it. They may notice, though, that you appear offline to them and your profile is almost empty.",
-    "area.empty": "You don’t block anyone.",
-    "area.loadFailed": "Couldn’t load the list.",
+    "area.empty": "Nobody blocked.",
+    "area.loadFailed": "List not loaded.",
     "area.since": "Since {date}",
     "composer.blocked": "You blocked {name}.",
     folded: {

@@ -158,7 +158,8 @@ export function applyMessageChanges(
   return result;
 }
 
-function snapshotStart(
+/** The oldest row a page may hold. */
+export function snapshotStart(
   page: MessagePage,
 ): Pick<Message, "id" | "created_at"> | undefined {
   if (!page.older) return page.messages[0];
@@ -252,6 +253,10 @@ export function arrivedSince(
  *  past that it opens at the oldest one fetched. */
 export const UNREAD_SEEK_PAGES = 10;
 
+/** How many of them may be cancelled on their way (a reconnect reads the
+ *  loaded pages again) and asked for again without counting. */
+export const UNREAD_SEEK_RETRIES = 3;
+
 export type UnreadAnchor =
   /** Nothing unread follows a loaded row: open at the newest message. */
   | { kind: "end" }
@@ -260,12 +265,16 @@ export type UnreadAnchor =
   /** The last read message is not loaded yet, and older history exists. */
   | { kind: "older" };
 
-/** The last message read: its id, and its server order (`read_order`).
+/** The last message read: its id, its time (`read_at`) and its server order
+ *  (`read_order`).
  *  Or, for a conversation without a read position since the user joined,
  *  `since`: when they joined (`membership_at`); everything from then on is
  *  unread, as the server counts it (backend/api/src/messages/workflows.rs). */
 export type ReadMark =
-  { id: string; order?: number | null } | { since: string };
+  { id: string; at?: string | null; order?: number | null } | { since: string };
+
+export const markKey = (mark: ReadMark | null): string | null =>
+  mark === null ? null : "id" in mark ? mark.id : mark.since;
 
 /** Where "Neu" goes for this read state: `null` when nothing is unread. */
 export function readMarkOf(
@@ -282,7 +291,11 @@ export function readMarkOf(
     row.read_at !== null &&
     Date.parse(row.read_at) < Date.parse(row.membership_at);
   if (row.read_message_id && !readBeforeJoining)
-    return { id: row.read_message_id, order: row.read_order };
+    return {
+      id: row.read_message_id,
+      at: row.read_at,
+      order: row.read_order,
+    };
   return { since: row.membership_at };
 }
 

@@ -1,10 +1,8 @@
 // Scheduled messages (GEL-96) against a server that keeps a list: the real
 // message pane with its composer and the line above it, and the list.
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { render } from "vitest-browser-react";
 
 vi.mock("../blocks/queries.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../blocks/queries.ts")>()),
@@ -35,6 +33,7 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
 import { useSession } from "../auth/store.ts";
 import { ConfirmHost } from "../components/ConfirmHost.tsx";
 import { useConfirm } from "../components/confirm.ts";
+import { InboxPanel } from "../components/InboxPanel.tsx";
 import { MessagePane } from "../components/MessagePane.tsx";
 import { setTimeFormat } from "../i18n/locale.ts";
 import { localDateTime } from "../lib/localDateTime.ts";
@@ -43,21 +42,20 @@ import { resetPendingMessages } from "../messages/pending.ts";
 import type { ReadState } from "../messages/readState.ts";
 import type { Scheduled } from "./api.ts";
 import { closeScheduled, openScheduled } from "./dialogStore.ts";
-import { ScheduledDialog } from "./ScheduledDialog.tsx";
 import "../components/ui/ui.css";
 import "../index.css";
 import "../components/chat.css";
+import { fakeUser } from "../auth/user.testing.ts";
+import {
+  fakeChannel,
+  fakeMember,
+  fakeServerDetail,
+} from "../servers/fixtures.testing.ts";
+import { fakeRead } from "../messages/readState.testing.ts";
+import { renderMessagePane } from "../components/messagePane.testing.tsx";
+import { typeAcrossFrame } from "../messages/typing.testing.ts";
 
-const user = {
-  id: "u1",
-  email: "ada@example.com",
-  name: "Ada",
-  username: "ada",
-  username_chosen: true,
-  avatar_url: null,
-  created_at: "2026-01-01T00:00:00.000Z",
-  locale: "de" as const,
-};
+const user = fakeUser("u1", "Ada");
 const question = {
   id: "m1",
   channel_id: "c1",
@@ -108,24 +106,10 @@ function scheduled(row: Partial<Scheduled> & { id: string }): Scheduled {
   };
 }
 
-/** Read to its end. Any other answer to "mark as read" puts a notice over the
- * chat 600 ms after it opened, which moves what a test is clicking. */
-const read: ReadState = {
-  channel_id: "c1",
-  server_id: "s1",
-  read_message_id: "m1",
-  read_at: "2026-11-27T08:00:00Z",
-  read_order: 1,
-  membership_at: "2026-11-01T00:00:00Z",
-  latest_order: 1,
-  unread_count: 0,
-  mention_count: 0,
-  suppress_everyone: false,
-  content_hidden: false,
-};
+const read = fakeRead();
 
 type Body = Record<string, unknown>;
-const verein: Body = {
+const verein: Body = fakeServerDetail({
   id: "s1",
   name: "Verein",
   owner_id: "u2",
@@ -133,40 +117,7 @@ const verein: Body = {
   created_at: "2026-01-01T00:00:00.000Z",
   role: "member",
   permissions: [],
-  member_permissions: [],
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
-  default_notify_level: "all",
-  afk_channel_id: null,
-  afk_timeout_s: 900,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
-  categories: [],
-  channels: [],
-  members: [],
-  roles: [],
-  emoji: [],
-  welcome: null,
-  directory_join_mode: null,
-  channel_notices: [],
-  forums: true,
-  rules: null,
-};
+});
 /** The server's list. */
 let rows: Scheduled[];
 /** What it answers to the next change instead of doing it. */
@@ -257,10 +208,7 @@ beforeEach(() => {
       );
       return body === null
         ? new Response(null, { status: 204 })
-        : new Response(JSON.stringify(body), {
-            status,
-            headers: { "Content-Type": "application/json" },
-          });
+        : Response.json(body, { status });
     }),
   );
   // The storage takes every file at once.
@@ -289,27 +237,16 @@ afterEach(() => {
 });
 
 async function open(pane: Partial<Parameters<typeof MessagePane>[0]> = {}) {
-  await render(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
-      <div style={{ height: 640, display: "flex", flexDirection: "column" }}>
-        <MessagePane
-          title={<h1>planung</h1>}
-          channelId="c1"
-          channelName="planung"
-          path="/s/s1/c/c1"
-          canSend
-          canSendFiles
-          canReact
-          {...pane}
-        />
-      </div>
-      <ScheduledDialog />
-      <ConfirmHost />
-    </QueryClientProvider>,
+  await renderMessagePane(
+    { canSendFiles: true, ...pane },
+    {
+      beside: (
+        <>
+          <InboxPanel />
+          <ConfirmHost />
+        </>
+      ),
+    },
   );
   await expect.element(page.getByText("Wer kommt mit?")).toBeVisible();
 }
@@ -318,7 +255,13 @@ const button = (name: string) =>
   page.getByRole("button", { name, exact: true });
 const field = () =>
   page.getByRole("combobox", { name: "Nachricht an #planung" });
-const arrow = () => button("Planen…");
+const send = () => button("Senden");
+const askWhen = () => send().click({ button: "right" });
+/** Asks for the menu of times although there is nothing to plan. */
+const offersNoTime = async () => {
+  await send().click({ button: "right", force: true });
+  await expect.element(menu()).not.toBeInTheDocument();
+};
 const menu = () => page.getByRole("menu", { name: "Nachricht planen" });
 const entry = (name: string) => menu().getByRole("menuitem", { name });
 const attach = (...files: File[]) =>
@@ -342,8 +285,8 @@ describe("the composer", () => {
     await button("Speichern").click();
     await field().fill("Ich ");
     const from = Date.now();
-    await arrow().click();
-    await entry("In 1 Stunde").click();
+    await askWhen();
+    await entry("In 1 Std.").click();
 
     await expect.element(page.getByText("1 Nachricht geplant")).toBeVisible();
     expect(created()).toEqual([
@@ -379,25 +322,25 @@ describe("the composer", () => {
     setTimeFormat("h12");
     await open();
     await field().fill("Guten Morgen");
-    await arrow().click();
+    await askWhen();
     await expect.element(entry("Morgen um 9:00 AM")).toBeVisible();
   });
 
   it("takes a time from the dialog, which a right click leads to as well", async () => {
     await open();
     await field().fill("Guten Morgen");
-    await button("Senden").click({ button: "right" });
-    await entry("Datum und Uhrzeit wählen…").click();
+    await askWhen();
+    await entry("Datum und Uhrzeit wählen …").click();
     const when = page.getByLabelText("Datum und Uhrzeit");
     await when.fill(localDateTime(inHours(31 * 24)));
     await button("Planen").click();
     await expect
-      .element(page.getByText("Du kannst höchstens 30 Tage im Voraus planen."))
+      .element(page.getByText("Höchstens 30 Tage im Voraus."))
       .toBeVisible();
     await when.fill(localDateTime(inHours(-1)));
     await button("Planen").click();
     await expect
-      .element(page.getByText(/mindestens eine Minute in der Zukunft/))
+      .element(page.getByText("Wähle eine spätere Zeit."))
       .toBeVisible();
     expect(changes).toEqual([]);
 
@@ -413,13 +356,11 @@ describe("the composer", () => {
     await attach(new File(["Text"], "plan.txt", { type: "text/plain" }));
     await field().fill("Guten Morgen");
     refusal = { status: 409, error: "scheduled_full" };
-    await arrow().click();
+    await askWhen();
     await entry("Morgen um 09:00").click();
     await expect
       .element(
-        page.getByText(
-          "Du hast schon 25 geplante Nachrichten. Sende oder lösche zuerst eine.",
-        ),
+        page.getByText("Höchstens 25 geplant. Sende oder lösche zuerst eine."),
       )
       .toBeVisible();
     await expect.element(field()).toHaveValue("Guten Morgen");
@@ -429,7 +370,7 @@ describe("the composer", () => {
       )
       .toBeVisible();
     // The file that is up is not sent up again.
-    await arrow().click();
+    await askWhen();
     await entry("Morgen um 09:00").click();
     await expect.element(field()).toHaveValue("");
     expect(uploads).toBe(1);
@@ -440,37 +381,38 @@ describe("the composer", () => {
     await field().fill("Guten Morgen");
     let go = () => {};
     held = new Promise((resolve) => (go = resolve));
-    await arrow().click();
-    await entry("In 1 Stunde").click();
+    await askWhen();
+    await entry("In 1 Std.").click();
     await expect.element(button("Senden")).toBeDisabled();
-    await expect.element(arrow()).toBeDisabled();
+    await offersNoTime();
     go();
     await expect.element(field()).toHaveValue("");
     expect(created()).toHaveLength(1);
   });
 
-  it("does not schedule a GIF, and says so at the arrow", async () => {
+  it("does not schedule a GIF, and says so", async () => {
     await open();
     await field().fill("Schau mal");
     await button("GIF senden").click();
     await button("GIF: Hund").click();
     await expect.element(button("GIF: Hund entfernen")).toBeVisible();
-    await expect.element(arrow()).toHaveAttribute("aria-disabled", "true");
+    await offersNoTime();
+    await button("Anhängen").click();
+    const plan = page.getByRole("menuitem", { name: /^Planen …/ });
+    await expect.element(plan).toHaveAttribute("aria-disabled", "true");
     await expect
-      .element(arrow())
-      .toHaveAttribute("title", "Ein GIF lässt sich nicht planen.");
-    await arrow().click({ force: true });
-    await expect.element(menu()).not.toBeInTheDocument();
+      .element(plan)
+      .toHaveAccessibleDescription("GIFs kannst du nicht planen.");
   });
 
   it("schedules what a slash command writes, not one that opens something", async () => {
     await open();
     await field().fill("/msg Bea");
     await expect.element(button("Senden")).toBeEnabled();
-    await expect.element(arrow()).toBeDisabled();
+    await offersNoTime();
     await field().fill("/me winkt");
-    await arrow().click();
-    await entry("In 1 Stunde").click();
+    await askWhen();
+    await entry("In 1 Std.").click();
     await expect.poll(created).toHaveLength(1);
     expect(created()[0]!.body.content).toBe("*winkt*");
   });
@@ -487,8 +429,8 @@ describe("the composer", () => {
     // Who will be online then is not known.
     const question = page.getByText("Das benachrichtigt bis zu 25 Personen.");
     await field().fill("Essen um 12 @here ");
-    await arrow().click();
-    await entry("In 1 Stunde").click();
+    await askWhen();
+    await entry("In 1 Std.").click();
     await expect.element(question).toBeVisible();
     await expect.element(button("Planen")).toHaveFocus();
     await userEvent.keyboard("{Escape}");
@@ -497,8 +439,8 @@ describe("the composer", () => {
     expect(changes).toEqual([]);
 
     const from = Date.now();
-    await arrow().click();
-    await entry("In 1 Stunde").click();
+    await askWhen();
+    await entry("In 1 Std.").click();
     await expect.element(button("Planen")).toHaveFocus();
     await userEvent.keyboard("{Enter}");
     await expect.element(page.getByText("1 Nachricht geplant")).toBeVisible();
@@ -516,9 +458,9 @@ describe("the composer", () => {
   it("does not schedule a text command", async () => {
     await open();
     await field().fill("s/mit/nach");
-    await expect.element(arrow()).toBeDisabled();
+    await offersNoTime();
     await field().fill("+👍");
-    await expect.element(arrow()).toBeDisabled();
+    await offersNoTime();
   });
 });
 
@@ -536,13 +478,11 @@ describe("the line above the composer", () => {
     await open({ canSend: false });
     await expect.element(page.getByText("2 Nachrichten geplant")).toBeVisible();
     await expect
-      .element(
-        page.getByText("Geplant: 1 Nachricht konnte nicht gesendet werden"),
-      )
+      .element(page.getByText("1 geplante Nachricht nicht gesendet"))
       .toBeVisible();
     await show().click();
     await expect
-      .element(page.getByRole("dialog", { name: "Geplante Nachrichten" }))
+      .element(page.getByRole("tabpanel", { name: "Geplant" }))
       .toBeVisible();
   });
 
@@ -550,14 +490,12 @@ describe("the line above the composer", () => {
     rows = [scheduled({ id: "d", channel_id: "c2" })];
     await open();
     await field().fill("Da");
-    await expect.element(arrow()).toBeVisible();
     await expect.element(show()).not.toBeInTheDocument();
   });
 });
 
 describe("the list", () => {
-  const dialog = () =>
-    page.getByRole("dialog", { name: "Geplante Nachrichten" });
+  const dialog = () => page.getByRole("tabpanel", { name: "Geplant" });
   const row = (text: string) =>
     dialog().getByRole("article").filter({ hasText: text });
   const act = (text: string, name: string) =>
@@ -613,11 +551,9 @@ describe("the list", () => {
       .map((element) => element.textContent);
     expect(texts[0]).toContain("Gelöschte Unterhaltung");
     expect(texts[0]).toContain(
-      "Konnte nicht gesendet werden: Du hast keinen Zugriff mehr auf diese Unterhaltung.",
+      "Nicht gesendet: Du hast keinen Zugriff mehr auf diese Unterhaltung.",
     );
-    expect(texts[1]).toContain(
-      "Konnte nicht gesendet werden: Der Server hat sie abgelehnt.",
-    );
+    expect(texts[1]).toContain("Nicht gesendet: Der Server hat sie abgelehnt.");
     expect(texts[2]).toContain("Hallo @Bea");
     expect(texts[2]).toContain("plan.txt");
     expect(texts[2]).toContain("Antwort");
@@ -626,7 +562,7 @@ describe("the list", () => {
       .element(row("Hallo").getByRole("link", { name: "@Bea" }))
       .toHaveAttribute("href", "/d/dm1");
     await expect
-      .element(row("Spät").getByRole("link", { name: "#planung · Verein" }))
+      .element(row("Spät").getByRole("link", { name: "#planung, Verein" }))
       .toHaveAttribute("href", "/s/s1/c/c1");
     // There is nowhere left to send it to.
     await expect.element(act("Weg", "Löschen")).toBeVisible();
@@ -750,38 +686,19 @@ describe("the list", () => {
   });
 
   it("suggests in a forum post only who sees the forum (GEL-272)", async () => {
-    const member = (user_id: string, name: string) => ({
-      user_id,
-      name,
-      username: name.toLowerCase(),
-      avatar_url: null,
-      nickname: null,
-      server_avatar_url: null,
-      joined_at: "2026-01-01T00:00:00.000Z",
-      deactivated: false,
-      bot: false,
-      role: "member",
-      role_ids: [],
-    });
+    const member = (user_id: string, name: string) =>
+      fakeMember(user_id, name, { joined_at: "2026-01-01T00:00:00.000Z" });
     server = {
       ...verein,
       member_permissions: ["view_channels"],
       channels: [
-        {
-          id: "f1",
-          server_id: "s1",
-          category_id: null,
+        fakeChannel("f1", {
           name: "hilfe",
           kind: "forum",
           created_at: "2026-01-01T00:00:00.000Z",
           limited: true,
-          role_ids: [],
           member_ids: ["u1", "u3"],
-          user_limit: null,
-          audio_quality: "standard",
-          topic: null,
-          content_warning: null,
-        },
+        }),
       ],
       members: [
         member("u1", "Ada"),
@@ -815,8 +732,8 @@ describe("the list", () => {
 
   // GEL-264
   it.each([
-    ["only its forum before", true, "hilfe · Verein"],
-    ["its title after", false, "hilfe › Wer kommt? · Verein"],
+    ["only its forum before", true, "hilfe, Verein"],
+    ["its title after", false, "hilfe › Wer kommt?, Verein"],
   ])(
     "names of a post %s the forum's content warning is confirmed",
     async (_, content_hidden, named) => {
@@ -851,17 +768,7 @@ describe("the list", () => {
       .element(page.getByRole("listbox", { name: "Emojis" }))
       .toBeVisible();
     // No frame is drawn between the pick and the next key.
-    const held: FrameRequestCallback[] = [];
-    const frame = vi
-      .spyOn(window, "requestAnimationFrame")
-      .mockImplementation((callback) => held.push(callback));
-    try {
-      await userEvent.keyboard("{Tab}a");
-    } finally {
-      frame.mockRestore();
-    }
-    for (const callback of held) callback(performance.now());
-    await userEvent.keyboard("b");
+    await typeAcrossFrame("{Tab}a", "b");
     await expect.element(text).toHaveValue("Alt 😀 ab");
   });
 
@@ -869,7 +776,7 @@ describe("the list", () => {
     await openList(scheduled({ id: "a", content: "Los", failure: "files" }));
     const reason = () =>
       row("Los").getByText(
-        "Konnte nicht gesendet werden: Eine Datei fehlt oder ist nicht erlaubt.",
+        "Nicht gesendet: Eine Datei fehlt oder ist nicht erlaubt.",
       );
     await expect.element(reason()).toBeVisible();
     await act("Los", "Verschieben").click();

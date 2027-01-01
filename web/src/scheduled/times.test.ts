@@ -23,6 +23,7 @@ import {
 beforeAll(() => void vi.stubEnv("TZ", "Europe/Berlin"));
 afterAll(() => void vi.unstubAllEnvs());
 afterEach(() => {
+  vi.useRealTimers();
   setLocale("de", { persist: false });
   setTimeFormat("auto");
 });
@@ -92,17 +93,19 @@ describe("the menu's times in Europe/Berlin", () => {
   it.each<[Locale, string[], string[]]>([
     [
       "de",
-      ["In 1 Stunde", "Morgen um 09:00", "Montag um 09:00"],
+      ["In 1 Std.", "Morgen um 09:00", "Montag um 09:00"],
       ["Mi., 16. Dez., 15:02", "Do., 17. Dez., 09:00", "Mo., 21. Dez., 09:00"],
     ],
     [
       "en",
-      ["In 1 hour", "Tomorrow at 09:00", "Monday at 09:00"],
+      ["In 1 h", "Tomorrow at 09:00", "Monday at 09:00"],
       ["Wed 16 Dec, 15:02", "Thu 17 Dec, 09:00", "Mon 21 Dec, 09:00"],
     ],
   ])("read in %s", (locale, labels, days) => {
     setLocale(locale, { persist: false });
     const now = "2026-12-16T14:02:41+01:00";
+    // A day of another year is shown with its year.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(now) });
     const shown = schedulePresets(new Date(now));
     expect(labelsAt(now)).toEqual(labels);
     expect(
@@ -111,8 +114,8 @@ describe("the menu's times in Europe/Berlin", () => {
   });
 
   it.each<[Locale, string[]]>([
-    ["de", ["In 1 Stunde", "Morgen um 9:00 AM", "Montag um 9:00 AM"]],
-    ["en", ["In 1 hour", "Tomorrow at 9:00 am", "Monday at 9:00 am"]],
+    ["de", ["In 1 Std.", "Morgen um 9:00 AM", "Montag um 9:00 AM"]],
+    ["en", ["In 1 h", "Tomorrow at 9:00 am", "Monday at 9:00 am"]],
   ])("read in %s on a 12-hour clock", (locale, labels) => {
     setLocale(locale, { persist: false });
     setTimeFormat("h12");

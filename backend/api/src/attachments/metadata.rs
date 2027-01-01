@@ -28,7 +28,10 @@
 //! A file these parsers do not understand is left as it is; the content
 //! check (`sniff`) already decided whether it may be attached at all.
 
+use std::collections::HashSet;
 use std::ops::Range;
+
+use crate::image_size::gif_sub_blocks;
 
 /// EXIF orientation 1..=8 (1 = as stored), or 1 when there is none.
 pub fn orientation(content_type: &str, bytes: &[u8]) -> u8 {
@@ -373,7 +376,7 @@ fn strip_png(bytes: &[u8]) -> Option<Vec<u8>> {
                     let start = out.len();
                     out.extend_from_slice(b"eXIf");
                     out.extend_from_slice(&tiff);
-                    let crc = crc32(&out[start..]);
+                    let crc = crc32fast::hash(&out[start..]);
                     out.extend_from_slice(&crc.to_be_bytes());
                 }
             }
@@ -390,21 +393,6 @@ const PNG_KEPT: &[[u8; 4]] = &[
     *b"IHDR", *b"PLTE", *b"IDAT", *b"IEND", *b"tRNS", *b"gAMA", *b"cHRM", *b"sRGB", *b"iCCP",
     *b"cICP", *b"sBIT", *b"bKGD", *b"pHYs", *b"acTL", *b"fcTL", *b"fdAT",
 ];
-
-fn crc32(bytes: &[u8]) -> u32 {
-    let mut crc = 0xFFFF_FFFFu32;
-    for &byte in bytes {
-        crc ^= u32::from(byte);
-        for _ in 0..8 {
-            crc = if crc & 1 != 0 {
-                (crc >> 1) ^ 0xEDB8_8320
-            } else {
-                crc >> 1
-            };
-        }
-    }
-    !crc
-}
 
 // --- WebP ----------------------------------------------------------------
 
@@ -497,20 +485,11 @@ fn strip_gif(bytes: &[u8]) -> Option<Vec<u8>> {
     if flags & 0x80 != 0 {
         at += 3 << ((flags & 0x07) + 1);
     }
-    let blocks_end = |mut at: usize| -> Option<usize> {
-        loop {
-            let len = usize::from(*bytes.get(at)?);
-            at += 1 + len;
-            if len == 0 {
-                return (at <= bytes.len()).then_some(at);
-            }
-        }
-    };
     let mut out = bytes.get(..at)?.to_vec();
     loop {
         match *bytes.get(at)? {
             0x21 => {
-                let end = blocks_end(at + 2)?;
+                let end = gif_sub_blocks(bytes, at + 2)?;
                 let xmp = bytes.get(at + 1) == Some(&0xFF)
                     && bytes.get(at + 2) == Some(&11)
                     && bytes.get(at + 3..at + 14) == Some(b"XMP DataXMP");
@@ -526,7 +505,7 @@ fn strip_gif(bytes: &[u8]) -> Option<Vec<u8>> {
                     end += 3 << ((local & 0x07) + 1);
                 }
                 // LZW minimum code size, then the data sub-blocks.
-                let end = blocks_end(end + 1)?;
+                let end = gif_sub_blocks(bytes, end + 1)?;
                 out.extend_from_slice(&bytes[at..end]);
                 at = end;
             }
@@ -548,19 +527,10 @@ fn gif_frames(bytes: &[u8]) -> usize {
     if flags & 0x80 != 0 {
         at += 3 << ((flags & 0x07) + 1);
     }
-    let skip_blocks = |mut at: usize| -> Option<usize> {
-        loop {
-            let len = usize::from(*bytes.get(at)?);
-            at += 1 + len;
-            if len == 0 {
-                return Some(at);
-            }
-        }
-    };
     let mut frames = 0;
     while frames < 2 {
         match bytes.get(at) {
-            Some(0x21) => match skip_blocks(at + 2) {
+            Some(0x21) => match gif_sub_blocks(bytes, at + 2) {
                 Some(next) => at = next,
                 None => break,
             },
@@ -574,7 +544,7 @@ fn gif_frames(bytes: &[u8]) -> usize {
                     at += 3 << ((local & 0x07) + 1);
                 }
                 // LZW minimum code size, then the data sub-blocks.
-                match skip_blocks(at + 1) {
+                match gif_sub_blocks(bytes, at + 1) {
                     Some(next) => at = next,
                     None => break,
                 }
@@ -638,8 +608,8 @@ fn be(bytes: &[u8], at: &mut usize, n: usize) -> Option<u64> {
 /// The items that hold privacy metadata, by id.
 #[derive(Default)]
 struct HeifMetadata {
-    exif: Vec<u32>,
-    xmp: Vec<u32>,
+    exif: HashSet<u32>,
+    xmp: HashSet<u32>,
 }
 
 /// The `Exif` items and the XMP `mime` items, from `iinf`.
@@ -670,9 +640,9 @@ fn heif_metadata_items(iinf: &[u8]) -> Option<HeifMetadata> {
             parts.next() == Some(b"application/rdf+xml".as_slice())
         };
         if kind == b"Exif" {
-            items.exif.push(id);
+            items.exif.insert(id);
         } else if xmp {
-            items.xmp.push(id);
+            items.xmp.insert(id);
         }
     }
     Some(items)
@@ -683,7 +653,7 @@ const HEIF_EXTENTS_MAX: usize = 1024;
 
 /// The file ranges of `items`, from `iloc` (offsets into this file only),
 /// each with its item's id; those of one item follow each other.
-fn heif_extents(iloc: &[u8], items: &[u32]) -> Option<Vec<(u32, Range<usize>)>> {
+fn heif_extents(iloc: &[u8], items: &HashSet<u32>) -> Option<Vec<(u32, Range<usize>)>> {
     let version = *iloc.first()?;
     if version > 2 {
         return None;
@@ -762,7 +732,7 @@ fn strip_heif(bytes: &[u8]) -> Option<Vec<u8>> {
     if exif.is_empty() && xmp.is_empty() {
         return Some(out);
     }
-    let extents = heif_extents(iloc.body, &[&exif[..], &xmp].concat())?;
+    let extents = heif_extents(iloc.body, &(&exif | &xmp))?;
     for (_, range) in &extents {
         out.get_mut(range.clone())?.fill(0);
     }
@@ -898,7 +868,7 @@ mod tests {
         let mut c = (data.len() as u32).to_be_bytes().to_vec();
         c.extend_from_slice(kind);
         c.extend_from_slice(data);
-        let crc = crc32(&c[4..]);
+        let crc = crc32fast::hash(&c[4..]);
         c.extend_from_slice(&crc.to_be_bytes());
         c
     }
@@ -926,7 +896,7 @@ mod tests {
         // Every chunk still has a valid CRC.
         for chunk in png_chunks(&out).unwrap() {
             let crc = u32::from_be_bytes(chunk.raw[chunk.raw.len() - 4..].try_into().unwrap());
-            assert_eq!(crc, crc32(&chunk.raw[4..chunk.raw.len() - 4]));
+            assert_eq!(crc, crc32fast::hash(&chunk.raw[4..chunk.raw.len() - 4]));
         }
         assert!(!animated("image/png", &out));
     }
@@ -1077,15 +1047,45 @@ mod tests {
         // 59,998 items, work per extent or per pair of items would outlast
         // the test runner's timeout even where it reads nothing.
         let others: Vec<(u16, u16)> = (2..60_000).map(|id| (id, 0xFFFF)).collect();
+        let one = HashSet::from([1]);
         READS.with(|reads| reads.set(0));
-        assert_eq!(heif_extents(&iloc_v1([0, 0], &others), &[1]), Some(vec![]));
+        assert_eq!(heif_extents(&iloc_v1([0, 0], &others), &one), Some(vec![]));
         let reads = READS.with(std::cell::Cell::get);
         assert!(reads <= 5 * others.len() + 3, "{reads} reads");
         // The metadata item itself with that many extents is refused.
-        assert_eq!(heif_extents(&iloc_v1([0, 0], &[(1, 0xFFFF)]), &[1]), None);
+        assert_eq!(heif_extents(&iloc_v1([0, 0], &[(1, 0xFFFF)]), &one), None);
         // Field widths the spec does not allow.
-        assert_eq!(heif_extents(&iloc_v1([0x11, 0], &[(1, 1)]), &[1]), None);
-        assert_eq!(heif_extents(&iloc_v1([0x44, 0x03], &[(1, 1)]), &[1]), None);
+        assert_eq!(heif_extents(&iloc_v1([0x11, 0], &[(1, 1)]), &one), None);
+        assert_eq!(heif_extents(&iloc_v1([0x44, 0x03], &[(1, 1)]), &one), None);
+    }
+
+    #[test]
+    fn heif_with_many_metadata_items_costs_no_cpu() {
+        // 400,000 `Exif` items and as many other entries in `iloc`, in 12 MB:
+        // work per pair of them outlasts the test runner's timeout.
+        const MANY: u32 = 400_000;
+        let mut iinf = vec![1, 0, 0, 0];
+        iinf.extend_from_slice(&MANY.to_be_bytes());
+        for id in 1..=MANY {
+            let mut infe = vec![3, 0, 0, 0];
+            infe.extend_from_slice(&id.to_be_bytes());
+            infe.extend_from_slice(b"\0\0Exif");
+            iinf.extend(iso(b"infe", &infe));
+        }
+        // Version 2, every field without a width, no extents.
+        let mut iloc = vec![2, 0, 0, 0, 0, 0];
+        iloc.extend_from_slice(&MANY.to_be_bytes());
+        for id in MANY + 1..=2 * MANY {
+            iloc.extend_from_slice(&id.to_be_bytes());
+            iloc.extend_from_slice(&[0; 6]);
+        }
+        let mut meta = vec![0; 4];
+        meta.extend(iso(b"iinf", &iinf));
+        meta.extend(iso(b"iloc", &iloc));
+        let mut file = iso(b"ftyp", b"heic\0\0\0\0mif1heic");
+        file.extend(iso(b"meta", &meta));
+        // Nothing is located, so nothing is overwritten.
+        assert!(strip("image/heic", &file).is_none_or(|out| out == file));
     }
 
     #[test]
@@ -1112,7 +1112,7 @@ mod tests {
             .find(|b| &b.body[8..12] == kind)
             .unwrap();
         let id = u16::from_be_bytes([infe.body[4], infe.body[5]]);
-        heif_extents(body(b"iloc"), &[u32::from(id)])
+        heif_extents(body(b"iloc"), &HashSet::from([u32::from(id)]))
             .unwrap()
             .into_iter()
             .flat_map(|(_, range)| file[range].to_vec())

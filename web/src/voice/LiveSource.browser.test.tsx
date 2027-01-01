@@ -10,7 +10,7 @@ import {
   toggleShare,
   useVoice,
 } from "./session.ts";
-import { resetMediaSettingsForTests, useMediaSettings } from "./settings.ts";
+import { silentGateway } from "./gateway.testing.ts";
 
 /** Every source the picker gave. */
 let picked: MediaStream[] = [];
@@ -34,15 +34,7 @@ beforeEach(() => {
   sent.mockClear();
   configureVoice({
     userId: () => "me",
-    gateway: {
-      send: sent,
-      onSig: () => () => {},
-      onErr: () => () => {},
-      onReady: () => () => {},
-      onAccount: () => () => {},
-      silent: () => false,
-      reconnect: () => {},
-    },
+    gateway: silentGateway(sent),
     getDisplayMedia: async () => {
       const stream = canvasStream();
       picked.push(stream);
@@ -65,7 +57,7 @@ it("switches the source of a running Live from its menu", async () => {
   sent.mockClear();
 
   await page.getByRole("button", { name: "Live gehen" }).click();
-  await page.getByRole("button", { name: "Quelle wechseln" }).click();
+  await page.getByRole("menuitem", { name: "Quelle wechseln" }).click();
 
   // The new source's own first picture, drawn by the browser, lets it in.
   await expect
@@ -80,29 +72,8 @@ it("switches the source of a running Live from its menu", async () => {
     sent.mock.calls.filter(([frame]) => frame.op === "sig" && frame.k === "s"),
   ).toEqual([]);
   await expect
-    .element(page.getByRole("button", { name: "Quelle wechseln" }))
+    .element(page.getByRole("menuitem", { name: "Quelle wechseln" }))
     .not.toBeInTheDocument();
-});
-
-it("offers a preview image, off at first (GEL-222)", async () => {
-  onTestFinished(() => resetMediaSettingsForTests());
-  const preview = () => page.getByLabelText("Vorschaubild zeigen");
-  await render(<VoiceControls canLive />);
-  await page.getByRole("button", { name: "Live gehen" }).click();
-  await expect
-    .element(page.getByRole("menuitemcheckbox", { name: "Text scharf halten" }))
-    .toBeVisible();
-  await expect.element(preview()).not.toBeChecked();
-  await preview().click();
-  await expect.element(preview()).toBeChecked();
-  expect(useMediaSettings.getState().livePreview).toBe(true);
-
-  // The same switch beside the running Live's other choices.
-  await page.getByRole("menuitem", { name: "Live gehen" }).click();
-  await expect.poll(live).toBeTruthy();
-  await page.getByRole("button", { name: "Live gehen" }).click();
-  await page.getByRole("switch", { name: "Vorschaubild zeigen" }).click();
-  expect(useMediaSettings.getState().livePreview).toBe(false);
 });
 
 it("offers no other source where the device cannot share a screen", async () => {
@@ -118,12 +89,10 @@ it("offers no other source where the device cannot share a screen", async () => 
   await expect.poll(live).toBeTruthy();
   await page.getByRole("button", { name: "Live gehen" }).click();
   await expect
-    .element(
-      page.getByRole("dialog").getByRole("button", { name: "Live beenden" }),
-    )
+    .element(page.getByRole("menuitem", { name: "Live beenden" }))
     .toBeVisible();
   await expect
-    .element(page.getByRole("button", { name: "Quelle wechseln" }))
+    .element(page.getByRole("menuitem", { name: "Quelle wechseln" }))
     .not.toBeInTheDocument();
 });
 

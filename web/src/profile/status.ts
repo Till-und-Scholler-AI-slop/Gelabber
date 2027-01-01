@@ -4,8 +4,7 @@
 import type { ProfilePatch, User } from "../auth/types.ts";
 import { translate } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
-import { formatDate, formatTime } from "../i18n/format.ts";
-import { minutesOf, type ModeDuration } from "../presence/mode.ts";
+import { endTime, minutesOf, type ModeDuration } from "../presence/mode.ts";
 
 type Status = {
   status_text?: string | null | undefined;
@@ -17,7 +16,7 @@ export function statusLine({ status_text, status_emoji }: Status): string {
   return [status_emoji, status_text?.trim()].filter(Boolean).join(" ");
 }
 
-/** "Clear after": midnight here, one of the lengths a mute offers
+/** "Status entfernen": midnight here, one of the lengths a mute offers
  * (GEL-199), or never. `kept` keeps the end the saved status has. */
 export type StatusEnd =
   "today" | Exclude<ModeDuration, "forever"> | "never" | "kept";
@@ -111,10 +110,7 @@ export function statusPatch(
 
 /** "Bis 18:30" today, "Bis Di., 09:00" on another day. */
 export function untilLabel(until: string, now = new Date()): string {
-  const end = new Date(until);
-  const when =
-    end.toDateString() === now.toDateString()
-      ? formatTime(end)
-      : `${formatDate(end, { weekday: "short" })}, ${formatTime(end)}`;
-  return translate(shell, "status.end.kept", { when });
+  return translate(shell, "status.end.kept", {
+    when: endTime(new Date(until), now),
+  });
 }

@@ -47,6 +47,17 @@ namespace gelabber
 {
 	namespace
 	{
+		// A picture that waits for its MFT's output, found again by sample time.
+		struct Pending
+		{
+			LONGLONG time;
+			uint32_t rtpTimestamp;
+			int64_t ntpMs;
+			int64_t renderMs;
+			webrtc::VideoRotation rotation;
+			std::optional<webrtc::ColorSpace> colorSpace;
+		};
+
 		// mfplat.dll is delay-loaded; Windows N without the Media Feature
 		// Pack lacks it, and the first MF call would then fail the process.
 		bool HasMfPlat()
@@ -812,16 +823,6 @@ namespace gelabber
 			}
 
 		private:
-			struct Pending
-			{
-				LONGLONG time;
-				uint32_t rtpTimestamp;
-				int64_t ntpMs;
-				int64_t renderMs;
-				webrtc::VideoRotation rotation;
-				std::optional<webrtc::ColorSpace> colorSpace;
-			};
-
 			webrtc::VideoCodecType Type() const
 			{
 				return codec == SystemCodec::kH264 ? webrtc::kVideoCodecH264 : webrtc::kVideoCodecAV1;
@@ -1201,16 +1202,6 @@ namespace gelabber
 			}
 
 		private:
-			struct Pending
-			{
-				LONGLONG time;
-				uint32_t rtpTimestamp;
-				int64_t ntpMs;
-				int64_t renderMs;
-				webrtc::VideoRotation rotation;
-				std::optional<webrtc::ColorSpace> colorSpace;
-			};
-
 			// AV1 hands over to dav1d; H264 has nothing else, and the error
 			// makes libwebrtc ask for a key frame.
 			int32_t Failed() const

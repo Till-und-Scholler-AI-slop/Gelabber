@@ -1,5 +1,4 @@
 """Mocked workflow/registry regressions; no GHCR publication or Docker runtime."""
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -11,12 +10,11 @@ from unittest.mock import patch
 
 import yaml
 
+from script_module import load_script
 import workflow_data
 
 ROOT = Path(__file__).resolve().parents[3]
-spec = importlib.util.spec_from_file_location('image_set', ROOT / '.github/workflows/scripts/image_set.py')
-m = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(m)
+m = load_script('image_set', ROOT / '.github/workflows/scripts/image_set.py')
 SHA = 'a' * 40
 DIGEST = 'sha256:' + 'b' * 64
 OTHER = 'sha256:' + 'c' * 64
@@ -43,6 +41,11 @@ def every_image():
 
 
 class Gates(unittest.TestCase):
+    def test_the_minio_pin_is_the_release_compose_starts(self):
+        # Another tag here would only fail while a release waits for the image.
+        compose = yaml.safe_load((ROOT / 'deploy/compose/compose.yaml').read_text())
+        self.assertEqual(compose['services']['minio']['image'].removesuffix('}').rpartition(':')[2], m.MINIO_PIN)
+
     def test_ci_caddy_uses_compose_pin_and_checks_downloaded_version(self):
         compose = yaml.safe_load((ROOT / 'deploy/compose/compose.yaml').read_text())
         version = re.fullmatch(r'caddy:(.+)-alpine', compose['services']['proxy']['image']).group(1)
@@ -86,8 +89,10 @@ class Gates(unittest.TestCase):
             self.assertIsNone(m.registry_digest('image:version'))
 
     def test_different_release_digest_refused(self):
-        with patch.object(m, 'registry_digest', return_value=OTHER), self.assertRaises(ValueError):
-            m.preflight({'api': {'image': 'image', 'digest': DIGEST}}, 'v0.2.4')
+        for revision in ('d' * 40, ''):
+            with patch.object(m, 'registry_digest', return_value=OTHER), \
+                    patch.object(m, 'registry_revision', return_value=revision), self.assertRaises(ValueError):
+                m.preflight({'api': {'image': 'image', 'digest': DIGEST, 'revision': SHA}}, 'v0.2.4')
 
     def test_only_version_releases_start_the_desktop_build(self):
         # Publishing the build-deps mirror release once ran the whole desktop build.
@@ -152,10 +157,31 @@ class Promotion(unittest.TestCase):
     def test_preflight_whole_set_before_any_write(self):
         def digest(ref):
             return OTHER if ref.endswith('/media:v0.2.4') else DIGEST
-        with patch.object(m, 'tag_sha', return_value=None), patch.object(m, 'registry_digest', side_effect=digest), patch.object(m, 'run') as writes:
+        with patch.object(m, 'tag_sha', return_value=None), patch.object(m, 'registry_digest', side_effect=digest), \
+                patch.object(m, 'registry_revision', return_value='d' * 40), patch.object(m, 'run') as writes:
             with self.assertRaises(ValueError):
                 m.promote()
             writes.assert_not_called()
+
+    def test_a_rerun_keeps_what_an_earlier_attempt_published_from_this_commit(self):
+        """GEL-1101: the web image built again differs when the last releases'
+        files could not be fetched this time."""
+        registry = {f'ghcr.io/{REPO}/{name}:sha-build': DIGEST for name in m.SERVICES}
+        registry[f'ghcr.io/{REPO}/web:v0.2.4'] = OTHER
+
+        def docker(*args):
+            if args[3] == 'inspect':
+                self.assertEqual(args[4], f'ghcr.io/{REPO}/web@{OTHER}')
+                return SHA
+            registry[args[-2]] = args[-1].rpartition('@')[2]
+        with patch.object(m, 'tag_sha', return_value=SHA), patch.object(m, 'registry_digest', side_effect=registry.get), \
+                patch.object(m, 'run', side_effect=docker):
+            m.promote()
+        published = {name: registry[f'ghcr.io/{REPO}/{name}:v0.2.4'] for name in m.SERVICES}
+        self.assertEqual(published, {'api': DIGEST, 'web': OTHER, 'media': DIGEST})
+        # What is released is what the set records.
+        images = json.loads(Path('image-set.json').read_text())['images']
+        self.assertEqual({name: item['digest'] for name, item in images.items()}, published)
 
     def test_successful_set_preserves_exact_digest(self):
         with patch.object(m, 'tag_sha', return_value=None), patch.object(m, 'registry_digest', return_value=DIGEST), patch.object(m, 'run') as writes:

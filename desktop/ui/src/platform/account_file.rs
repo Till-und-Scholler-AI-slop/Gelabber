@@ -3,7 +3,9 @@
 
 use std::path::PathBuf;
 
+use egui::Id;
 use parking_lot::Mutex;
+use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
@@ -19,6 +21,14 @@ pub struct AccountFile {
     written: Mutex<Option<(PathBuf, Accounts)>>,
 }
 
+/// One account's value in the memory of the interface; loaded again whenever
+/// another account asks.
+#[derive(Clone, Default)]
+struct Kept<T> {
+    account: Option<Uuid>,
+    value: T,
+}
+
 impl AccountFile {
     pub const fn new(name: &'static str) -> Self {
         Self {
@@ -27,22 +37,35 @@ impl AccountFile {
         }
     }
 
-    fn read(&self) -> Accounts {
-        match paths::read_json(self.name) {
-            Value::Object(all) => all,
-            _ => Map::new(),
-        }
-    }
-
     /// `account`'s value; `Null` without one.
     pub fn load(&self, account: Uuid) -> Value {
         let key = account.to_string();
-        let path = paths::file(self.name);
+        let Some(path) = paths::file(self.name) else {
+            return Value::Null;
+        };
         let value = match &*self.written.lock() {
-            Some((at, all)) if Some(at) == path.as_ref() => all.get(&key).cloned(),
-            _ => self.read().remove(&key),
+            Some((at, all)) if *at == path => all.get(&key).cloned(),
+            _ => paths::read_or_set_aside::<Accounts>(&path).remove(&key),
         };
         value.unwrap_or_default()
+    }
+
+    /// Runs `f` on `account`'s value, its default without a readable one.
+    pub fn with<T, R>(&self, ctx: &egui::Context, account: Uuid, f: impl FnOnce(&mut T) -> R) -> R
+    where
+        T: Clone + Default + DeserializeOwned + Send + Sync + 'static,
+    {
+        ctx.data_mut(|d| {
+            let kept =
+                d.get_temp_mut_or_default::<Kept<T>>(Id::unique(("account-file", self.name)));
+            if kept.account != Some(account) {
+                *kept = Kept {
+                    account: Some(account),
+                    value: serde_json::from_value(self.load(account)).unwrap_or_default(),
+                };
+            }
+            f(&mut kept.value)
+        })
     }
 
     /// Queues the write of `account`'s value (`None` takes it out), off the
@@ -54,7 +77,10 @@ impl AccountFile {
         let mut written = self.written.lock();
         let all = match &mut *written {
             Some((at, all)) if *at == path => all,
-            slot => &mut slot.insert((path.clone(), self.read())).1,
+            slot => {
+                let all = paths::read_or_set_aside(&path);
+                &mut slot.insert((path.clone(), all)).1
+            }
         };
         match value {
             Some(value) => all.insert(account.to_string(), value),
@@ -62,5 +88,21 @@ impl AccountFile {
         };
         let text = serde_json::to_vec_pretty(all).unwrap_or_default();
         paths::write_latest(path, text, false);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_damaged_file_is_kept_beside_the_new_one() {
+        let config = paths::testing::TempConfig::new("account-file-damaged");
+        static FILE: AccountFile = AccountFile::new("list.json");
+        std::fs::write(config.dir.join("list.json"), "{halb").unwrap();
+        FILE.save(Uuid::from_u128(1), Some(Value::Bool(true)));
+        while !paths::flush(std::time::Duration::from_secs(1)) {}
+        let aside = config.dir.join("list.json.unreadable");
+        assert_eq!(std::fs::read_to_string(aside).unwrap(), "{halb");
     }
 }

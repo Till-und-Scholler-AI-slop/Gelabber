@@ -43,9 +43,9 @@ client dropped its Tauri code.
 | `core/tests/opus.rs` | The Opus encoder and decoder of voice messages; needs no device |
 | `core/tests/video_decoder.rs` | A video file's VP8, VP9, AV1 and H264 with B-frames decoded outside any call: a picture per unit in display order, the units' timestamps, the sink's limits, a broken unit, a dropped decoder; on the fixtures `core/tests/fixtures/video/make.sh` writes (H264 where the system decodes it, a must with `GELABBER_EXPECT_H264=1`) |
 | `i18n/` | Rust crate `gelabber-i18n`: the interface text in German and English, one catalog per namespace, and the check that no text is left outside them |
-| `testing/` | Rust crate `gelabber-testing`, for tests only: `missing` skips a test whose tool or service the machine lacks, and fails it in CI (GEL-375) |
+| `testing/` | Rust crate `gelabber-testing`, for tests only: `missing` skips a test whose tool or service the machine lacks, and fails it in CI (GEL-375); `private_bus` starts a session bus (Linux), `People` the Chromium people of `call.mjs` |
 | `client/`, `call/`, `ui/`, `gelabber/` | The app (egui, no web view): REST and gateway, calls, the interface with `ui/src/platform/` (docs/native/platform.md), the binary; see "Native app" below |
-| `parity/` | Renders the native scenes headless and scores them against the web client's screenshots; `parity/reference/` keeps the setup page (in the sign-in pages' frame), the Tauri app's update notice, its "Server wechseln …" (now "Instanz wechseln …") in the user menu and the install offers it left out, the references of the scenes `setup*`, `update-*` and those with `desktop` |
+| `parity/` | Renders the native scenes headless and scores them against the web client's screenshots; `parity/reference/` keeps the setup page (in the sign-in pages' frame), the Tauri app's update notice, its "Server wechseln …" (now "Adresse wechseln …") in the user menu and the install offers it left out, the references of the scenes `setup*`, `update-*` and those with `desktop` |
 | `packaging/native/` | The packages: `tarball.sh`, `check-core.sh`, `check-glibc.sh` and `sysroot-cc.sh` (Linux), `windows/installer.nsi` (NSIS) and the scripts `desktop-native.yml` runs on Windows (`windows/*.ps1`: `updater-key.ps1`, `stage-installer.ps1`, `authenticode.ps1`, `build-installer.ps1`, `checksum-installer.ps1`, `sign-update.ps1`, `install-test.ps1`, `check-binaries.ps1`, `loopback-address.ps1`, `smoke.ps1`), `version.sh` (the app's version for them and `release.yml`), `smoke.sh`, `install.sh` (the tarball's launcher entry), desktop entry, READMEs, `THIRD-PARTY-NOTICES.txt` (generated) |
 | `packaging/lint.sh` | shellcheck and PSScriptAnalyzer over the packaging scripts, as CI runs them (`--install <dir>` fetches the pinned versions) |
 | `packaging/arch/` | The pacman package `gelabber-desktop` (`arch/native/PKGBUILD`) and repository; see its README |
@@ -74,8 +74,14 @@ Server and settings: in the Tauri app's config directory
 `%APPDATA%\io.github.till-und-scholler-ai-slop.gelabber`), with its
 `desktop.json` (docs/native/platform.md). Server choice, first match wins:
 `--server <url>`, `GELABBER_SERVER`, `server` in `desktop.json`, else the
-setup screen. `GELABBER_SMOKE=<seconds>` makes the app end
-after that long, with 0 once it painted its setup or login screen; CI's
+first start. It offers "Konto anlegen" and "Anmelden" on gelabber.com
+(`Hosted::GELABBER` in `ui/src/setup.rs`), which the app contacts only after
+one of the two was clicked. "Eigener Server" leads to the address field: it
+takes an address or an invite link, whose server it connects to and whose
+invite then opens. Only an address where Gelabber answered is stored. Tests
+and the parity tool pass a `Hosted` of their own. "Adresse wechseln …" in
+the user menu, or Ctrl+Shift+S, opens the address field with the way back.
+`GELABBER_SMOKE=<seconds>` makes the app end after that long, with 0 once it painted its setup or login screen; CI's
 smoke tests use it. `--software-render` draws this start without the
 graphics card; `--autostart` is the start the system makes at sign-in
 (docs/native/platform.md).
@@ -85,7 +91,7 @@ takes the language this device showed last (`locale` in `settings.json`),
 else the system's (Linux: `LC_ALL`, then `LC_MESSAGES`, then `LANG`;
 Windows: the user's locale), else English. Signed in, it follows the
 account's language (`user.locale`): on sign-in, on the gateway frame `lc`
-and after a change under Einstellungen → Darstellung → Sprache, and keeps
+and after a change under Einstellungen → App & Hilfe → Sprache, and keeps
 it in `settings.json` for the next start. The text lives in the
 `gelabber-i18n` crate (`i18n/`); tests and the parity tool start in German.
 
@@ -296,7 +302,7 @@ has changed, the script stops and says what it needs (`--webrtc-src`,
 
 ## Running the app
 
-See "Native app" for the server choice and the setup screen, and
+See "Native app" for the server choice and the first start, and
 docs/native/platform.md for what the app does around its window: the
 files in the config directory, notifications, tray and close-to-tray, one
 instance per user, `gelabber://` links, global push-to-talk and the update
@@ -311,7 +317,7 @@ opens the invite in the running app, or starts it.
 
 The Windows app updates itself (`ui/src/platform/update.rs`,
 docs/native/platform.md). About 15 s after the start and then every 6 hours
-(unless switched off in Settings › App; `update.json` next to
+(unless switched off in Settings › App & help; `update.json` next to
 `desktop.json`) it reads
 `https://github.com/Till-und-Scholler-AI-slop/Gelabber/releases/latest/download/latest-native.json`.
 `release-asset-windows` in `desktop-release.yml` attaches it to every
@@ -455,7 +461,7 @@ and the installed uninstaller (`authenticode.ps1 verify`).
     (`nvav1enc` from GStreamer 1.24, `vaav1enc`, `vaav1lpenc`; with
     `av1parse` from gst-plugins-bad), `GELABBER_AV1_ENCODER=<element>|none`
     (`av1enc` in CI). VP8/VP9 are libvpx's.
-  - "Video nur in Software kodieren" (Settings › Video › Fehlerbehebung)
+  - "Video nur in Software kodieren" (Settings › Sound & video › Troubleshooting)
     calls `gm_set_software_video_encoding`. Encoders created after it skip
     the hardware, also one named in a variable above: H264 runs on the
     software element or Microsoft's software encoder, AV1 on libaom. Without

@@ -6,6 +6,7 @@ import { Link, useRouterState } from "@tanstack/react-router";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import {
   createContext,
+  memo,
   useCallback,
   useContext,
   useEffect,
@@ -24,10 +25,7 @@ import {
 import { createPortal } from "react-dom";
 
 import { useUserId } from "../auth/scope.ts";
-import {
-  useDirectoryStatus,
-  useOpenJoinRequests,
-} from "../discover/queries.ts";
+import { useDirectoryStatus } from "../discover/queries.ts";
 import { lastDmStillListed } from "../dms/open.ts";
 import { prefetchDms, useDms } from "../dms/queries.ts";
 import { usePendingRequestCount } from "../friends/queries.ts";
@@ -49,8 +47,6 @@ import {
   useServerNames,
   useServers,
 } from "../servers/queries.ts";
-import { useLeaveFromMenu } from "../servers/leave.ts";
-import { usePreview } from "../servers/preview.ts";
 import {
   closedFolders,
   toggleFolder,
@@ -86,7 +82,6 @@ import {
   LiveIcon,
   PlusIcon,
   SpeakerIcon,
-  UserPlusIcon,
 } from "./Icons.tsx";
 import { AddServerDialog } from "./ServerDialogs.tsx";
 import { Avatar } from "./Avatar.tsx";
@@ -95,12 +90,12 @@ import { folderTint, tileInitials, tileTint } from "./initials.ts";
 import { useNavigationDrawer } from "./navigationDrawer.ts";
 import { toggleInbox } from "./inboxView.ts";
 import { isMac, keyNames } from "./shellShortcuts.ts";
-import { InviteDialog } from "./InviteDialog.tsx";
 import { outOfView } from "./railEdges.ts";
 import { NotificationRowMenu } from "./RowMenu.tsx";
 import { useMarkEverythingRead } from "./confirmedActions.ts";
 import { notifyError } from "./toasts.ts";
-import { serverEntries, type FolderChoices } from "./rowMenuEntries.ts";
+import type { FolderChoices } from "./rowMenuEntries.ts";
+import { ServerMenu, useServerDialogs } from "./ServerMenu.tsx";
 import { newFolder, useRailOrder, type TileOrder } from "./railOrder.ts";
 import { FolderTile, FolderTip } from "./RailFolder.tsx";
 import { RailFolderDialog, type RailFolderAsk } from "./RailFolderDialog.tsx";
@@ -249,7 +244,7 @@ function useNameTip(of?: RailTips, keys?: string) {
   });
   const node = tip ? (
     <div
-      className="server-tile-tip"
+      className="server-tile-tip ui-float"
       aria-hidden="true"
       style={{ top: tip.top, left: tip.left }}
     >
@@ -260,7 +255,9 @@ function useNameTip(of?: RailTips, keys?: string) {
   return { bind, node, hide };
 }
 
-export function ServerRail({
+/** Drawn when its props or its own state change, not with every commit of the
+ * router: a channel switch makes about four (GEL-1040). */
+export const ServerRail = memo(function ServerRail({
   activeId,
   dmActive,
 }: {
@@ -313,7 +310,7 @@ export function ServerRail({
       </nav>
     </RailTipsContext>
   );
-}
+});
 
 /** The inbox (GEL-221), under the direct messages: Strg/⌘+I opens it too,
  * and its tooltip says so. */
@@ -472,7 +469,7 @@ export function UnreadDms({
         ))}
         {tip ? (
           <div
-            className="server-tile-tip"
+            className="server-tile-tip ui-float"
             aria-hidden="true"
             style={{ top: tip.top, left: tip.left }}
           >
@@ -1145,7 +1142,6 @@ function useTileInfo(server: Server) {
   const userId = useUserId();
   const muted = useServerMuted(server.id);
   const badge = useBadge({ serverId: server.id });
-  const joinRequests = useOpenJoinRequests(server);
   const byUser = useLastChannel((s) => s.byUser);
   const seats = useVoiceRoster((s) => s.byServer[server.id]);
   const live = useVoiceRoster((s) => s.live[server.id]);
@@ -1215,22 +1211,13 @@ function useTileInfo(server: Server) {
         : muted
           ? t("serverMenu.muted")
           : null;
-  // Where a click leads: a sentence for a screen reader, a short line in
-  // the tooltip, which shows it on every hover (GEL-508).
+  // Where a click leads, for a screen reader and in the tooltip (GEL-508).
   const leads =
     target.kind === "overview"
       ? t("rail.opensOverview")
       : target.name === null
         ? t("rail.opensLast")
         : t(target.voice ? "rail.opensVoice" : "rail.opensChannel", {
-            channel: target.name,
-          });
-  const to =
-    target.kind === "overview"
-      ? t("rail.toOverview")
-      : target.name === null
-        ? t("rail.toLast")
-        : t(target.voice ? "rail.toVoice" : "rail.toChannel", {
             channel: target.name,
           });
   return {
@@ -1243,12 +1230,8 @@ function useTileInfo(server: Server) {
     callLines,
     moreCalls,
     summary,
-    joinRequests,
-    joinRequestsText:
-      joinRequests > 0 ? t("rail.joinRequests", { count: joinRequests }) : null,
     target,
     leads,
-    to,
   };
 }
 
@@ -1291,13 +1274,16 @@ function ServerTip({
 }) {
   const info = useTileInfo(server);
   return (
-    <div className="server-tile-tip" aria-hidden="true" style={{ top, left }}>
+    <div
+      className="server-tile-tip ui-float"
+      aria-hidden="true"
+      style={{ top, left }}
+    >
       <strong>{server.name}</strong>
       <CallLines lines={info.callLines} more={info.moreCalls} />
       {info.summary ? <span>{info.summary}</span> : null}
-      {info.joinRequestsText ? <span>{info.joinRequestsText}</span> : null}
       {/* Where a click leads: the quietest line. */}
-      <span className="server-tile-tip-target">{info.to}</span>
+      <span className="server-tile-tip-target">{info.leads}</span>
     </div>
   );
 }
@@ -1336,27 +1322,20 @@ function ServerTile({
     rosterLoaded,
     callLines,
     moreCalls,
-    joinRequests,
-    joinRequestsText,
     target,
     leads,
   } = useTileInfo(server);
+  // One mark on a tile: a Live, else mentions, else the people in a call.
+  const mark =
+    marker !== "live" && badge.count > 0 ? ("mention" as const) : marker;
   // A marker that appears while the rail is on screen scales in once, as
   // a count does (GEL-508).
-  const shown = marker !== null;
+  const shown = mark !== null && mark !== "mention";
   const [seen, setSeen] = useState(() => badgeSeen(null, rosterLoaded, shown));
   if (seen.loaded !== rosterLoaded || seen.shown !== shown)
     setSeen(badgeSeen(seen, rosterLoaded, shown));
   const drawer = useNavigationDrawer();
-  const [inviting, setInviting] = useState(false);
-  // Mounted from the first opening on, so closing can play out and hand
-  // focus back; a tile that never invited renders no dialog.
-  const [invited, setInvited] = useState(false);
-  const leave = useLeaveFromMenu();
-  // A role preview of the server (GEL-110) changes nothing: no invite and
-  // no leaving, as in the channel list's menu.
-  const previewed = usePreview(server.id) !== null;
-  const fromDrawer = drawer.closeFirst;
+  const dialogs = useServerDialogs(server);
   // Its menu (mark read, mute, notifications) takes the tooltip's place;
   // the tooltip also ends when the finger leaves.
   const menu = useRowMenu(onTipEnd);
@@ -1377,7 +1356,6 @@ function ServerTile({
     marker === "own" || callLines.length === 0 ? label : null,
     ...callLines.map((line) => line.text),
     moreCalls,
-    joinRequestsText,
     folder &&
       t("railFolder.inside", {
         folder: folderLabel(folder.folder, folder.servers),
@@ -1448,17 +1426,13 @@ function ServerTile({
         fallback={tileInitials(server.name)}
       />
       {/* Someone is in a voice channel there, or live (GEL-173). */}
-      {marker ? (
+      {mark && mark !== "mention" ? (
         <span
-          className={`server-tile-call is-${marker}${seen.fresh ? " is-fresh" : ""}`}
-          data-call={marker}
+          className={`server-tile-call is-${mark}${seen.fresh ? " is-fresh" : ""}`}
+          data-call={mark}
           aria-hidden="true"
         >
-          {marker === "live" ? (
-            <LiveIcon size={13} />
-          ) : (
-            <SpeakerIcon size={13} />
-          )}
+          {mark === "live" ? <LiveIcon size={13} /> : <SpeakerIcon size={13} />}
         </span>
       ) : null}
       {/* The tall pill says where you are; something unread in the open
@@ -1466,15 +1440,13 @@ function ServerTile({
       {active && (badge.count > 0 || badge.dot) ? (
         <span className="server-tile-news" aria-hidden="true" />
       ) : null}
-      <UnreadBadge id={unreadId} serverId={server.id} rail showDot={false} />
-      {/* Requests to join wait for an answer (GEL-146): not a message, so
-          neither in the count's colour nor in its corner. */}
-      {joinRequests > 0 ? (
-        <span className="server-tile-requests" aria-hidden="true">
-          <UserPlusIcon size={11} />
-          {joinRequests > 9 ? "9+" : joinRequests}
-        </span>
-      ) : null}
+      <UnreadBadge
+        id={unreadId}
+        serverId={server.id}
+        rail
+        showDot={false}
+        spoken={mark === "live"}
+      />
       <span id={aboutId} className="sr-only">
         {about}
       </span>
@@ -1484,10 +1456,12 @@ function ServerTile({
     <>
       {tile}
       {menu.open ? (
-        <NotificationRowMenu
-          target={{ scope: "server", id: server.id, name: server.name }}
+        <ServerMenu
+          server={server}
           anchor={menu.anchor}
           onClose={menu.close}
+          onAsk={dialogs.show}
+          rail={order && { moves: order.moves, folders }}
           // A touch screen shows no tooltip (GEL-508): who is in voice
           // heads the held finger's menu, the marker's label while that is
           // not known yet. The tile's description says it to a screen
@@ -1499,31 +1473,9 @@ function ServerTile({
               <span>{label}</span>
             ) : undefined
           }
-          extra={
-            previewed
-              ? []
-              : serverEntries(server, {
-                  invite: () =>
-                    fromDrawer(() => {
-                      setInvited(true);
-                      setInviting(true);
-                    }),
-                  leave: () => fromDrawer(() => void leave(server)),
-                  rail: order && { moves: order.moves, folders },
-                })
-          }
         />
       ) : null}
-      {invited
-        ? createPortal(
-            <InviteDialog
-              server={server}
-              open={inviting}
-              onClose={() => setInviting(false)}
-            />,
-            document.body,
-          )
-        : null}
+      {dialogs.dialogs}
     </>
   );
 }

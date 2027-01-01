@@ -206,7 +206,9 @@ export const useLiveCauses = create<{
 /** The hint for the own Live (`OWN_LIVE`) or that of `owner`. */
 export function useLiveHint(owner: string | null): LiveHint | null {
   const ownerLimit = useVoice((s) => (owner ? s.liveLimits[owner] : undefined));
-  const soundWarning = useVoice((s) => owner === OWN_LIVE && liveCarriesCall(s));
+  const soundWarning = useVoice(
+    (s) => owner === OWN_LIVE && liveCarriesCall(s),
+  );
   return useLiveCauses((s) =>
     owner ? hintOf(s.lives[owner], { ownerLimit, soundWarning }) : null,
   );

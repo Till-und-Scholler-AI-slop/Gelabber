@@ -6,6 +6,7 @@ use egui::accesskit::Role;
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
+use gelabber_call::{CallState, CallStatus, Participant};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 
@@ -26,6 +27,11 @@ type Writes = Arc<Mutex<Vec<(String, Value)>>>;
 /// is empty and holds `limit` elements. With it what the app wrote on the
 /// board: the method and the shape.
 fn home(permissions: &'static [&str], limit: usize) -> (FakeApi, Writes) {
+    home_with(permissions, limit, false)
+}
+
+/// The same, with rules that Lena has still to accept (`needs_rules`).
+fn home_with(permissions: &'static [&str], limit: usize, needs_rules: bool) -> (FakeApi, Writes) {
     let writes = Writes::default();
     let log = writes.clone();
     let revision = Mutex::new(0);
@@ -58,6 +64,7 @@ fn home(permissions: &'static [&str], limit: usize) -> (FakeApi, Writes) {
         };
         if server["id"] == HOME {
             server["permissions"] = json!(permissions);
+            server["needs_rules"] = json!(needs_rules);
         }
         if let Some(members) = server["members"].as_array_mut() {
             let mut member = members[0].clone();
@@ -242,31 +249,30 @@ fn a_note_is_written_moved_and_deleted_with_the_keyboard() {
 }
 
 #[test]
-fn it_opens_from_the_overview_and_the_voice_channel_and_closes_to_them() {
+fn it_opens_from_the_overview_and_closes_to_it() {
     let _config = TempConfig::new("whiteboard-ways");
     let (api, writes) = home(OWNER, 5000);
-    let mut h = launcher(&api, &format!("/s/{HOME}"));
-    for from in [format!("/s/{HOME}"), format!("/s/{HOME}/c/{LOUNGE}")] {
-        let nav = |h: &mut Harness<'_, Launcher>| {
-            let app = h.state_mut().app().expect("the app");
-            app.nav_mut().navigate(&from);
-        };
-        nav(&mut h);
-        click_role(&mut h, Role::Button, "Whiteboard");
-        wait_for_path(&mut h, &path());
-        wait_for_label(&mut h, EMPTY);
-        click(&mut h, "Whiteboard schließen");
-        wait_for_path(&mut h, &from);
-    }
+    let overview = format!("/s/{HOME}");
+    let mut h = launcher(&api, &overview);
+    click_role(&mut h, Role::Button, "Whiteboard");
+    wait_for_path(&mut h, &path());
+    wait_for_label(&mut h, EMPTY);
+    click(&mut h, "Whiteboard schließen");
+    wait_for_path(&mut h, &overview);
     let closed = json!({"op": "wb", "s": HOME, "on": false});
     wait_for(&mut h, "the board closed", |_| {
         api.gateway.sent_by_app().contains(&closed)
     });
 
-    // "Leeren" asks first.
+    // "Leeren" is out of the way and asks first.
     click_role(&mut h, Role::Button, "Whiteboard");
+    wait_for_path(&mut h, &path());
+    // The app drops what comes for a board that is not open yet.
+    wait_until_idle(&mut h);
     api.gateway.push(someones_note());
     wait_for_label(&mut h, "Whiteboard, 1 Element");
+    assert!(h.query_by_label("Leeren").is_none());
+    click(&mut h, "Mehr");
     click(&mut h, "Leeren");
     wait_for_label(&mut h, "Whiteboard leeren?");
     assert_eq!(writes.lock().len(), 0);
@@ -277,18 +283,158 @@ fn it_opens_from_the_overview_and_the_voice_channel_and_closes_to_them() {
     wait_for_label(&mut h, EMPTY);
 }
 
+/// The board on the stage of the call that Lena and Jonas are in.
+fn on_the_stage(api: &FakeApi) -> Harness<'static, Launcher> {
+    let channel = format!("/s/{HOME}/c/{LOUNGE}");
+    let mut h = launcher(api, &channel);
+    wait_for(&mut h, "the server's voice topic", |_| {
+        api.gateway.subscribed(HOME, None)
+    });
+    api.gateway
+        .push(json!({"op": "sig", "t": "r", "s": HOME, "snap": [
+            {"u": LENA, "c": LOUNGE}, {"u": JONAS, "c": LOUNGE},
+        ]}));
+    let person = |user: &str, me| Participant {
+        user: user.parse().unwrap(),
+        me,
+        ..Participant::default()
+    };
+    h.state_mut()
+        .app()
+        .expect("the app")
+        .call()
+        .set_state(CallState {
+            status: CallStatus::Connected,
+            server: Some(HOME.parse().unwrap()),
+            channel: Some(LOUNGE.parse().unwrap()),
+            participants: vec![person(LENA, true), person(JONAS, false)],
+            ..CallState::default()
+        });
+    click_role(&mut h, Role::Button, "Whiteboard");
+    wait_for_label(&mut h, EMPTY);
+    wait_until_idle(&mut h);
+    wait_for_path(&mut h, &channel);
+    h
+}
+
+/// In a call the board hangs on the stage, over the people, and leaves it
+/// again without leaving the channel.
+#[test]
+fn in_a_call_it_hangs_on_the_stage_with_the_people_beside_it() {
+    let _config = TempConfig::new("whiteboard-stage");
+    let (api, _writes) = home(OWNER, 5000);
+    let mut h = on_the_stage(&api);
+    let board = h.get_by_label(EMPTY).rect();
+    let jonas = h.get_by_label("Optionen für Jonas").rect();
+    assert!(board.area() > 4.0 * jonas.area(), "{board} {jonas}");
+    assert!(!board.intersects(jonas), "{board} {jonas}");
+
+    click(&mut h, "Whiteboard schließen");
+    wait_for(&mut h, "the stage without the board", |h| {
+        h.query_by_label(EMPTY).is_none() && h.query_by_label("Optionen für Jonas").is_some()
+    });
+    wait_for_path(&mut h, &format!("/s/{HOME}/c/{LOUNGE}"));
+}
+
+/// The stage has no row about the rules as the board's page has.
+#[test]
+fn on_the_stage_the_board_says_that_the_rules_come_first() {
+    let _config = TempConfig::new("whiteboard-stage-rules");
+    let (api, _writes) = home_with(OWNER, 5000, true);
+    let h = on_the_stage(&api);
+    h.get_by_label("Akzeptiere die Regeln, um mitzumachen.");
+    assert!(h.query_by_label("Stift").is_none());
+}
+
 #[test]
 fn without_the_right_to_write_only_the_move_tool_shows() {
     let _config = TempConfig::new("whiteboard-read-only");
     let (api, writes) = home(&["join_voice"], 5000);
     let (mut h, middle) = start(&api);
-    wait_for_label(&mut h, "Du kannst auf diesem Whiteboard nicht zeichnen.");
+    wait_for_label(&mut h, "Du kannst hier nicht zeichnen.");
     h.get_by_label("Verschieben");
-    for hidden in ["Stift", "Leeren", "Rückgängig"] {
+    for hidden in ["Stift", "Mehr", "Rückgängig"] {
         assert!(h.query_by_label(hidden).is_none(), "{hidden}");
     }
     h.key_press(Key::P);
     drag(&mut h, &[middle, middle + vec2(50.0, 0.0)]);
     wait_until_idle(&mut h);
     assert_eq!(writes.lock().len(), 0);
+}
+
+/// The board of [`home`] in two pages; the second waits for `go`.
+fn in_two_pages(go: Arc<std::sync::atomic::AtomicBool>) -> FakeApi {
+    FakeApi::with_gateway(true, move |method, path, _| {
+        if path != format!("/servers/{HOME}/whiteboard") {
+            let mut reply = workspace(method, path)?;
+            let server = match path {
+                "/servers" => &mut reply.body[0],
+                _ => &mut reply.body,
+            };
+            if server["id"] == HOME {
+                server["permissions"] = json!(OWNER);
+            }
+            return Some(reply);
+        }
+        let first = crate::app::testkit::query() == "since=0";
+        while !first && !go.load(std::sync::atomic::Ordering::Relaxed) {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let (revision, x) = if first { (1, 0) } else { (2, 2000) };
+        let mut element = note_by_jonas(revision, 0, "Kaffee")["set"].take();
+        element["data"]["x"] = json!(x);
+        Some(Reply::json(json!({
+            "revision": revision, "floor": 0, "more": first, "limit": 5000,
+            "elements": [element], "removed": []
+        })))
+    })
+}
+
+const MORE: &str = "Der Rest des Whiteboards wird geladen …";
+
+/// The first page of [`in_two_pages`] shows.
+fn first_page(api: &FakeApi) -> Harness<'static, Launcher> {
+    let mut h = launcher(api, &path());
+    wait_for_label(&mut h, "Whiteboard, 1 Element");
+    wait_for_label(&mut h, MORE);
+    h
+}
+
+fn notes_right_edge(h: &Harness<'static, Launcher>) -> f32 {
+    let notes = h.query_all_by_label_contains("Kaffee");
+    notes.map(|note| note.rect().right()).fold(0.0, f32::max)
+}
+
+#[test]
+fn a_board_shows_its_first_page_and_takes_in_the_rest() {
+    let _config = TempConfig::new("whiteboard-pages");
+    let go = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let api = in_two_pages(go.clone());
+    let mut h = first_page(&api);
+
+    go.store(true, std::sync::atomic::Ordering::Relaxed);
+    wait_for_label(&mut h, "Whiteboard, 2 Elemente");
+    wait_until_idle(&mut h);
+    assert!(h.query_by_label(MORE).is_none());
+    let board = h.get_by_label("Whiteboard, 2 Elemente").rect();
+    assert!(notes_right_edge(&h) <= board.right());
+}
+
+#[test]
+fn a_hand_on_the_board_keeps_the_view_while_the_rest_comes() {
+    let _config = TempConfig::new("whiteboard-pages-hand");
+    let go = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let api = in_two_pages(go.clone());
+    let mut h = first_page(&api);
+    let middle = h.get_by_label("Whiteboard, 1 Element").rect().center();
+    let at = middle + vec2(0.0, 120.0);
+    drag(&mut h, &[at, at]);
+    let before = notes_right_edge(&h);
+
+    go.store(true, std::sync::atomic::Ordering::Relaxed);
+    wait_for_label(&mut h, "Whiteboard, 2 Elemente");
+    wait_until_idle(&mut h);
+    let lowest = h.query_all_by_label_contains("Kaffee");
+    let left = lowest.map(|n| n.rect().right()).fold(f32::MAX, f32::min);
+    assert_eq!(left, before);
 }

@@ -1,3 +1,4 @@
+import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -23,8 +24,6 @@ vi.mock("@tanstack/react-router", async (importOriginal) => {
     await importOriginal<typeof import("@tanstack/react-router")>();
   return {
     ...router,
-    // The not-found card asks for a way back: a tab with one entry.
-    useRouter: () => ({ history: router.createMemoryHistory() }),
     // A plain anchor that says where it leads, without the router.
     Link: ({
       to,
@@ -70,6 +69,7 @@ vi.mock("../discover/queries.ts", () => ({
 
 import { RequestJoinDialog } from "../components/DirectoryDialogs.tsx";
 import { DiscoverPage, DiscoverRow, DiscoverSidebar } from "./DiscoverPage.tsx";
+import { htmlText } from "../html.testing.ts";
 
 const LANGUAGES = [
   { code: "de", name: "Deutsch", listings: 3 },
@@ -113,11 +113,6 @@ beforeEach(() => {
 });
 afterEach(() => setLocale("de", { persist: false }));
 
-const text = (html: string) =>
-  html
-    .replace(/<[^>]+>/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
 const row = (overrides: Partial<Listing> = {}) =>
   renderToStaticMarkup(
     <DiscoverRow
@@ -128,14 +123,11 @@ const row = (overrides: Partial<Listing> = {}) =>
   );
 
 describe("Entdecken", () => {
-  it("shows the reference's title, line and search", () => {
+  it("shows the title and the search", () => {
     fixture.listings = { data: pages([]) };
     const html = renderToStaticMarkup(<DiscoverPage />);
     expect(html).toContain(">Entdecken</h1>");
-    expect(html).toContain(
-      "Server, die ihre Inhaber ins Verzeichnis gestellt haben. Alle anderen bleiben unsichtbar.",
-    );
-    expect(html).toContain('placeholder="Nach Name oder Beschreibung suchen"');
+    expect(html).toContain('placeholder="Server suchen"');
     expect(html).toContain('maxLength="100"');
   });
 
@@ -158,7 +150,7 @@ describe("Entdecken", () => {
 
   it("says when nothing was found", () => {
     fixture.listings = { data: pages([]) };
-    expect(text(renderToStaticMarkup(<DiscoverPage />))).toContain(
+    expect(htmlText(renderToStaticMarkup(<DiscoverPage />))).toContain(
       "Keine Server gefunden.",
     );
   });
@@ -182,11 +174,11 @@ describe("Entdecken", () => {
     };
     const html = renderToStaticMarkup(<DiscoverPage />);
     expect(html.match(/class="discover-row"/g)).toHaveLength(2);
-    expect(text(html)).toContain("Deutsch · Kunst · 48 Mitglieder");
-    expect(text(html)).toContain("English · Lernen · 1 Mitglied");
-    expect(text(html)).toContain("Mehr laden");
+    expect(htmlText(html)).toContain("Deutsch, Kunst, 48 Mitglieder");
+    expect(htmlText(html)).toContain("English, Lernen, 1 Mitglied");
+    expect(htmlText(html)).toContain("Mehr laden");
     fixture.listings.hasNextPage = false;
-    expect(text(renderToStaticMarkup(<DiscoverPage />))).not.toContain(
+    expect(htmlText(renderToStaticMarkup(<DiscoverPage />))).not.toContain(
       "Mehr laden",
     );
   });
@@ -198,7 +190,7 @@ describe("Entdecken", () => {
       hasNextPage: true,
       isPlaceholderData: true,
     };
-    const html = text(renderToStaticMarkup(<DiscoverPage q="rust" />));
+    const html = htmlText(renderToStaticMarkup(<DiscoverPage q="rust" />));
     expect(html).toContain("Filmclub");
     expect(html).not.toContain("Mehr laden");
   });
@@ -231,7 +223,7 @@ describe("Entdecken", () => {
     });
     expect(button({ join_mode: "open" })).toMatchObject({
       label: "Beitreten",
-      primary: true,
+      primary: false,
       disabled: false,
     });
     expect(button({ join_mode: "request" })).toMatchObject({
@@ -271,8 +263,8 @@ describe("Entdecken", () => {
       "discover-skeleton",
     );
     fixture.listings = { isError: true };
-    const failed = text(renderToStaticMarkup(<DiscoverPage />));
-    expect(failed).toContain("Das Verzeichnis konnte nicht geladen werden.");
+    const failed = htmlText(renderToStaticMarkup(<DiscoverPage />));
+    expect(failed).toContain("Verzeichnis nicht geladen.");
     expect(failed).toContain("Erneut versuchen");
   });
 
@@ -282,9 +274,9 @@ describe("Entdecken", () => {
       hasNextPage: true,
       isError: true,
     };
-    const html = text(renderToStaticMarkup(<DiscoverPage />));
+    const html = htmlText(renderToStaticMarkup(<DiscoverPage />));
     expect(html).toContain("Filmclub");
-    expect(html).toContain("Das Verzeichnis konnte nicht geladen werden.");
+    expect(html).toContain("Verzeichnis nicht geladen.");
   });
 
   it("is not found once the directory was switched off", () => {
@@ -306,70 +298,68 @@ describe("Entdecken", () => {
   it("speaks English", () => {
     setLocale("en", { persist: false });
     fixture.listings = { data: pages([listing({ join_mode: "request" })]) };
-    const html = text(renderToStaticMarkup(<DiscoverPage />));
+    const html = htmlText(renderToStaticMarkup(<DiscoverPage />));
     expect(html).toContain("Discover");
-    expect(html).toContain("Deutsch · Art · 48 members");
+    expect(html).toContain("Deutsch, Art, 48 members");
     expect(html).toContain("Request to join");
   });
 });
 
 describe("the filters", () => {
-  /** The buttons of the group under `heading`, or all of them. */
-  const buttons = (html: string, heading?: string) =>
+  /** The choices of the list called `label`; the chosen one marked. */
+  const choices = (html: string, label: string) =>
     [
-      ...(heading
-        ? html.slice(html.indexOf(`>${heading}</h2>`)).split("</ul>")[0]!
-        : html
-      ).matchAll(/<button[^>]*aria-pressed="(true|false)"[^>]*>([^<]+)</g),
-    ].map(([, pressed, label]) => [label, pressed === "true"]);
+      ...html
+        .slice(html.indexOf(`aria-label="${label}"`))
+        .split("</select>")[0]!
+        .matchAll(/<option(?:(?! selected)[^>])*( selected="")?>([^<]+)</g),
+    ].map(([, chosen, name]) => (chosen ? `[${name}]` : name));
 
-  it("lists All and every language with listings", () => {
-    const html = renderToStaticMarkup(<DiscoverSidebar />);
-    expect(html).toContain('<div class="sidebar-brand">Entdecken</div>');
-    expect(buttons(html, "Sprache")).toEqual([
-      ["Alle", true],
-      ["Deutsch", false],
-      ["English", false],
+  it("lists all and every language with listings, the chosen one picked", () => {
+    const html = renderToStaticMarkup(<DiscoverPage />);
+    expect(choices(html, "Sprache")).toEqual([
+      "[Alle Sprachen]",
+      "Deutsch",
+      "English",
     ]);
     expect(html).toContain('lang="en"');
-  });
-
-  it("marks the language in the address", () => {
-    fixture.search = { lang: "en" };
-    const html = renderToStaticMarkup(<DiscoverSidebar />);
-    expect(buttons(html, "Sprache")).toEqual([
-      ["Alle", false],
-      ["Deutsch", false],
-      ["English", true],
-    ]);
-  });
-
-  it("lists the topics with listings and marks the one in the address (GEL-168)", () => {
-    expect(buttons(renderToStaticMarkup(<DiscoverSidebar />), "Thema")).toEqual(
-      [
-        ["Alle", true],
-        ["Gaming", false],
-        ["Musik", false],
-      ],
-    );
-    fixture.search = { lang: "en", topic: "music" };
-    setLocale("en", { persist: false });
-    const html = renderToStaticMarkup(<DiscoverSidebar />);
-    expect(buttons(html, "Topic")).toEqual([
-      ["All", false],
-      ["Gaming", false],
-      ["Music", true],
-    ]);
-    expect(buttons(html, "Language")).toContainEqual(["English", true]);
-  });
-
-  it("marks none beside one's own requests (GEL-150)", () => {
-    fixture.pathname = "/join-requests";
     expect(
-      buttons(renderToStaticMarkup(<DiscoverSidebar />)).some(
-        ([, pressed]) => pressed,
-      ),
-    ).toBe(false);
+      choices(renderToStaticMarkup(<DiscoverPage lang="en" />), "Sprache"),
+    ).toEqual(["Alle Sprachen", "Deutsch", "[English]"]);
+  });
+
+  it("lists the topics with listings, the chosen one picked (GEL-168)", () => {
+    expect(
+      choices(renderToStaticMarkup(<DiscoverPage />), "Kategorie"),
+    ).toEqual(["[Alle Kategorien]", "Gaming", "Musik"]);
+    setLocale("en", { persist: false });
+    expect(
+      choices(renderToStaticMarkup(<DiscoverPage topic="music" />), "Category"),
+    ).toEqual(["All categories", "Gaming", "[Music]"]);
+  });
+
+  // Nobody is left with a filter they cannot take back.
+  it("keeps a chosen language in the list when its last server left", () => {
+    expect(
+      choices(renderToStaticMarkup(<DiscoverPage lang="es" />), "Sprache"),
+    ).toContain("[Español]");
+  });
+
+  it("offers to drop what kept anything from being found", () => {
+    fixture.listings = { data: pages([]) };
+    const found = (page: ReactElement) =>
+      htmlText(renderToStaticMarkup(page)).split("Keine Server gefunden.")[1];
+    expect(found(<DiscoverPage />)).toBe("");
+    expect(found(<DiscoverPage q="x" lang="en" topic="music" />)).toBe(
+      " Suche löschen Alle Sprachen Alle Kategorien",
+    );
+  });
+
+  it("has the directory and one's own requests beside it (GEL-150)", () => {
+    const html = renderToStaticMarkup(<DiscoverSidebar />);
+    expect(
+      [...html.matchAll(/<a data-to="([^"]+)"[^>]*>/g)].map(([, to]) => to),
+    ).toEqual(["/discover", "/join-requests"]);
   });
 });
 
@@ -381,11 +371,11 @@ describe("the request dialog", () => {
         onClose={vi.fn()}
       />,
     );
-    expect(text(html)).toContain("Beitritt anfragen");
-    expect(text(html)).toContain("Anfrage an Modellbau-Keller");
-    expect(text(html)).toContain("Nachricht (optional)");
+    expect(htmlText(html)).toContain("Beitritt anfragen");
+    expect(htmlText(html)).toContain("Anfrage an Modellbau-Keller");
+    expect(htmlText(html)).toContain("Nachricht (optional)");
     expect(html).toContain('maxLength="300"');
-    expect(text(html)).toContain("Anfrage senden");
+    expect(htmlText(html)).toContain("Anfrage senden");
   });
 
   it("is closed without a server", () => {
@@ -421,6 +411,6 @@ describe("the row menu", () => {
     const html = renderToStaticMarkup(<DiscoverPage />);
     expect(html).toContain('aria-label="Mehr zu Filmclub"');
     expect(html).toContain('aria-label="Mehr zu B"');
-    expect(row()).not.toContain("Mehr zu");
+    expect(row()).not.toContain("Weitere Aktionen");
   });
 });

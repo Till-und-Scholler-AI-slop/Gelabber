@@ -1,18 +1,50 @@
 //! `FormField` + `Input` and `PasswordField` (components/ui/FormField.tsx,
 //! Input.tsx, PasswordField.tsx; `.ui-form-field`, `.ui-field`,
-//! `.ui-password` in ui.css): label, a 37px field, then the error or the
-//! hint underneath.
+//! `.ui-password` in ui.css): label, a 37px field (32 on what floats, under
+//! a small muted label), then the error or the hint underneath.
 
 use egui::text::LayoutJob;
 use egui::{
-    Color32, Frame, Id, Margin, Rect, Response, Sense, Stroke, StrokeKind, TextBuffer, TextEdit,
-    Ui, UiBuilder, Vec2, pos2,
+    Frame, Id, Margin, Rect, Response, Sense, StrokeKind, TextBuffer, TextEdit, Ui, UiBuilder,
+    Vec2, pos2,
 };
 
-use super::{IconButton, field_focus_ring, snap};
+use super::{IconButton, field_border, field_focus_ring, snap};
 use crate::icons::Icon;
-use crate::text::{self, Block};
-use crate::theme::{Theme, corner, space};
+use crate::text::{self, Block, TextStyle};
+use crate::theme::{Theme, control, corner, space};
+
+/// The search row of a menu or dialog, with the line under it.
+pub const SEARCH: f32 = 46.0;
+/// Beside its magnifier, which stands over the icons of the rows.
+pub const SEARCH_SIDE: f32 = 14.0;
+
+/// How high a field of one line is.
+pub fn field_height(theme: &Theme) -> f32 {
+    if theme.floats {
+        control::FLOAT_FIELD
+    } else {
+        37.0
+    }
+}
+
+/// The words over a field: on what floats they are small and muted.
+pub fn label_look(theme: &Theme) -> (text::TextStyle, egui::Color32) {
+    if theme.floats {
+        (text::GROUP, theme.c.muted)
+    } else {
+        (text::UI, theme.c.text)
+    }
+}
+
+/// The words over a field that its caller draws, and the gap under them.
+pub fn label(ui: &mut Ui, words: &str) -> Response {
+    let (style, color) = label_look(&Theme::of(ui.ctx()));
+    let block = Block::wrapped(ui, words, style, color, ui.available_width());
+    let shown = text::show(ui, &block);
+    super::announce(&shown, egui::Role::Label, words);
+    shown
+}
 
 /// What a field reports after a frame.
 pub struct FieldOutput {
@@ -42,6 +74,10 @@ pub struct TextField<'a> {
     char_limit: Option<usize>,
     alert: bool,
     invalid: bool,
+    search: bool,
+    /// Kept free at the end, for what its caller puts into the field.
+    room: f32,
+    bare: Option<TextStyle>,
 }
 
 impl<'a> TextField<'a> {
@@ -60,6 +96,9 @@ impl<'a> TextField<'a> {
             char_limit: None,
             alert: false,
             invalid: false,
+            search: false,
+            room: 0.0,
+            bare: None,
         }
     }
 
@@ -101,6 +140,19 @@ impl<'a> TextField<'a> {
         self
     }
 
+    /// The search over a list in a menu or dialog: a row from edge to edge
+    /// with a magnifier and a line under it, no box of its own.
+    pub fn search(mut self) -> Self {
+        self.search = true;
+        self
+    }
+
+    /// Leaves `width` at the end of the field to its caller.
+    pub fn room(mut self, width: f32) -> Self {
+        self.room = width;
+        self
+    }
+
     pub fn placeholder(mut self, placeholder: &'a str) -> Self {
         self.placeholder = Some(placeholder);
         self
@@ -123,6 +175,13 @@ impl<'a> TextField<'a> {
         self
     }
 
+    /// Without a box, in letters of `style`: a heading written where it will
+    /// stand. Its placeholder names it.
+    pub fn bare(mut self, style: TextStyle) -> Self {
+        self.bare = Some(style);
+        self
+    }
+
     /// `maxLength`.
     pub fn char_limit(mut self, limit: usize) -> Self {
         self.char_limit = Some(limit);
@@ -138,7 +197,8 @@ impl<'a> TextField<'a> {
 
         if let Some(label) = self.label {
             // A label can be a server's question (GEL-150), over many lines.
-            let block = Block::wrapped(ui, label, text::UI, c.text, width);
+            let (style, color) = label_look(&theme);
+            let block = Block::wrapped(ui, label, style, color, width);
             let rect =
                 Rect::from_min_size(pos2(top.x, y), Vec2::new(block.width(), block.height()));
             block.paint(ui.painter(), rect.min);
@@ -150,7 +210,15 @@ impl<'a> TextField<'a> {
             y += layout_unit(block.height()) + space::S1_5;
         }
 
-        let field_rect = Rect::from_min_size(pos2(top.x, y), Vec2::new(width, 37.0));
+        let height = match self.bare {
+            Some(style) => style.line_px() + 16.0,
+            None => field_height(&theme),
+        };
+        let mut field_rect = Rect::from_min_size(pos2(top.x, y), Vec2::new(width, height));
+        if self.search {
+            field_rect.set_height(SEARCH);
+            field_rect = super::float::span(ui, field_rect);
+        }
         let shown_key = self.id.with("shown");
         // A new form is a new <input>: the last one's undo steps (a password
         // typed before sign-in) and "Passwort anzeigen" do not carry over.
@@ -174,25 +242,42 @@ impl<'a> TextField<'a> {
         let box_rect = snap(ui.ctx(), field_rect);
         let focused = ui.memory(|m| m.has_focus(self.id));
         let f = theme.field;
-        let border = if self.error.is_some() || self.invalid {
-            c.danger
-        } else if focused {
-            f.border_focus
-        } else {
-            f.border
-        };
-        painter.rect(
-            box_rect,
-            corner(f.radius),
-            if self.disabled { c.surface } else { f.bg },
-            Stroke::new(1.0, border),
-            StrokeKind::Inside,
-        );
-        if focused {
-            field_focus_ring(&painter, box_rect, f.radius, border);
+        let invalid = self.error.is_some() || self.invalid;
+        let border = field_border(&theme, focused, invalid);
+        if self.search {
+            let icon = Rect::from_center_size(
+                pos2(
+                    field_rect.left() + SEARCH_SIDE + 10.0,
+                    field_rect.center().y - 0.5,
+                ),
+                Vec2::splat(18.0),
+            );
+            crate::icons::paint_centered(&painter, Icon::Search, icon, 18.0, c.muted);
+            if y > ui.max_rect().top() + 1.0 {
+                super::hairline_h(&painter, &theme, field_rect.x_range(), field_rect.top());
+            }
+            let line = field_rect.bottom() - 1.0;
+            super::hairline_h(&painter, &theme, field_rect.x_range(), line);
+        } else if self.bare.is_none() {
+            painter.rect(
+                box_rect,
+                corner(f.radius),
+                if self.disabled { c.surface } else { f.bg },
+                super::line(ui.ctx(), border),
+                StrokeKind::Inside,
+            );
+            if focused {
+                field_focus_ring(&painter, box_rect, f.radius, &theme, invalid);
+            }
         }
 
-        let right_pad = if self.password { 48.0 } else { 11.0 };
+        let side = if self.bare.is_some() { 0.0 } else { 11.0 };
+        let right_pad = if self.password { 48.0 } else { side };
+        let style = match self.bare {
+            Some(style) => style,
+            None if self.search => text::SEARCH,
+            None => text::BODY,
+        };
         let color = if self.disabled { c.subtle } else { c.text };
         let mut layouter = move |ui: &Ui, buf: &dyn TextBuffer, _wrap: f32| {
             let shown_text = if masked {
@@ -200,18 +285,24 @@ impl<'a> TextField<'a> {
             } else {
                 buf.as_str().to_owned()
             };
-            let mut job = LayoutJob::single_section(shown_text, text::BODY.format(color));
+            let mut job = LayoutJob::single_section(shown_text, style.format(color));
             job.keep_trailing_whitespace = true;
             ui.fonts_mut(|f| f.layout_job(job))
         };
-        let inner = field_rect.shrink(1.0);
+        let mut inner = field_rect.shrink(1.0);
+        inner.max.x -= self.room;
+        let (left, above, below) = match (self.search, theme.floats) {
+            (true, _) => (SEARCH_SIDE as i8 + 29, 10, 11),
+            (_, true) if self.bare.is_none() => (side as i8, 5, 4),
+            _ => (side as i8, 7, 7),
+        };
         let mut edit = TextEdit::singleline(self.text)
             .id(self.id)
             .frame(Frame::NONE.inner_margin(Margin {
-                left: 11,
+                left,
                 right: right_pad as i8,
-                top: 7,
-                bottom: 7,
+                top: above,
+                bottom: below,
             }))
             .desired_width(inner.width())
             .min_size(inner.size())
@@ -225,15 +316,15 @@ impl<'a> TextField<'a> {
             edit = edit.char_limit(limit);
         }
         if let Some(placeholder) = self.placeholder {
-            // The typed text's 21px line box, so both sit on one baseline.
+            // The typed text's line box, so both sit on one baseline.
             edit = edit.hint_text(LayoutJob::single_section(
                 placeholder.to_owned(),
-                text::BODY.format(c.subtle),
+                style.format(c.subtle),
             ));
         }
-        let output = ui
-            .scope_builder(UiBuilder::new().max_rect(inner), |ui| edit.show(ui))
-            .inner;
+        // Apart from the column: a search is wider than what follows it.
+        let mut place = ui.new_child(UiBuilder::new().max_rect(inner));
+        let output = edit.show(&mut place);
         let response = output.response.response.accessible_name(
             self.label
                 .or(self.name)
@@ -393,11 +484,6 @@ pub fn field_id(id: impl std::hash::Hash + std::fmt::Debug) -> Id {
 /// Blink stores lengths in 1/64 px, rounding line boxes down.
 pub fn layout_unit(px: f32) -> f32 {
     (px * 64.0).floor() / 64.0
-}
-
-/// The colour of a field's bottom note, for callers drawing their own.
-pub fn note_color(theme: &Theme, error: bool) -> Color32 {
-    if error { theme.c.danger } else { theme.c.muted }
 }
 
 #[cfg(test)]

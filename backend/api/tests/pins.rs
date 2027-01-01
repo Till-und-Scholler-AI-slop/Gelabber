@@ -1,60 +1,15 @@
 //! Pinned messages (GEL-116): who pins where, how many, what each person
 //! reads of the list and what goes out.
 
-use crate::common;
+use crate::common::{self, World, post_for_id as post, registered as person, world};
 
 use axum::http::{Method, StatusCode};
 use common::ws::{connect, send, until};
 use common::{Client, Response};
-use gelabber_api::AppState;
+
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
-
-async fn person(state: &AppState, email: &str, name: &str) -> Client {
-    let mut client = Client::from_state(state.clone());
-    client.bootstrap().await;
-    let res = client.register(email, "test-pass-123", name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
-
-struct World {
-    /// Owns the server.
-    ada: Client,
-    /// An ordinary member.
-    bob: Client,
-    server: String,
-    channel: String,
-}
-
-async fn world(state: &AppState) -> World {
-    let mut ada = person(state, "ada@example.com", "Ada").await;
-    let mut bob = person(state, "bob@example.com", "Bob").await;
-    let made = call(
-        &mut ada,
-        Method::POST,
-        "/api/servers",
-        json!({ "name": "Club" }),
-    )
-    .await;
-    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
-    let server = text(&made.body["id"]);
-    let channel = made.body["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["kind"] == "text")
-        .map(|c| text(&c["id"]))
-        .unwrap();
-    join(&mut ada, &server, &mut bob).await;
-    World {
-        ada,
-        bob,
-        server,
-        channel,
-    }
-}
 
 fn text(value: &Value) -> String {
     value.as_str().expect("a string").to_owned()
@@ -68,10 +23,7 @@ async fn join(owner: &mut Client, server: &str, guest: &mut Client) {
     let invites = format!("/api/servers/{server}/invites");
     let invite = call(owner, Method::POST, &invites, json!({})).await;
     let code = text(&invite.body["code"]);
-    let joined = guest
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
+    common::join_by_code(guest, &code).await;
 }
 
 /// Gives `user` a new role with this permission alone.
@@ -104,13 +56,6 @@ async fn block(client: &mut Client, method: Method, user: &str) {
     let path = format!("/api/users/me/blocks/{user}");
     let done = client.send(method, &path, None).await;
     assert_eq!(done.status, StatusCode::NO_CONTENT, "{}", done.body);
-}
-
-async fn post(client: &mut Client, channel: &str, content: &str) -> String {
-    let path = format!("/api/channels/{channel}/messages");
-    let sent = call(client, Method::POST, &path, json!({ "content": content })).await;
-    assert_eq!(sent.status, StatusCode::CREATED, "{}", sent.body);
-    text(&sent.body["id"])
 }
 
 async fn pin(client: &mut Client, channel: &str, message: &str) -> Response {
@@ -147,7 +92,7 @@ async fn unseen(client: &mut Client, channel: &str) -> bool {
         .unwrap()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn pinning_takes_its_permission_or_managing_messages(pool: PgPool) {
     let state = common::state(pool);
     let World {
@@ -194,7 +139,7 @@ async fn pinning_takes_its_permission_or_managing_messages(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_newest_pin_comes_first_and_goes_with_its_message(pool: PgPool) {
     let state = common::state(pool);
     let World {
@@ -235,7 +180,7 @@ async fn the_newest_pin_comes_first_and_goes_with_its_message(pool: PgPool) {
     assert_eq!(pinned(&mut bob, &channel).await, ["second"]);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_fifty_first_pin_is_refused(pool: PgPool) {
     let state = common::state(pool.clone());
     let World {
@@ -275,7 +220,7 @@ async fn the_fifty_first_pin_is_refused(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_hidden_channel_hides_its_pins(pool: PgPool) {
     let state = common::state(pool);
     let World {
@@ -309,7 +254,7 @@ async fn a_hidden_channel_hides_its_pins(pool: PgPool) {
     assert_eq!(pinned(&mut ada, &channel).await, ["for the team"]);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn without_the_history_older_pins_are_left_out(pool: PgPool) {
     let state = common::state(pool);
     let World {
@@ -342,7 +287,7 @@ async fn without_the_history_older_pins_are_left_out(pool: PgPool) {
     assert_eq!(pinned(&mut ada, &channel).await, ["new", "old"]);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn both_people_of_a_dm_pin_until_a_block_closes_it(pool: PgPool) {
     let state = common::state(pool);
     let World {
@@ -380,7 +325,7 @@ async fn both_people_of_a_dm_pin_until_a_block_closes_it(pool: PgPool) {
 }
 
 /// What Bob wrote under Ada's block is his alone (GEL-21), pinned or not.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_message_only_its_sender_reads_stays_theirs(pool: PgPool) {
     let state = common::state(pool);
     let World {
@@ -406,7 +351,7 @@ async fn a_message_only_its_sender_reads_stays_theirs(pool: PgPool) {
     assert!(!unseen(&mut ada, &dm).await);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_pin_is_news_until_the_list_is_opened(pool: PgPool) {
     let state = common::state(pool);
     let World {
@@ -438,7 +383,7 @@ async fn a_pin_is_news_until_the_list_is_opened(pool: PgPool) {
     assert!(unseen(&mut bob, &channel).await);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn pins_go_out_live_to_those_in_the_conversation(pool: PgPool) {
     let state = common::ws_state(pool);
     let addr = common::serve_ws_state(state.clone()).await;

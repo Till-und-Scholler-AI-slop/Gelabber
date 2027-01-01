@@ -32,13 +32,6 @@ const doc = (active = "dark", revision = 1): ThemeDocument => ({
   useServerAccents: true,
   customThemes: [],
 });
-function deferred<T>() {
-  let resolve!: (v: T) => void;
-  const promise = new Promise<T>((r) => {
-    resolve = r;
-  });
-  return { promise, resolve };
-}
 beforeEach(() => {
   bindThemeAccount(null);
   call.mockReset();
@@ -71,7 +64,7 @@ describe("account theme sync", () => {
     bindThemeAccount("a");
     call.mockResolvedValueOnce(doc());
     await syncThemes();
-    const pending = deferred<ThemeDocument>();
+    const pending = Promise.withResolvers<ThemeDocument>();
     call.mockReturnValueOnce(pending.promise);
     const save = changeTheme({ kind: "apply", id: "nord" });
     bindThemeAccount("b");
@@ -196,7 +189,7 @@ describe("account theme sync", () => {
     bindThemeAccount("a");
     call.mockResolvedValueOnce(doc());
     await syncThemes();
-    const pending = deferred<ThemeDocument>();
+    const pending = Promise.withResolvers<ThemeDocument>();
     call.mockReturnValueOnce(pending.promise);
     const save = changeTheme({ kind: "apply", id: "nord" });
     await themesAnnounced(2);
@@ -214,7 +207,7 @@ describe("account theme sync", () => {
       const on: Partial<Record<"ready" | "resync", () => void>> = {};
       const stop = followThemes({
         onAccount: () => () => {},
-        onReady: (listener) => ((on.ready = listener), () => {}),
+        onCaughtUp: (listener) => ((on.ready = listener), () => {}),
         onResync: (listener) => ((on.resync = listener), () => {}),
       });
       bindThemeAccount("a");
@@ -296,7 +289,7 @@ describe("account theme sync", () => {
     bindThemeAccount("a");
     call.mockResolvedValueOnce(doc());
     await syncThemes();
-    const pending = deferred<ThemeDocument>();
+    const pending = Promise.withResolvers<ThemeDocument>();
     call.mockReturnValueOnce(pending.promise);
     const save = changeTheme({ kind: "apply", id: "nord" });
     // A second tab binds the same account from the shared cache meanwhile.
@@ -317,7 +310,7 @@ describe("account theme sync", () => {
       bindThemeAccount("a");
       call.mockResolvedValueOnce(doc());
       await syncThemes();
-      const pending = deferred<ThemeDocument>();
+      const pending = Promise.withResolvers<ThemeDocument>();
       call.mockReturnValueOnce(pending.promise);
       void changeTheme({ kind: "apply", id: "nord" });
       // The sending tab closed: its marker stays in the cache.

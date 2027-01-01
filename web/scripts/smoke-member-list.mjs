@@ -21,6 +21,17 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { chromium } from "playwright";
 import { builtApp } from "./built-app.mjs";
+import {
+  AT,
+  SERVER,
+  channel,
+  commonAnswer,
+  id,
+  member,
+  person,
+  serverDetail,
+  serverRow,
+} from "./smoke-api.mjs";
 
 // Secure, as the session's Web Locks need it, and without a server behind it.
 const ORIGIN = "https://members.test";
@@ -29,158 +40,38 @@ const COUNTS = (process.env.GELABBER_MEMBER_LIST_COUNTS ?? "2000")
   .map(Number);
 const MEASURE_ONLY = process.env.GELABBER_MEMBER_LIST_MEASURE_ONLY === "1";
 
-const id = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const ME = id(1);
-const SERVER = id(101);
 const TEXT = id(201);
-const AT = "2026-01-01T00:00:00Z";
-const permissions = ["send_messages", "send_files"];
-const server = {
-  id: SERVER,
+const server = serverRow({
   name: "Lasttest",
   owner_id: ME,
-  icon_url: null,
-  created_at: AT,
   role: "owner",
-  permissions,
-  member_permissions: permissions,
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
-  default_notify_level: "all",
-  afk_channel_id: null,
-  afk_timeout_s: 900,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
-};
-/** Member `n`, named so that the list's order is theirs. */
-const member = (n) => ({
-  user_id: id(10_000 + n),
-  name: `Mitglied ${String(n).padStart(5, "0")}`,
-  username: `mitglied.${n}`,
-  avatar_url: null,
-  joined_at: AT,
-  deactivated: false,
-  bot: false,
-  role: "member",
-  role_ids: [],
-  // Some rows are taller than the list's guess.
-  status_text: n % 7 === 3 ? `Status von ${n}` : null,
-  accent_color: null,
-  avatar_decoration: null,
+  permissions: ["send_messages", "send_files"],
 });
-
-function detail(count) {
-  return {
-    ...server,
-    categories: [],
-    channels: [
-      {
-        id: TEXT,
-        server_id: SERVER,
-        category_id: null,
-        name: "allgemein",
-        kind: "text",
-        created_at: AT,
-        limited: false,
-        role_ids: [],
-        user_limit: null,
-        audio_quality: "standard",
-        topic: null,
-        content_warning: null,
-      },
+/** Member `n`, named so that the list's order is theirs. */
+const crowdMember = (n) =>
+  member(id(10_000 + n), `Mitglied ${String(n).padStart(5, "0")}`, {
+    username: `mitglied.${n}`,
+    // Some rows are taller than the list's guess.
+    status_text: n % 7 === 3 ? `Status von ${n}` : null,
+  });
+const detail = (count) =>
+  serverDetail(
+    server,
+    [channel(TEXT, "allgemein", "text")],
+    [
+      member(ME, "Beobachter", { role: "owner" }),
+      ...Array.from({ length: count }, (_, n) => crowdMember(n)),
     ],
-    members: [
-      {
-        user_id: ME,
-        name: "Beobachter",
-        username: "beobachter",
-        avatar_url: null,
-        joined_at: AT,
-        deactivated: false,
-        bot: false,
-        role: "owner",
-        role_ids: [],
-        status_text: null,
-        accent_color: null,
-        avatar_decoration: null,
-      },
-      ...Array.from({ length: count }, (_, n) => member(n)),
-    ],
-    roles: [],
-    emoji: [],
-    welcome: null,
-    directory_join_mode: null,
-    channel_notices: [],
-    forums: true,
-    rules: null,
-  };
-}
+  );
 
 function answer(path, count) {
-  if (path === "/api/auth/session")
-    return {
-      user: {
-        id: ME,
-        email: "observer@example.test",
-        name: "Beobachter",
-        username: "beobachter",
-        username_chosen: true,
-        avatar_url: null,
-        created_at: AT,
-        bio: null,
-        pronouns: null,
-        status_text: null,
-        accent_color: null,
-        banner_color: null,
-        banner_url: null,
-        avatar_decoration: null,
-        locale: "de",
-      },
-      csrf_token: "a".repeat(64),
-      operator: false,
-    };
-  if (path === "/api/servers") return [server];
-  if (path === `/api/servers/${SERVER}`) return detail(count);
   if (path === `/api/channels/${TEXT}/messages`)
     return { messages: [], has_more: false };
-  if (
-    path === "/api/messages/unread" ||
-    path === "/api/dms" ||
-    path === "/api/notification-settings" ||
-    path === "/api/category-notification-settings" ||
-    path === "/api/users/me/blocks"
-  )
-    return [];
-  if (path === "/api/me/themes/v2")
-    return {
-      version: 2,
-      revision: 1,
-      active: "dark",
-      system: { light: "light", dark: "dark" },
-      useServerAccents: true,
-      customThemes: [],
-    };
-  if (path === "/api/friends")
-    return { friends: [], incoming: [], outgoing: [] };
   const profile = /^\/api\/users\/([^/]+)$/.exec(path)?.[1];
   if (profile) {
     const n = Number(profile.slice(-12)) - 10_000;
-    const { user_id, name, username, status_text } = member(n);
+    const { user_id, name, username, status_text } = crowdMember(n);
     return {
       id: user_id,
       name,
@@ -196,7 +87,13 @@ function answer(path, count) {
       avatar_decoration: null,
     };
   }
-  return {};
+  return (
+    commonAnswer(path, {
+      user: person(ME, "Beobachter"),
+      server,
+      detail: detail(count),
+    }) ?? {}
+  );
 }
 
 const frames = (page, count = 4) =>
@@ -308,7 +205,7 @@ async function open(count, viewport = { width: 1280, height: 800 }) {
             snap: [
               { u: ME, st: "o" },
               ...Array.from({ length: count }, (_, n) => ({
-                u: member(n).user_id,
+                u: crowdMember(n).user_id,
                 st: "o",
               })),
             ],
@@ -330,7 +227,7 @@ async function open(count, viewport = { width: 1280, height: 800 }) {
     await page.getByRole("button", { name: /^Mitglieder \(/ }).click();
   // Everyone online, and the observer too.
   await page
-    .locator(".member-group-heading", { hasText: `— ${count + 1}` })
+    .locator(".member-group-heading", { hasText: ` ${count + 1}` })
     .waitFor()
     .catch((error) => {
       // An answer missing above usually breaks the page: say what it said.
@@ -358,7 +255,7 @@ try {
     numbers.presenceUpdateMs = await updateCost(
       opened.page,
       opened.presence,
-      count > 0 ? member(Math.floor(count / 2)).user_id : ME,
+      count > 0 ? crowdMember(Math.floor(count / 2)).user_id : ME,
     );
     results.push({ online: count, ...numbers });
     if (process.env.GELABBER_MEMBER_LIST_SHOTS)
@@ -442,7 +339,7 @@ try {
 
     // The focused member goes offline: their row moves to the end of the
     // list and leaves the page. Focus goes to the row now in its place.
-    presence(member(steps - 1).user_id, "x");
+    presence(crowdMember(steps - 1).user_id, "x");
     await page.waitForFunction(
       (name) => document.activeElement?.getAttribute("aria-label") !== name,
       walked,
@@ -476,7 +373,7 @@ try {
         name: `Profil von Mitglied ${String(count - 1).padStart(5, "0")}`,
       })
       .waitFor();
-    await page.locator(".member-group-heading", { hasText: "— 1" }).waitFor();
+    await page.locator(".member-group-heading", { hasText: " 1" }).waitFor();
     const end = await page.evaluate(() => {
       const list = document.querySelector(".member-panel-list");
       const rows = [...list.querySelectorAll("[data-index]")];

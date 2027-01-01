@@ -1,23 +1,16 @@
-// Who watches a Live (#521): the count on its caption and on the own Live's
-// call bar button, and the list both open. Everyone else in the channel is
-// listed apart; the own Live's list ends with the way to stop it.
+// Who watches a Live (#521): the count on its caption and the list it
+// opens, which the own Live's menu shows too. Everyone else in the channel
+// is listed apart.
 
-import {
-  useEffect,
-  useRef,
-  useState,
-  type ReactNode,
-  type RefObject,
-} from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 
 import { useT } from "../i18n/catalog.ts";
 import { voice } from "../i18n/catalogs/voice.ts";
 import { formatNumber } from "../i18n/format.ts";
 import type { Member } from "../servers/types.ts";
 import { Avatar } from "../components/Avatar.tsx";
-import { EyeIcon, StopIcon } from "../components/Icons.tsx";
+import { EyeIcon } from "../components/Icons.tsx";
 import { Popover, type PopoverPlacement } from "../components/ui/Popover.tsx";
-import { toggleShare } from "./session.ts";
 import {
   useLiveWatchers,
   watchersTitle,
@@ -25,29 +18,18 @@ import {
   type WatchPerson,
 } from "./useLiveWatchers.ts";
 
-/** The list: who watches, who in the channel does not, and on the own Live
- * "Live beenden" and whatever `extra` the caller adds under it. */
-export function LiveWatchersPopover({
+function LiveWatchersPopover({
   open,
   onClose,
   anchor,
   placement,
-  own,
-  ownerName,
-  channelName,
   list,
-  extra,
 }: {
   open: boolean;
   onClose: () => void;
   anchor: RefObject<HTMLElement | null>;
   placement: PopoverPlacement;
-  own: boolean;
-  /** The owner's name, without "(du)". */
-  ownerName: string;
-  channelName: string;
   list: LiveWatcherList;
-  extra?: ReactNode;
 }) {
   const t = useT(voice);
   const title = watchersTitle(t, list.watching.length);
@@ -60,14 +42,17 @@ export function LiveWatchersPopover({
       placement={placement}
       className="voice-watchers"
     >
-      <div className="voice-watchers-head">
-        <strong>{title}</strong>
-        <small>
-          {own
-            ? t("watchers.ownSubtitle", { channel: channelName })
-            : t("watchers.subtitle", { name: ownerName, channel: channelName })}
-        </small>
-      </div>
+      <strong className="voice-watchers-head">{title}</strong>
+      <WatcherLists list={list} />
+    </Popover>
+  );
+}
+
+/** Who watches, then who in the channel does not. */
+export function WatcherLists({ list }: { list: LiveWatcherList }) {
+  const t = useT(voice);
+  return (
+    <>
       {list.watching.length > 0 ? <People people={list.watching} /> : null}
       {list.notWatching.length > 0 ? (
         <section className="voice-watchers-others">
@@ -75,26 +60,7 @@ export function LiveWatchersPopover({
           <People people={list.notWatching} />
         </section>
       ) : null}
-      {own ? (
-        <>
-          <div role="separator" className="voice-menu-separator" />
-          <button
-            type="button"
-            className="voice-menu-item is-danger voice-watchers-end"
-            onClick={() => {
-              onClose();
-              toggleShare();
-            }}
-          >
-            <StopIcon size={16} />
-            <span>
-              <strong>{t("live.end")}</strong>
-            </span>
-          </button>
-          {extra}
-        </>
-      ) : null}
-    </Popover>
+    </>
   );
 }
 
@@ -120,18 +86,12 @@ function People({ people }: { people: WatchPerson[] }) {
 export function LiveWatchCount({
   serverId,
   channelId,
-  channelName,
   owner,
-  ownerName,
-  own,
   members,
 }: {
   serverId: string;
   channelId: string;
-  channelName: string;
   owner: string;
-  ownerName: string;
-  own: boolean;
   members: readonly Member[] | undefined;
 }) {
   const t = useT(voice);
@@ -175,9 +135,6 @@ export function LiveWatchCount({
         onClose={() => setOpen(false)}
         anchor={anchor}
         placement="top-start"
-        own={own}
-        ownerName={ownerName}
-        channelName={channelName}
         list={list}
       />
     </>

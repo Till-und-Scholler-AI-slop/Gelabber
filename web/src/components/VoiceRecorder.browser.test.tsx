@@ -24,7 +24,6 @@ vi.mock("../messages/search.ts", async (importOriginal) => ({
   messageContext: () => new Promise(() => {}),
 }));
 
-import { useSession } from "../auth/store.ts";
 import { toneMicrophone } from "../messages/testTone.ts";
 import { loadDraft } from "../messages/drafts.ts";
 import { setReplyTarget } from "../messages/replyTarget.ts";
@@ -34,6 +33,7 @@ import { useVoice } from "../voice/voiceStore.ts";
 import { Composer } from "./Composer.tsx";
 import { useToasts } from "./toasts.ts";
 import "./chat.css";
+import { signIn } from "../auth/session.testing.ts";
 
 type Touches = { x: number; y: number }[];
 const touch = (type: string, touchPoints: Touches) =>
@@ -61,19 +61,7 @@ beforeEach(async () => {
   channel += 1;
   microphones.length = 0;
   sent.mutate.mockReset();
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "u1",
-      email: "ada@example.com",
-      name: "Ada",
-      username: "ada",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("u1", "Ada");
   getUserMedia = vi.fn(opens);
   vi.spyOn(navigator.mediaDevices, "getUserMedia").mockImplementation(
     getUserMedia as typeof navigator.mediaDevices.getUserMedia,
@@ -160,6 +148,20 @@ describe("recording with a click", () => {
     await expect.element(field).toHaveFocus();
   });
 
+  // The rule names what it hides (voiceMessage.css): a new part of the row
+  // has to be named too.
+  it("shows only the bar in the composer's row", async () => {
+    await open();
+    const shown = () =>
+      [...document.querySelectorAll(".lr-composer-row > :not(.sr-only)")]
+        .filter((part) => getComputedStyle(part).display !== "none")
+        .map((part) => part.classList[0]);
+    expect(shown()).toContain("lr-composer-attach");
+    await mic.click();
+    await expect.element(bar).toBeVisible();
+    expect(shown()).toEqual(["lr-voice-bar"]);
+  });
+
   it("drops it with Escape, from the button the keyboard is on", async () => {
     await open();
     (mic.element() as HTMLElement).focus();
@@ -215,7 +217,7 @@ describe("recording with a click", () => {
     await expect.element(mic).toHaveAttribute("aria-disabled", "true");
     await expect
       .element(mic)
-      .toHaveAccessibleDescription(/Während eines Anrufs/);
+      .toHaveAccessibleDescription("Im Anruf gehen keine Sprachnachrichten.");
     (mic.element() as HTMLElement).click();
     await expect.element(bar).not.toBeInTheDocument();
     expect(getUserMedia).not.toHaveBeenCalled();
@@ -241,7 +243,9 @@ describe("recording with a click", () => {
     await mic.click();
     await says("Aufnahme läuft").toBeInTheDocument();
     useVoice.setState({ status: "joined" });
-    await expect.element(bar).toMatchTextContent("Während eines Anrufs");
+    await expect
+      .element(bar)
+      .toMatchTextContent("Im Anruf gehen keine Sprachnachrichten.");
     expect(released()).toEqual([true]);
     expect(sent.mutate).not.toHaveBeenCalled();
     await button("Senden").click();

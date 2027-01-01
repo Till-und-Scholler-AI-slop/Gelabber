@@ -1,21 +1,23 @@
-//! Server settings "Audit-Log" (GEL-140): the server's management actions,
-//! newest first, in pages of 50, filtered by person and kind. An entry
-//! reads as one sentence from [`PHRASES`], its changed fields as lines from
-//! [`FIELDS`], then its reason and time.
+//! Server settings "Verlauf" (GEL-140): the server's management actions by
+//! day, newest first, in pages of 50, filtered by person and kind. An entry
+//! reads as one sentence from [`PHRASES`] with its time, then its changed
+//! fields as lines from [`FIELDS`] and its reason.
 
 use egui::{Id, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 use gelabber_client::{
-    AuditChange, AuditEntry, AuditKind, AuditPage, AuditQuery, AuditValue, Permission, ServerDetail,
+    AuditChange, AuditEntry, AuditKind, AuditPage, AuditQuery, AuditValue, DirectoryLanguage,
+    Permission, ServerDetail,
 };
-use gelabber_i18n::{Text, common, server_settings as texts, servers};
+use gelabber_i18n::{Text, common, intl, server_settings as texts, servers};
 use uuid::Uuid;
 
 use super::Load;
 use crate::app::AppCtx;
+use crate::screens::chat::time::{day_label, format_clock, format_full};
 use crate::screens::settings::controls;
 use crate::task::{Pending, poll};
-use crate::text::{self, TextStyle};
-use crate::theme::Theme;
+use crate::text::{self, Block};
+use crate::theme::{Theme, space};
 use crate::widgets::{Avatar, Button};
 
 /// The section's state, afresh on every visit.
@@ -78,7 +80,13 @@ pub(super) fn poll_loads(app: &AppCtx, a: &mut Audit, server: Uuid, shown: bool)
 }
 
 /// The filter row, the entries and "Mehr laden".
-pub(super) fn section(ui: &mut Ui, app: &mut AppCtx, a: &mut Audit, detail: &ServerDetail) {
+pub(super) fn section(
+    ui: &mut Ui,
+    app: &mut AppCtx,
+    a: &mut Audit,
+    detail: &ServerDetail,
+    languages: &[DirectoryLanguage],
+) {
     let server = detail.server.id;
     filters(ui, app, a, detail);
     ui.add_space(16.0);
@@ -99,9 +107,16 @@ pub(super) fn section(ui: &mut Ui, app: &mut AppCtx, a: &mut Audit, detail: &Ser
         controls::hint(ui, empty);
         return;
     }
-    super::list_top(ui);
-    for e in &a.entries {
-        row(ui, app, e);
+    let now = app.client.http().server_now();
+    let mut day = None;
+    for shown in grouped(&a.entries, languages) {
+        let of = day_label(shown.at, now);
+        if day.as_ref() != Some(&of) {
+            ui.add_space(if day.is_some() { space::S6 } else { 0.0 });
+            super::part(ui, &of);
+            day = Some(of);
+        }
+        row(ui, app, &shown);
     }
     let Some(next) = a.next else {
         return;
@@ -206,25 +221,115 @@ const KINDS: [(AuditKind, Text); 7] = [
     (AuditKind::Message, texts::audit_kind_message),
 ];
 
-/// One entry: the actor's avatar, then its lines and its time.
-fn row(ui: &mut Ui, app: &AppCtx, e: &AuditEntry) {
+/// What one row of the list shows: an entry, or several in a row that did
+/// the same.
+struct Shown<'a> {
+    /// The newest one.
+    entry: &'a AuditEntry,
+    at: chrono::DateTime<chrono::Utc>,
+    /// Whom it was done to, the last one first.
+    users: Vec<&'a str>,
+    said: Described,
+}
+
+/// Whether `b`, done right before `a`, is the same again: of the same
+/// person, to the same thing, on the same day.
+fn repeats(a: &AuditEntry, b: &AuditEntry) -> bool {
+    let day = |e: &AuditEntry| e.created_at.with_timezone(&chrono::Local).date_naive();
+    let of = |e: &AuditEntry| e.actor.as_ref().map(|p| p.id);
+    a.action == b.action
+        && of(a) == of(b)
+        && a.target == b.target
+        && a.reason.is_none()
+        && b.reason.is_none()
+        && day(a) == day(b)
+}
+
+/// The entries as rows: "Lena hat Tom, Mira und Jonas die Rolle gegeben" for
+/// three, and one with every change for repeated edits.
+fn grouped<'a>(entries: &'a [AuditEntry], languages: &[DirectoryLanguage]) -> Vec<Shown<'a>> {
+    let mut rows: Vec<Shown<'a>> = Vec::new();
+    let user = |e: &'a AuditEntry| e.user.as_ref().map(|p| p.name.as_str());
+    for entry in entries {
+        let said = describe(entry, None, languages);
+        if let Some(row) = rows.last_mut()
+            && repeats(row.entry, entry)
+        {
+            let plain = row.said.changes.is_empty() && said.changes.is_empty();
+            // Only an edit of the thing repeats itself: a rename and the
+            // like say what they did in their sentence.
+            let edited = !row.said.changes.is_empty()
+                && !said.changes.is_empty()
+                && row.said.sentence == said.sentence;
+            match user(entry) {
+                Some(name) if plain && !row.users.is_empty() => {
+                    if !row.users.contains(&name) {
+                        row.users.push(name);
+                    }
+                    let names = intl::and_list(&row.users);
+                    row.said = describe(row.entry, Some(&names), languages);
+                    continue;
+                }
+                None if edited => {
+                    for line in said.changes {
+                        if !row.said.changes.contains(&line) {
+                            row.said.changes.push(line);
+                        }
+                    }
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        rows.push(Shown {
+            entry,
+            at: entry.created_at,
+            users: user(entry).into_iter().collect(),
+            said,
+        });
+    }
+    rows
+}
+
+/// One row: the actor's picture, the sentence and at its end the time, then
+/// what changed.
+fn row(ui: &mut Ui, app: &AppCtx, shown: &Shown<'_>) {
+    const PICTURE: f32 = 24.0;
+    let e = shown.entry;
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
     let width = ui.available_width();
     let top = ui.cursor().min;
-    let pad = 12.0;
-    let indent = 32.0 + 12.0;
+    let pad = space::S2;
+    let indent = PICTURE + space::S3;
     let deleted = texts::audit_deleted_account();
-    let avatar = Rect::from_min_size(pos2(top.x, top.y + pad), vec2(32.0, 32.0));
+    let picture = Rect::from_min_size(pos2(top.x, top.y + pad), egui::Vec2::splat(PICTURE));
     match &e.actor {
         Some(p) => Avatar::new(Some(p.id), &p.name)
             .image(p.avatar_url.as_deref(), app.images)
-            .paint(ui, avatar),
-        None => Avatar::new(None, deleted).paint(ui, avatar),
+            .paint(ui, picture),
+        None => Avatar::new(None, deleted).paint(ui, picture),
     }
+    let time = Block::single(ui, &format_clock(shown.at), text::META, c.muted);
+    let first = text::UI.line_px();
+    let line = top.y + pad + (PICTURE - first) / 2.0;
+    let at = pos2(
+        top.x + width - time.width(),
+        line + (first - time.height()) / 2.0,
+    );
+    time.paint(ui.painter(), at);
+    let read = Rect::from_min_size(at, time.size());
+    let read = ui.interact(read, Id::unique(("audit-time", e.id)), Sense::hover());
+    let full = format_full(shown.at);
+    crate::widgets::announce(&read, egui::Role::Label, &full);
+    read.on_hover_text(full);
+
     let column = Rect::from_min_size(
-        pos2(top.x + indent, top.y + pad),
-        vec2((width - indent).max(0.0), f32::INFINITY),
+        pos2(top.x + indent, line),
+        vec2(
+            (width - indent - time.width() - space::S4).max(0.0),
+            f32::INFINITY,
+        ),
     );
     let mut col = ui.new_child(
         UiBuilder::new()
@@ -232,33 +337,20 @@ fn row(ui: &mut Ui, app: &AppCtx, e: &AuditEntry) {
             .layout(egui::Layout::top_down(egui::Align::Min)),
     );
     col.spacing_mut().item_spacing = egui::Vec2::ZERO;
-    let described = describe(e);
-    let mut lines: Vec<(&str, TextStyle, egui::Color32)> =
-        vec![(described.sentence.as_str(), text::UI, c.text)];
-    lines.extend(
-        described
-            .changes
-            .iter()
-            .map(|l| (l.as_str(), text::BODY, c.muted)),
-    );
-    if let Some(reason) = &described.reason {
-        lines.push((reason.as_str(), text::BODY, c.muted));
-    }
-    let time = crate::screens::settings::feedback::message_time(e.created_at);
-    lines.push((time.as_str(), text::META, c.muted));
+    let more = shown.said.changes.iter().chain(&shown.said.reason);
+    let lines = std::iter::once((&shown.said.sentence, text::UI, c.text))
+        .chain(more.map(|line| (line, text::META, c.muted)));
     let w = column.width();
-    for (i, (s, style, color)) in lines.into_iter().enumerate() {
+    for (i, (s, style, color)) in lines.enumerate() {
         if i > 0 {
-            col.add_space(2.0);
+            col.add_space(space::S1);
         }
         let rect = controls::paragraph(&mut col, s, style, color, w);
         let read = col.interact(rect, Id::unique(("audit-line", e.id, i)), Sense::hover());
         crate::widgets::announce(&read, egui::Role::Label, s);
     }
-    let bottom = col.min_rect().bottom().max(avatar.bottom()) + pad;
-    let rect = Rect::from_min_max(top, pos2(top.x + width, bottom));
-    crate::widgets::rule_h(ui.painter(), c.border, rect.x_range(), rect.bottom() - 1.0);
-    ui.advance_cursor_after_rect(rect);
+    let bottom = col.min_rect().bottom().max(picture.bottom()) + pad;
+    ui.advance_cursor_after_rect(Rect::from_min_max(top, pos2(top.x + width, bottom)));
 }
 
 /// What an entry says.
@@ -456,6 +548,10 @@ enum Shape {
     Permissions,
     /// The listing's join mode, read by its label.
     JoinMode,
+    /// The listing's language, read by its name.
+    Language,
+    /// A colour, read by its name in the palette.
+    Color,
     /// The listing's topic (GEL-168), read by its name.
     Topic,
     /// A server's default notification level (GEL-203), read by the
@@ -482,8 +578,8 @@ const FIELDS: [(&str, Text, Shape); 47] = [
     ("nickname", texts::audit_field_nickname, Shape::Value),
     ("avatar", texts::audit_field_picture, Shape::Changed),
     ("allow_mentions", texts::webhooks_mentions, Shape::Value),
-    ("color", texts::audit_field_color, Shape::Value),
-    ("color2", texts::audit_field_color2, Shape::Value),
+    ("color", texts::audit_field_color, Shape::Color),
+    ("color2", texts::audit_field_color2, Shape::Color),
     ("icon", texts::audit_field_icon, Shape::Value),
     ("category", texts::audit_field_category, Shape::Value),
     ("user_limit", texts::audit_field_user_limit, Shape::Value),
@@ -503,7 +599,7 @@ const FIELDS: [(&str, Text, Shape); 47] = [
         Shape::ContentWarning,
     ),
     ("adult", texts::adult_label, Shape::Value),
-    ("accent", texts::accent_label, Shape::Value),
+    ("accent", texts::accent_label, Shape::Color),
     (
         "permissions",
         texts::audit_field_permissions,
@@ -535,7 +631,7 @@ const FIELDS: [(&str, Text, Shape); 47] = [
     ),
     ("listed", texts::audit_field_listed, Shape::Value),
     ("description", texts::audit_field_description, Shape::Value),
-    ("language", texts::audit_field_language, Shape::Value),
+    ("language", texts::audit_field_language, Shape::Language),
     ("topic", texts::audit_field_topic, Shape::Topic),
     ("join_mode", texts::audit_field_join_mode, Shape::JoinMode),
     ("join_approval", texts::approval_label, Shape::Value),
@@ -591,26 +687,34 @@ const TIMEOUT_UNTIL: &str = "timeout_until";
 const PAUSED_UNTIL: &str = "joins_paused_until";
 const DMS_PAUSED: &str = "dms_paused";
 
-/// The sentence, the change lines and the reason of `e`.
-pub(super) fn describe(e: &AuditEntry) -> Described {
+/// The sentence, the change lines and the reason of `e`; `users` in place of
+/// the one it names.
+pub(super) fn describe(
+    e: &AuditEntry,
+    users: Option<&str>,
+    languages: &[DirectoryLanguage],
+) -> Described {
     let deleted = texts::audit_deleted_account();
     let name = |p: &Option<gelabber_client::AuditPerson>| {
         p.as_ref().map_or(deleted, |p| p.name.as_str()).to_owned()
     };
     let actor = name(&e.actor);
-    let user = name(&e.user);
     let target = e.target.as_ref().map_or("", |t| t.name.as_str());
+    let user = match users {
+        Some(users) => users.to_owned(),
+        // A webhook is nobody's account.
+        None if e.action.starts_with("server.webhook_") => target.to_owned(),
+        None => name(&e.user),
+    };
     let changes = e.changes.as_ref();
     // A timeout's end (GEL-113) and a pause's end and reach (GEL-157) are
     // in their sentence, not lines of their own.
     let new = |field: &str| changes.and_then(|c| c.get(field)?.new.as_ref());
     let end = |field: &str| match new(field) {
-        Some(AuditValue::Text(end)) => {
-            Some(end.parse::<chrono::DateTime<chrono::Utc>>().map_or_else(
-                |_| end.clone(),
-                crate::screens::settings::feedback::message_time,
-            ))
-        }
+        Some(AuditValue::Text(end)) => Some(
+            end.parse::<chrono::DateTime<chrono::Utc>>()
+                .map_or_else(|_| end.clone(), super::dates::medium_date_time),
+        ),
         _ => None,
     };
     let pause = e.action == "server.joins_pause";
@@ -649,8 +753,11 @@ pub(super) fn describe(e: &AuditEntry) -> Described {
     let phrase = PHRASES.iter().find(|(action, _, _)| *action == e.action);
     let (template, lines) = match (phrase, renamed) {
         (Some((_, _, Some(rename))), Some(_)) => (rename(), Vec::new()),
-        (Some((_, says, _)), _) => (says(), change_lines(changes, shown)),
-        (None, _) => (texts::audit_unknown(), change_lines(changes, shown)),
+        (Some((_, says, _)), _) => (says(), change_lines(changes, languages, shown)),
+        (None, _) => (
+            texts::audit_unknown(),
+            change_lines(changes, languages, shown),
+        ),
     };
     // A media channel's post may have no title (GEL-276).
     let untitled = (e.action == "channel.post_delete" && target.is_empty())
@@ -679,6 +786,7 @@ pub(super) fn describe(e: &AuditEntry) -> Described {
 /// its order, then the others by name.
 fn change_lines(
     changes: Option<&std::collections::BTreeMap<String, AuditChange>>,
+    languages: &[DirectoryLanguage],
     shown: impl Fn(&str) -> bool,
 ) -> Vec<String> {
     let Some(changes) = changes else {
@@ -687,18 +795,23 @@ fn change_lines(
     let known = FIELDS.iter().filter_map(|(field, label, shape)| {
         changes
             .get(*field)
-            .map(|change| change_line(label(), *shape, change))
+            .map(|change| change_line(label(), *shape, change, languages))
     });
     let unknown = changes
         .iter()
         .filter(|(field, _)| !FIELDS.iter().any(|(f, _, _)| f == field) && shown(field))
-        .map(|(field, change)| change_line(field, Shape::Value, change));
+        .map(|(field, change)| change_line(field, Shape::Value, change, languages));
     known.chain(unknown).collect()
 }
 
-/// "Farbe: #ff0000 → #00ff00", "Berechtigungen: +Kanäle verwalten,
+/// "Farbe: #ff0000 → #00ff00", "Rechte: +Kanäle verwalten,
 /// −Mitglieder moderieren".
-fn change_line(label: &str, shape: Shape, change: &AuditChange) -> String {
+fn change_line(
+    label: &str,
+    shape: Shape,
+    change: &AuditChange,
+    languages: &[DirectoryLanguage],
+) -> String {
     if let Shape::Changed = shape {
         return texts::audit_changed(label);
     }
@@ -724,6 +837,8 @@ fn change_line(label: &str, shape: Shape, change: &AuditChange) -> String {
         Shape::Value
         | Shape::JoinMode
         | Shape::Topic
+        | Shape::Language
+        | Shape::Color
         | Shape::NotifyLevel
         | Shape::Minutes
         | Shape::Days
@@ -741,6 +856,11 @@ fn change_line(label: &str, shape: Shape, change: &AuditChange) -> String {
         (Shape::Topic, Some(AuditValue::Text(key))) => gelabber_i18n::discovery::topic(key)
             .unwrap_or(key)
             .to_owned(),
+        (Shape::Language, Some(AuditValue::Text(code))) => languages
+            .iter()
+            .find(|language| language.code == *code)
+            .map_or_else(|| code.clone(), |language| language.name.clone()),
+        (Shape::Color, Some(AuditValue::Text(color))) => color_name(color),
         (Shape::NotifyLevel, Some(AuditValue::Text(level))) => notify_level_label(level),
         (Shape::AudioQuality, Some(AuditValue::Text(quality))) => audio_quality_label(quality),
         (Shape::ContentWarning, Some(AuditValue::Text(warning))) => match warning.as_str() {
@@ -759,8 +879,22 @@ fn change_line(label: &str, shape: Shape, change: &AuditChange) -> String {
         }
         (_, v) => value(v),
     };
-    let text =
-        diff.unwrap_or_else(|| format!("{} \u{2192} {}", shown(&change.old), shown(&change.new)));
+    // Where there was nothing, or a switch had the other value, the new
+    // value says it all.
+    let nothing = |v: &Option<AuditValue>| match v {
+        None | Some(AuditValue::Bool(_)) => true,
+        Some(AuditValue::Text(s)) => s.is_empty(),
+        Some(AuditValue::List(l)) => l.is_empty(),
+        Some(AuditValue::Other(_)) => false,
+    };
+    let text = diff.unwrap_or_else(|| {
+        let new = shown(&change.new);
+        if nothing(&change.old) {
+            new
+        } else {
+            format!("{} \u{2192} {new}", shown(&change.old))
+        }
+    });
     format!("{label}: {text}")
 }
 
@@ -783,8 +917,20 @@ fn value(v: &Option<AuditValue>) -> String {
 fn permission_label(name: &str) -> String {
     serde_json::from_value::<Permission>(serde_json::Value::String(name.to_owned()))
         .ok()
-        .and_then(|p| super::PERMISSIONS.iter().find(|(q, _, _)| *q == p))
+        .and_then(|p| super::roles::PERMISSIONS.iter().find(|(q, _, _)| *q == p))
         .map_or_else(|| name.to_owned(), |(_, label, _)| label().to_owned())
+}
+
+/// A role's or the server's colour by its name where it is one of the
+/// palette, else as it is.
+fn color_name(hex: &str) -> String {
+    let named = gelabber_client::RoleColor::PALETTE
+        .into_iter()
+        .find(|color| color.hex().is_some_and(|of| format!("#{of:06x}") == *hex));
+    named.map_or_else(
+        || hex.to_owned(),
+        |color| super::roles::color_name(color).to_owned(),
+    )
 }
 
 /// "Offen" or "Auf Anfrage"; an unknown mode by its value.
@@ -865,7 +1011,7 @@ mod tests {
     }
 
     fn lines(e: &AuditEntry) -> (String, Vec<String>, Option<String>) {
-        let d = describe(e);
+        let d = describe(e, None, &[]);
         (d.sentence, d.changes, d.reason)
     }
 
@@ -882,7 +1028,10 @@ mod tests {
             ("Ada hat #allgemein in #chat umbenannt".into(), vec![], None)
         );
         let _en = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
-        assert_eq!(describe(&e).sentence, "Ada renamed #allgemein to #chat");
+        assert_eq!(
+            describe(&e, None, &[]).sentence,
+            "Ada renamed #allgemein to #chat"
+        );
     }
 
     /// The listing's topic reads by its name (GEL-168).
@@ -893,7 +1042,7 @@ mod tests {
             "action": "server.listing",
             "changes": {"topic": {"old": "other", "new": "music"}}
         }));
-        assert_eq!(lines(&e).1, ["Thema: Sonstiges → Musik"]);
+        assert_eq!(lines(&e).1, ["Kategorie: Sonstiges → Musik"]);
     }
 
     /// The server's own emoji (GEL-349).
@@ -952,8 +1101,8 @@ mod tests {
                 vec![
                     "Name: Mod \u{2192} Mods".into(),
                     "Farbe: #ff0000 \u{2192} keine".into(),
-                    "Berechtigungen: +Kanäle verwalten, \u{2212}Mitglieder moderieren".into(),
-                    "Getrennt anzeigen: aus \u{2192} an".into(),
+                    "Rechte: +Kanäle verwalten, \u{2212}Mitglieder moderieren".into(),
+                    "Getrennt anzeigen: an".into(),
                     "zeta: 1 \u{2192} 2".into(),
                 ],
                 None
@@ -961,7 +1110,7 @@ mod tests {
         );
         let _en = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
         assert_eq!(
-            describe(&e).changes[2],
+            describe(&e, None, &[]).changes[2],
             "Permissions: +Manage channels, \u{2212}Moderate members"
         );
     }
@@ -983,7 +1132,7 @@ mod tests {
             (
                 "Ada hat die Sicherheitseinstellungen geändert".into(),
                 vec![
-                    "Erwähnungen pro Nachricht: keine \u{2192} 20".into(),
+                    "Erwähnungen pro Nachricht: 20".into(),
                     "Gesperrte Wörter in Namen: +spam".into(),
                 ],
                 None
@@ -1003,11 +1152,8 @@ mod tests {
             }
         }));
         assert_eq!(
-            describe(&e).changes,
-            [
-                "Benutzerlimit: keine \u{2192} 5",
-                "Audioqualität: Standard \u{2192} Musik"
-            ]
+            describe(&e, None, &[]).changes,
+            ["Benutzerlimit: 5", "Audioqualität: Standard \u{2192} Musik"]
         );
     }
 
@@ -1023,10 +1169,10 @@ mod tests {
             }
         }));
         assert_eq!(
-            describe(&e).changes,
+            describe(&e, None, &[]).changes,
             [
-                "AFK-Kanal: keine \u{2192} Pause",
-                "Zeit bis AFK: 15 Minuten \u{2192} 30 Minuten"
+                "Kanal für Abwesende: Pause",
+                "Abwesend nach: 15 Min. \u{2192} 30 Min."
             ]
         );
     }
@@ -1039,9 +1185,12 @@ mod tests {
             "action": "server.update",
             "changes": {"welcome_text": {"old": null, "new": null}}
         }));
-        assert_eq!(describe(&e).changes, ["Willkommenstext geändert"]);
+        assert_eq!(
+            describe(&e, None, &[]).changes,
+            ["Willkommenstext geändert"]
+        );
         let _en = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
-        assert_eq!(describe(&e).changes, ["Welcome text changed"]);
+        assert_eq!(describe(&e, None, &[]).changes, ["Welcome text changed"]);
     }
 
     /// GEL-272: a deleted post by its title and author, a forum's tags as
@@ -1055,7 +1204,7 @@ mod tests {
             "target": {"id": Uuid::from_u128(5), "name": "Mein Mikrofon knackt"}
         }));
         assert_eq!(
-            describe(&deleted).sentence,
+            describe(&deleted, None, &[]).sentence,
             "Ada hat den Beitrag „Mein Mikrofon knackt“ von Bo gelöscht"
         );
         let untitled = entry(json!({
@@ -1064,7 +1213,7 @@ mod tests {
             "target": {"id": Uuid::from_u128(5), "name": ""}
         }));
         assert_eq!(
-            describe(&untitled).sentence,
+            describe(&untitled, None, &[]).sentence,
             "Ada hat einen Beitrag ohne Titel von Bo gelöscht"
         );
         let changed = entry(json!({
@@ -1075,10 +1224,10 @@ mod tests {
             }
         }));
         assert_eq!(
-            describe(&changed).changes,
+            describe(&changed, None, &[]).changes,
             [
                 "Tags: +🐛 Fehler, \u{2212}Idee",
-                "Neue Beiträge brauchen einen Tag: aus \u{2192} an"
+                "Neue Beiträge brauchen einen Tag: an"
             ]
         );
     }
@@ -1091,7 +1240,7 @@ mod tests {
             "action": "channel.update",
             "changes": {"channel_topic": {"old": null, "new": null}}
         }));
-        assert_eq!(describe(&e).changes, ["Thema geändert"]);
+        assert_eq!(describe(&e, None, &[]).changes, ["Kanalthema geändert"]);
     }
 
     /// GEL-264: a channel's content warning by its label, an 18+ server as
@@ -1108,7 +1257,7 @@ mod tests {
             "action": "server.update",
             "changes": {"adult": {"old": false, "new": true}}
         }));
-        assert_eq!(lines(&e).1, ["18+-Server: aus → an"]);
+        assert_eq!(lines(&e).1, ["18+-Server: an"]);
     }
 
     /// GEL-160: the rules' text likewise, the requirement by its state.
@@ -1122,14 +1271,11 @@ mod tests {
                 "rules_required": {"old": false, "new": true}
             }
         }));
-        let mut said = describe(&e).changes;
+        let mut said = describe(&e, None, &[]).changes;
         said.sort();
         assert_eq!(
             said,
-            [
-                "Mitglieder müssen die Regeln akzeptieren: aus \u{2192} an",
-                "Regeln geändert"
-            ]
+            ["Regeln geändert", "Regeln müssen akzeptiert werden: an"]
         );
     }
 
@@ -1142,7 +1288,7 @@ mod tests {
             "changes": {"system_channel": {"old": "allgemein", "new": null}}
         }));
         assert_eq!(
-            describe(&e).changes,
+            describe(&e, None, &[]).changes,
             ["Willkommensnachrichten: allgemein \u{2192} keine"]
         );
     }
@@ -1168,7 +1314,7 @@ mod tests {
         );
         let _en = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
         assert_eq!(
-            describe(&e).changes,
+            describe(&e, None, &[]).changes,
             ["Default notifications: All messages \u{2192} Only @mentions"]
         );
     }
@@ -1186,7 +1332,7 @@ mod tests {
             lines(&e),
             (
                 "Ada hat etwas geändert".into(),
-                vec!["Name: keine \u{2192} party".into()],
+                vec!["Name: party".into()],
                 None
             )
         );
@@ -1213,8 +1359,22 @@ mod tests {
             "target": {"id": Uuid::from_u128(5), "name": "Mods"}
         }));
         assert_eq!(
-            describe(&e).sentence,
+            describe(&e, None, &[]).sentence,
             "Ada hat Bob {actor} die Rolle „Mods“ gegeben"
+        );
+    }
+
+    /// A webhook is nobody's account: its own name says which one.
+    #[test]
+    fn a_webhook_is_called_by_its_name() {
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let e = entry(json!({
+            "action": "server.webhook_create", "user": null,
+            "target": {"id": Uuid::from_u128(5), "name": "Wetterdienst"}
+        }));
+        assert_eq!(
+            describe(&e, None, &[]).sentence,
+            "Ada hat den Webhook Wetterdienst erstellt"
         );
     }
 
@@ -1224,7 +1384,7 @@ mod tests {
     fn a_timeout_says_its_end() {
         let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
         let end = "2026-12-17T09:30:00Z";
-        let local = crate::screens::settings::feedback::message_time(end.parse().unwrap());
+        let local = super::super::dates::medium_date_time(end.parse().unwrap());
         let bob = json!({"id": Uuid::from_u128(2), "name": "Bob", "avatar_url": null});
         let e = entry(json!({
             "action": "member.timeout", "user": bob, "reason": "Spam",
@@ -1248,12 +1408,15 @@ mod tests {
             )
         );
         let _en = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
-        let local = crate::screens::settings::feedback::message_time(end.parse().unwrap());
+        let local = super::super::dates::medium_date_time(end.parse().unwrap());
         assert_eq!(
-            describe(&e).sentence,
+            describe(&e, None, &[]).sentence,
             format!("Ada gave Bob a timeout until {local}")
         );
-        assert_eq!(describe(&lifted).sentence, "Ada lifted Bob’s timeout");
+        assert_eq!(
+            describe(&lifted, None, &[]).sentence,
+            "Ada lifted Bob’s timeout"
+        );
     }
 
     /// GEL-91: a nickname a moderator reset names whose it was, and the
@@ -1266,7 +1429,7 @@ mod tests {
             "action": "member.nickname_reset", "user": bob,
             "changes": {"nickname": {"old": "Bobby", "new": null}}
         }));
-        let d = describe(&e);
+        let d = describe(&e, None, &[]);
         assert_eq!(d.sentence, "Ada hat den Spitznamen von Bob zurückgesetzt");
         assert_eq!(d.changes.len(), 1);
         assert!(
@@ -1275,7 +1438,7 @@ mod tests {
             d.changes
         );
         let _en = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
-        assert_eq!(describe(&e).sentence, "Ada reset Bob’s nickname");
+        assert_eq!(describe(&e, None, &[]).sentence, "Ada reset Bob’s nickname");
     }
 
     /// GEL-149: a reaction a moderator took off names whose it was and its
@@ -1302,8 +1465,14 @@ mod tests {
             ("Ada hat alle Reaktionen 👍 entfernt".into(), vec![], None)
         );
         let _en = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
-        assert_eq!(describe(&one).sentence, "Ada removed Bob’s 👍 reaction");
-        assert_eq!(describe(&all).sentence, "Ada removed all 👍 reactions");
+        assert_eq!(
+            describe(&one, None, &[]).sentence,
+            "Ada removed Bob’s 👍 reaction"
+        );
+        assert_eq!(
+            describe(&all, None, &[]).sentence,
+            "Ada removed all 👍 reactions"
+        );
     }
 
     /// GEL-157: a pause of every way in says until when in its sentence,
@@ -1313,7 +1482,7 @@ mod tests {
     fn a_pause_of_joins_says_its_end() {
         let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
         let end = "2026-12-17T09:30:00Z";
-        let local = crate::screens::settings::feedback::message_time(end.parse().unwrap());
+        let local = super::super::dates::medium_date_time(end.parse().unwrap());
         let pause = |until: serde_json::Value, dms: bool| {
             entry(json!({
                 "action": "server.joins_pause",
@@ -1346,16 +1515,16 @@ mod tests {
             ("Ada hat Beitritte fortgesetzt".into(), vec![], None)
         );
         let _en = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
-        let local = crate::screens::settings::feedback::message_time(end.parse().unwrap());
+        let local = super::super::dates::medium_date_time(end.parse().unwrap());
         assert_eq!(
-            describe(&pause(json!(end), true)).sentence,
+            describe(&pause(json!(end), true), None, &[]).sentence,
             format!("Ada paused joins and new direct messages until {local}")
         );
         assert_eq!(
-            describe(&pause(serde_json::Value::Null, false)).sentence,
+            describe(&pause(serde_json::Value::Null, false), None, &[]).sentence,
             "Ada paused joins until they are resumed"
         );
-        assert_eq!(describe(&resumed).sentence, "Ada resumed joins");
+        assert_eq!(describe(&resumed, None, &[]).sentence, "Ada resumed joins");
     }
 
     /// GEL-157: a change of the waits reads by the Safety section's labels;
@@ -1373,8 +1542,8 @@ mod tests {
         assert_eq!(
             lines(&e).1,
             [
-                "Wartezeit für neue Mitglieder: keine → 1 Stunde",
-                "Mindestalter des Kontos: 7 Tage → 3",
+                "Wartezeit für neue Mitglieder: 1 Std.",
+                "Mindestalter des Kontos: 1 Woche → 3",
             ]
         );
     }
@@ -1391,13 +1560,6 @@ mod tests {
         use egui_kittest::kittest::Queryable;
         let _config = crate::platform::paths::testing::TempConfig::new("audit-section");
         let api = FakeApi::start(true, |method, path, _| {
-            // The audit log came with v0.20 (GEL-140).
-            if (method, path) == ("GET", "/auth/session") {
-                return Some(Reply::json(json!({
-                    "user": crate::app::testkit::lena(), "csrf_token": "csrf",
-                    "operator": false, "server_version": env!("CARGO_PKG_VERSION")
-                })));
-            }
             // The flags stand above the log (GEL-136); an error there would
             // grow that section after the jump.
             if (method, path) == ("GET", &*format!("/servers/{HOME}/flags")) {
@@ -1454,6 +1616,51 @@ mod tests {
         assert!(api.asked(&format!("GET /api/servers/{HOME}/audit?kind=message")));
     }
 
+    /// The same done several times in a row is one row: with every name, or
+    /// with every change of an edit. Another day, person or thing is not the
+    /// same, and a reason is always said.
+    #[test]
+    fn what_repeats_is_one_row() {
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let assign = |n: u128, name: &str| {
+            entry(json!({
+                "action": "role.assign",
+                "user": {"id": Uuid::from_u128(n), "name": name, "avatar_url": null},
+                "target": {"id": Uuid::from_u128(9), "name": "Mods"}
+            }))
+        };
+        let settings = |changes: serde_json::Value| {
+            entry(json!({"action": "server.update", "changes": changes}))
+        };
+        let mut banned = [assign(2, "Tom"), assign(3, "Mira")];
+        for entry in &mut banned {
+            entry.reason = Some("Spam".into());
+        }
+        let [tom, mira] = banned;
+        let entries = [
+            assign(2, "Tom"),
+            assign(3, "Mira"),
+            assign(4, "Jonas"),
+            assign(2, "Tom"),
+            settings(json!({"afk_timeout_s": {"old": 900, "new": 1800}})),
+            settings(json!({"adult": {"old": false, "new": true}})),
+            tom,
+            mira,
+        ];
+        let rows = grouped(&entries, &[]);
+        let said: Vec<&str> = rows.iter().map(|r| r.said.sentence.as_str()).collect();
+        assert_eq!(
+            said,
+            [
+                "Ada hat Tom, Mira und Jonas die Rolle „Mods“ gegeben",
+                "Ada hat die Servereinstellungen geändert",
+                "Ada hat Tom die Rolle „Mods“ gegeben",
+                "Ada hat Mira die Rolle „Mods“ gegeben",
+            ]
+        );
+        assert_eq!(rows[1].said.changes.len(), 2);
+    }
+
     /// Every action the server writes (GEL-140's contract) has its own
     /// sentence.
     #[test]
@@ -1491,6 +1698,7 @@ mod tests {
             "channel.update",
             "channel.move",
             "channel.delete",
+            "channel.post_delete",
             "invite.create",
             "invite.revoke",
             "server.update",
@@ -1507,9 +1715,24 @@ mod tests {
             "server.whiteboard_clear",
             "message.reaction_remove",
             "message.reaction_clear",
+            "server.emoji_add",
+            "server.emoji_rename",
+            "server.emoji_delete",
+            "server.bot_create",
+            "server.bot_update",
+            "server.bot_token",
+            "server.bot_delete",
+            "server.webhook_create",
+            "server.webhook_update",
+            "server.webhook_token",
+            "server.webhook_delete",
         ] {
             let e = entry(json!({"action": action}));
-            assert_ne!(describe(&e).sentence, "Ada hat etwas geändert", "{action}");
+            assert_ne!(
+                describe(&e, None, &[]).sentence,
+                "Ada hat etwas geändert",
+                "{action}"
+            );
         }
     }
 }

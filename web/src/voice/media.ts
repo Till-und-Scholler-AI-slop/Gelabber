@@ -12,12 +12,11 @@ import type {
 } from "mediasoup-client/types";
 
 export const MEDIA_VERSION = 4 as const;
-export type IceServer = RTCIceServer;
 export type MediaTicket = {
   ticket: string;
   expires_in?: number;
   media_path: string;
-  ice_servers: IceServer[];
+  ice_servers: RTCIceServer[];
 };
 export type MediaRequests = {
   j: { tk: string; v: typeof MEDIA_VERSION };
@@ -40,12 +39,16 @@ export type MediaRequests = {
   closeProducer: { producerId: string };
   screenMode: { producerId: string; sharp: boolean };
   consumerReady: { consumerId: string; generation: string };
+  /** A camera stops arriving until its next `consumerReady`. */
+  pauseConsumer: { consumerId: string; generation: string };
   consumerFailed: { consumerId: string; generation: string };
   /** `s` watches `u`'s Live, `v` shows or hides `u`'s camera (GEL-180). */
   w: { u: string; k: "s" | "v"; on: boolean };
   /** GEL-32: this viewer's sharp or smooth choice for `u`'s Live; null
    * follows the sender. */
   viewMode: { u: string; sharp: boolean | null };
+  /** The highest layer this viewer has use for; null for the full picture. */
+  preferLayer: { consumerId: string; generation: string; layer: number | null };
   l: Record<string, never>;
 };
 export type MediaResults = {
@@ -56,7 +59,13 @@ export type MediaResults = {
     generation: string;
     routerRtpCapabilities: RtpCapabilities;
   };
-  capabilities: { codecs: VideoCodecs };
+  /** `pausesConsumers` and `prefersLayers`: the server knows `pauseConsumer`
+   * and `preferLayer`; one of v0.33 does not say so (remove in v0.35). */
+  capabilities: {
+    codecs: VideoCodecs;
+    pausesConsumers?: boolean;
+    prefersLayers?: boolean;
+  };
   transport: TransportOptions;
   connect: Record<string, never>;
   restartIce: { iceParameters: IceParameters };
@@ -67,17 +76,23 @@ export type MediaResults = {
   resumeProducer: Record<string, never>;
   closeProducer: Record<string, never>;
   consumerReady: Record<string, never>;
+  pauseConsumer: Record<string, never>;
   consumerFailed: Record<string, never>;
   w: Record<string, never>;
   viewMode: Record<string, never>;
+  preferLayer: Record<string, never>;
   l: Record<string, never>;
 };
 export type MediaMethod = keyof MediaRequests;
-export type MediaClientFrame = {
-  [K in MediaMethod]: K extends "l"
-    ? { op: K; id: number }
-    : MediaRequests[K] & { op: K; id: number };
-}[MediaMethod];
+export type MediaClientFrame =
+  | {
+      [K in MediaMethod]: K extends "l"
+        ? { op: K; id: number }
+        : MediaRequests[K] & { op: K; id: number };
+    }[MediaMethod]
+  /** Unknown to every server, which refuses it by its `id` and does nothing
+   * else: a sign of life (`MediaPeer.probe`). */
+  | { op: "?"; id: number };
 export type ConsumerAnnouncement = {
   op: "consumer";
   consumerId: string;
@@ -105,6 +120,9 @@ export type MediaEvent =
       paused: boolean;
     }
   | { op: "producerClosed"; producerId: string; epoch: string }
+  /** Whether a viewer takes the full layer of the own camera. A server of
+   * v0.33 never says so. */
+  | { op: "fullLayer"; producerId: string; wanted: boolean }
   | {
       op: "layers";
       consumerId: string;
@@ -238,7 +256,8 @@ const record = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === "object" && !Array.isArray(v);
 const id = (v: unknown): v is string =>
   typeof v === "string" && v.length > 0 && v.length <= 256;
-const uuid = (v: unknown): v is string => typeof v === "string" && UUID.test(v);
+export const uuid = (v: unknown): v is string =>
+  typeof v === "string" && UUID.test(v);
 const requestId = (v: unknown): v is number =>
   Number.isInteger(v) && Number(v) > 0 && Number(v) <= 0xffffffff;
 const layer = (v: unknown) =>
@@ -271,6 +290,10 @@ export function decodeMediaFrame(raw: unknown): MediaServerFrame | null {
   }
   if (raw.op === "producerClosed")
     return id(raw.producerId) && uuid(raw.epoch) ? (raw as MediaEvent) : null;
+  if (raw.op === "fullLayer")
+    return id(raw.producerId) && typeof raw.wanted === "boolean"
+      ? (raw as MediaEvent)
+      : null;
   if (raw.op === "codecs")
     return isVideoCodecs(raw) ? (raw as MediaEvent) : null;
   if (!id(raw.consumerId) || !uuid(raw.generation)) return null;
@@ -305,9 +328,6 @@ export function requestMediaTicket(channelId: string): Promise<MediaTicket> {
   return api<MediaTicket>(`/channels/${channelId}/media-ticket`, {
     method: "POST",
   });
-}
-export function isOurTicket(ticket: string): boolean {
-  return /^[abcdefghjkmnpqrstuvwxyz23456789]{12}$/.test(ticket);
 }
 export function openMediaSocket(url: string): MediaSocket {
   const socket = new WebSocket(url);

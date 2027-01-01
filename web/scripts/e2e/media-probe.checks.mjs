@@ -286,16 +286,11 @@ test("room source observations require positive native RTP, deduplicate callback
     sourceKind: track.kind === "video" ? "s" : "a",
   }));
   const state = {
+    ...probeState(),
     peers: [peer],
     incomingTracks: [...incoming, incoming[0]],
     expectedAudioPublishers: ["a", "b"],
     expectedLivePublisher: "a",
-    mediaElements: new Set(),
-    heldTracks: [],
-    voiceRoster: [],
-    sockets: [],
-    captures: [],
-    renderedVideos: new WeakMap(),
   };
   const context = createContext({
     window: { __e2e: state },
@@ -353,15 +348,10 @@ test("room audio counts the receiving connection when the send connection comes 
     },
   ];
   const state = {
+    ...probeState(),
     peers: [old, send, receive],
     incomingTracks,
     expectedAudioPublishers: ["member"],
-    mediaElements: new Set(),
-    heldTracks: [],
-    voiceRoster: [],
-    sockets: [],
-    captures: [],
-    renderedVideos: new WeakMap(),
   };
   const context = createContext({
     window: { __e2e: state },
@@ -940,6 +930,7 @@ test("received streams say which source they are, and consumers when they came a
     localDescription: null,
   };
   const state = {
+    ...probeState(),
     peers: [peer],
     incomingTracks: [
       {
@@ -973,12 +964,6 @@ test("received streams say which source they are, and consumers when they came a
       { consumerId: "PRIVATE-consumer", spatial: 0, temporal: 2, at: 1_400 },
     ],
     outgoingSources: new Map(),
-    mediaElements: new Set(),
-    heldTracks: [],
-    voiceRoster: [],
-    sockets: [],
-    captures: [],
-    renderedVideos: new WeakMap(),
   };
   const context = createContext({
     window: { __e2e: state },
@@ -1294,6 +1279,7 @@ test("a Live's sound counts apart from the microphones, paired to its publisher'
     getAttribute: (name) => attributes[name] ?? null,
   });
   const state = {
+    ...probeState(),
     peers: [connection],
     incomingTracks,
     expectedAudioPublishers: ["owner", "member"],
@@ -1302,11 +1288,6 @@ test("a Live's sound counts apart from the microphones, paired to its publisher'
       element({ "data-voice": "owner" }),
       element({ "data-source-audio": "s", "data-publisher": "owner" }),
     ]),
-    heldTracks: [],
-    voiceRoster: [],
-    sockets: [],
-    captures: [],
-    renderedVideos: new WeakMap(),
   };
   const context = createContext({
     window: { __e2e: state },

@@ -57,20 +57,18 @@ describe("a blocked message sound (GEL-125)", () => {
 describe("a blocked message sound while the offer is up", () => {
   it("holds the notice back and still unlocks on the next click", () => {
     const target = new EventTarget();
-    let offerUp = true;
     const deps = {
       unlock: vi.fn(),
       say: vi.fn<(text: string) => number | null>(() => 7),
       dismiss: vi.fn(),
       target,
-      quiet: () => offerUp,
+      quiet: () => true,
     };
     soundUnlockOffer(deps)();
     expect(deps.say).not.toHaveBeenCalled();
     target.dispatchEvent(new Event("pointerdown"));
     expect(deps.unlock).toHaveBeenCalledTimes(1);
     expect(deps.dismiss).not.toHaveBeenCalled();
-    offerUp = false;
   });
 
   it("is wired to the offer of the page", async () => {
@@ -98,7 +96,7 @@ describe("a blocked message sound while the offer is up", () => {
       const { useNotificationOffer } =
         await import("../pwa/notificationOffer.ts");
       if (offerUp) useNotificationOffer.setState({ userId: "ada" });
-      playMessageSound();
+      playMessageSound("dm");
       // Handled: the page waits for the click that unlocks.
       await vi.waitFor(() =>
         expect(listening).toHaveBeenCalledWith(

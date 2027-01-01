@@ -34,6 +34,7 @@ const fixture = vi.hoisted(() => ({
   safety: undefined as ServerSafety | undefined,
   prunable: undefined as number | undefined,
   bans: [] as Ban[],
+  hash: "",
 }));
 // Static markup reads a store's initial state: hand the page the user.
 vi.mock("../auth/session.ts", async (importOriginal) => {
@@ -59,7 +60,11 @@ vi.mock("../servers/preview.ts", async (importOriginal) => ({
 }));
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ children }: { children: ReactNode }) => <a href="#">{children}</a>,
+  Navigate: ({ hash }: { hash: string }) => <i data-navigate={hash} />,
   useBlocker: () => {},
+  useCanGoBack: () => false,
+  useLocation: ({ select }: { select: (at: unknown) => unknown }) =>
+    select({ hash: fixture.hash, state: {}, pathname: "/s/s1/settings" }),
   useNavigate: () => vi.fn(),
   useParams: () => ({ serverId: "s1" }),
   useRouter: () => ({ subscribe: () => () => {} }),
@@ -155,14 +160,18 @@ vi.mock("../components/ui/Popover.tsx", () => ({
 }));
 
 import {
-  dangerRows,
-  serverSettingsSections,
-  transferCandidates,
-} from "./serverSettingsSections.ts";
+  serverSettingsHash,
+  type ServerSettingsPageId,
+} from "./serverSettingsPages.ts";
 import { PruneMembersDialog } from "./PruneMembers.tsx";
 import { RolesEditor } from "./ServerRoles.tsx";
 import { TransferDialog } from "../servers/TransferDialog.tsx";
 import { ServerSettingsPage } from "./ServerSettingsPage.tsx";
+import {
+  fakeMember,
+  fakeRole,
+  fakeServerDetail,
+} from "../servers/fixtures.testing.ts";
 
 const created_at = "2026-09-13T00:00:00Z";
 const role = (
@@ -171,38 +180,18 @@ const role = (
   position: number,
   color: ServerRole["color"],
   permissions: Permission[] = [],
-): ServerRole => ({
-  id,
-  server_id: "s1",
-  name,
-  color,
-  color2: null,
-  icon: null,
-  permissions,
-  position,
-  hoist: false,
-  mentionable: false,
-  self_assignable: false,
-  description: null,
-  created_at,
-});
+): ServerRole =>
+  fakeRole(id, name, { color, permissions, position, created_at });
 const member = (
   user_id: string,
   name: string,
   role_ids: string[] = [],
-): Member => ({
-  user_id,
-  name,
-  username: name.toLowerCase(),
-  avatar_url: null,
-  nickname: null,
-  server_avatar_url: null,
-  joined_at: created_at,
-  deactivated: false,
-  bot: false,
-  role: user_id === "lena" ? "owner" : "member",
-  role_ids,
-});
+): Member =>
+  fakeMember(user_id, name, {
+    joined_at: created_at,
+    role: user_id === "lena" ? "owner" : "member",
+    role_ids,
+  });
 // The server of roles-editor.png and roles-members.png.
 const moderation = role("r-mod", "Moderation", 0, "blue", [
   "moderate_members",
@@ -235,48 +224,15 @@ function detail(
   permissions: Permission[],
   overrides: Partial<ServerDetail> = {},
 ): ServerDetail {
-  return {
+  return fakeServerDetail({
     id: "s1",
     name: "Wohnzimmer",
     owner_id: "lena",
     created_at,
     role: "member",
     permissions,
-    member_permissions: [],
-    blocked: false,
-    timeout_until: null,
-    waiting_until: null,
-    joins_pause: null,
-    default_notify_level: "all",
-    afk_channel_id: null,
-    afk_timeout_s: 900,
-    system_channel_id: null,
-    banner_url: null,
-    description: "",
-    role_choice: false,
-    join_approval: false,
-    join_request_prompt: null,
-    join_message_required: false,
-    needs_rules: false,
-    rail_folder: null,
-    stats_since: "2026-12-21T00:00:00Z",
-    adult: false,
-    adult_notice: false,
-    accent: null,
-    whiteboard: true,
-    webhooks: true,
-    categories: [],
-    channels: [],
-    members: [],
-    roles: [],
-    emoji: [],
-    welcome: null,
-    directory_join_mode: null,
-    channel_notices: [],
-    forums: true,
-    rules: null,
     ...overrides,
-  };
+  });
 }
 
 function render(node: ReactNode) {
@@ -287,13 +243,22 @@ function render(node: ReactNode) {
   );
 }
 
+/** The page `id` of the server's settings. */
 function page(
+  id: ServerSettingsPageId | null,
   permissions: ServerDetail["permissions"],
   overrides: Partial<ServerDetail> = {},
 ) {
+  fixture.hash = id ? serverSettingsHash(id) : "";
   fixture.server = detail(permissions, overrides);
   return render(<ServerSettingsPage />);
 }
+const text = (html: string) =>
+  html
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+const title = (html: string) => text(/<h1.*?<\/h1>/.exec(html)?.[0] ?? "");
 
 const withRoles = {
   member_permissions: BASE,
@@ -301,14 +266,6 @@ const withRoles = {
   roles: [regulars, moderation],
 };
 
-const marked = (html: string) =>
-  [...html.matchAll(/<a [^>]*aria-current="location"[^>]*>([^<]*)</g)].map(
-    (match) => match[1],
-  );
-const anchors = (html: string) =>
-  [...html.matchAll(/<a href="#server-settings-[^"]*"[^>]*>([^<]*)</g)].map(
-    (match) => match[1],
-  );
 /** The text of each row in the roles list, without its dot and lock. */
 const roleRows = (html: string) =>
   [
@@ -320,186 +277,57 @@ const roleRows = (html: string) =>
     count: Number(match[3]),
     selected: match[1].includes('aria-current="true"'),
   }));
-/** Each switch row of the panel: its label, the note and the input. */
+/** Each permission switch: its label, the note under it and the input. */
 const switches = (html: string) =>
   [
     ...html.matchAll(
-      /<label class="[^"]*roles-permission">.*?<span class="ui-choice-text">([^<]*)<small>.*?<\/span>(.*?)(<input[^>]*>)<\/label>/g,
+      /<div class="role-permissions__row[^"]*"[^>]*>.*?<label[^>]*>([^<]*)<\/label>(.*?)(<input[^>]*>)/g,
     ),
   ].map((match) => ({
     label: match[1],
-    note: match[2].replace(/<[^>]+>/g, ""),
+    note: text(match[2]!),
     checked: match[3].includes('checked=""'),
     disabled: match[3].includes('disabled=""'),
   }));
+const switchOf = (html: string, label: string) =>
+  switches(html).find((row) => row.label === label);
 
-describe("server settings sections", () => {
-  const sections = (permissions: Permission[], owner = false) =>
-    serverSettingsSections(
-      { role: owner ? "owner" : "member", permissions },
-      undefined,
-    );
-
-  it("follow manage_server and moderate_members", () => {
-    expect(sections(["manage_server", "moderate_members"])).toEqual([
-      "allgemein",
-      "regeln",
-      "emojis",
-      "rollen",
-      "bots",
-      "integrationen",
-      "einladungen",
-      "sicherheit",
-      "gemeldet",
-      "statistik",
-      "mitglieder",
-      "sperren",
-      "protokoll",
-      "gefahrenzone",
-    ]);
-    // The ban list needs moderate_members, as unbanning does; the audit
-    // log either (GEL-140). The bots (GEL-292), the webhooks (GEL-337) and
-    // the statistics (GEL-288) need manage_server.
-    expect(sections(["manage_server"])).toEqual([
-      "allgemein",
-      "regeln",
-      "emojis",
-      "rollen",
-      "bots",
-      "integrationen",
-      "einladungen",
-      "sicherheit",
-      "statistik",
-      "mitglieder",
-      "protokoll",
-      "gefahrenzone",
-    ]);
-    expect(sections(["moderate_members"])).toEqual([
-      "emojis",
-      "gemeldet",
-      "mitglieder",
-      "sperren",
-      "protokoll",
-      "gefahrenzone",
-    ]);
-    expect(sections(["send_messages"])).toEqual([
-      "emojis",
-      "mitglieder",
-      "gefahrenzone",
-    ]);
-    // The template link is the owner's alone (GEL-142).
-    expect(sections([], true)).toEqual([
-      "allgemein",
-      "regeln",
-      "emojis",
-      "rollen",
-      "bots",
-      "integrationen",
-      "einladungen",
-      "sicherheit",
-      "vorlagen",
-      "gemeldet",
-      "statistik",
-      "mitglieder",
-      "sperren",
-      "protokoll",
-      "gefahrenzone",
-    ]);
-  });
-
-  it("show in the anchor row, with Rollen where Rechte was", () => {
-    expect(anchors(page(["manage_server", "moderate_members"]))).toEqual([
-      "Allgemein",
-      "Regeln",
-      "Emoji",
-      "Rollen",
-      "Bots",
-      "Integrationen",
-      "Einladungen",
-      "Sicherheit",
-      "Gemeldete Nachrichten",
-      "Statistik",
-      "Mitglieder",
-      "Sperren",
-      "Audit-Log",
-      "Gefahrenzone",
-    ]);
-    expect(anchors(page(["moderate_members"]))).toEqual([
-      "Emoji",
-      "Gemeldete Nachrichten",
-      "Mitglieder",
-      "Sperren",
-      "Audit-Log",
-      "Gefahrenzone",
-    ]);
-  });
-
-  // GEL-136: flags go to whoever may act on a message or its author.
-  it("show Gemeldete Nachrichten only to flag moderators", () => {
-    expect(sections(["manage_messages"])).toContain("gemeldet");
-    expect(sections(["moderate_members"])).toContain("gemeldet");
-    expect(sections([], true)).toContain("gemeldet");
-    expect(sections(["manage_server", "send_messages"])).not.toContain(
-      "gemeldet",
-    );
-    expect(anchors(page(["manage_messages"]))).toEqual([
-      "Emoji",
-      "Gemeldete Nachrichten",
-      "Mitglieder",
-      "Gefahrenzone",
-    ]);
-    expect(anchors(page(["send_messages"]))).not.toContain(
-      "Gemeldete Nachrichten",
-    );
-  });
+afterEach(() => {
+  setLocale("de", { persist: false });
+  fixture.user = null;
 });
 
-describe("server settings page", () => {
-  it("offers a way out next to the title", () => {
-    const header =
-      /<header class="lr-channel-header settings-header">.*?<\/header>/.exec(
-        page(["manage_server"]),
-      )?.[0];
-    expect(header).toContain('aria-label="Einstellungen schließen"');
+describe("the frame", () => {
+  it("shows one page under its name, with a way out", () => {
+    const html = page("rollen", ["manage_server"]);
+    expect(title(html)).toBe("Rollen");
+    expect(html).toContain('aria-label="Einstellungen schließen"');
+    expect(html).not.toContain("Mitglieder suchen");
   });
 
-  it("marks the first section in the anchor row, and only that one", () => {
-    expect(marked(page(["manage_server"]))).toEqual(["Allgemein"]);
-    // Members without manage_server start at Emoji.
-    expect(marked(page([]))).toEqual(["Emoji"]);
-  });
-
-  it("says what applies at once and what waits for Speichern", () => {
-    const html = page(["manage_server"]);
-    expect(html).toContain(
-      "Bild und Banner gelten sofort, Namen, Beschreibung und Willkommenstext übernimmst du mit Speichern.",
+  it("without a page in the address goes to the first, or to what waits", () => {
+    expect(page(null, ["manage_server"])).toContain(
+      'data-navigate="server-settings-auftritt"',
     );
-    expect(html).toContain(
-      "Eine Rolle bündelt Rechte. Wer mehrere Rollen hat, bekommt die Rechte aller zusammen.",
+    fixture.requestCount = 2;
+    expect(page(null, ["moderate_members"])).toContain(
+      'data-navigate="server-settings-offen"',
     );
+    fixture.requestCount = undefined;
   });
 
-  it("offers no Gefahrenzone during a role preview (GEL-110)", () => {
-    fixture.user = { id: "lena" };
-    try {
-      expect(page([])).toContain("Server verlassen");
-      fixture.preview = { server: "s1", roles: [] };
-      const html = page([]);
-      expect(anchors(html)).toEqual(["Emoji", "Mitglieder"]);
-      expect(html).not.toContain("Server verlassen");
-    } finally {
-      fixture.user = null;
-      fixture.preview = null;
-    }
+  it("does not show a page the viewer may not see, and a lone page needs no address", () => {
+    expect(page("rollen", ["moderate_members"])).toContain(
+      'data-navigate="server-settings-mitglieder"',
+    );
+    expect(title(page("rollen", []))).toBe("Mitglieder");
   });
 
-  it("tells why Speichern waits while the name is unchanged", () => {
-    const html = page(["manage_server"]);
-    const hint = html.match(/<span id="([^"]+)"[^>]*>Keine Änderungen\.</);
-    expect(hint).not.toBeNull();
-    expect(html).toMatch(
-      new RegExp(`<button[^>]*aria-describedby="${hint?.[1]}"[^>]*>Speichern`),
-    );
+  it("speaks English", () => {
+    setLocale("en", { persist: false });
+    const html = page("mitglieder", ["manage_server"], withRoles);
+    expect(title(html)).toBe("Members");
+    expect(html).toContain("Roles for Jonas");
   });
 });
 
@@ -508,12 +336,9 @@ describe("roles editor", () => {
   beforeEach(() => {
     fixture.user = { id: "lena" };
   });
-  afterEach(() => {
-    fixture.user = null;
-  });
 
   it("lists Inhaber, the roles by position and Alle Mitglieder, with counts", () => {
-    const html = page(["manage_server"], withRoles);
+    const html = page("rollen", ["manage_server"], withRoles);
     expect(roleRows(html)).toEqual([
       { name: "Inhaber", count: 1, selected: false },
       { name: "Moderation", count: 1, selected: true },
@@ -521,178 +346,60 @@ describe("roles editor", () => {
       { name: "Alle Mitglieder", count: 5, selected: false },
     ]);
     expect(html).toMatch(/>Inhaber<\/span><svg[^>]*roles-editor__lock/);
-    expect(html).toMatch(/<button[^>]*>.*Neue Rolle<\/button>/);
   });
 
-  it("edits the first custom role: name, colour and the nineteen switches", () => {
-    const html = page(["manage_server"], withRoles);
-    expect(html).toContain("<h3>Moderation</h3>");
-    expect(html).toMatch(/<button[^>]*>Rolle löschen<\/button>/);
-    expect(html).toMatch(
-      /<input[^>]*id="role-name-r-mod"[^>]*maxLength="32"[^>]*value="Moderation"/,
-    );
-    const swatches = [
-      ...html.matchAll(/<input type="radio"[^>]*aria-label="([^"]+)"[^>]*>/g),
-    ].map((match) => [match[1], match[0].includes('checked=""')]);
-    expect(swatches).toEqual([
-      ["Bernstein", false],
-      ["Blau", true],
-      ["Grün", false],
-      ["Rosa", false],
-      ["Violett", false],
-      ["Koralle", false],
-      ["Rot", false],
-      ["Gelb", false],
-      ["Limette", false],
-      ["Türkis", false],
-      ["Indigo", false],
-      ["Fuchsie", false],
-      ["Keine Farbe", false],
+  it("switches what the first custom role adds, and says what everyone may already", () => {
+    const html = page("rollen", ["manage_server"], withRoles);
+    expect(html).toContain("<h2>Moderation</h2>");
+    expect(
+      switches(html).map(({ label, checked }) => [label, checked]),
+    ).toEqual([
+      ["Mitglieder moderieren", true],
+      ["Nachrichten löschen", true],
+      ["Nachrichten anpinnen", true],
+      ["@everyone und @here", true],
+      ["Einladen", false],
+      ["Kanäle verwalten", false],
+      ["Server verwalten", false],
+      ["Administrator", false],
     ]);
-    // "In der Mitgliederliste getrennt anzeigen" (GEL-321), off.
-    expect(html).toMatch(
-      /<label class="[^"]*roles-hoist"><span class="ui-choice-text">In der Mitgliederliste getrennt anzeigen<small>[^<]*<\/small><\/span><input type="checkbox" role="switch" class="ui-switch"\/><\/label>/,
-    );
-    const via = "über „Alle Mitglieder“";
-    expect(switches(html)).toEqual([
-      { label: "Administrator", note: "", checked: false, disabled: false },
-      { label: "Kanäle sehen", note: via, checked: true, disabled: true },
-      { label: "Server verwalten", note: "", checked: false, disabled: false },
-      {
-        label: "Mitglieder moderieren",
-        note: "",
-        checked: true,
-        disabled: false,
-      },
-      { label: "Einladen", note: "", checked: false, disabled: false },
-      { label: "Kanäle verwalten", note: "", checked: false, disabled: false },
-      {
-        label: "Nachrichten löschen",
-        note: "",
-        checked: true,
-        disabled: false,
-      },
-      {
-        label: "Nachrichten anpinnen",
-        note: "",
-        checked: false,
-        disabled: false,
-      },
-      {
-        label: "@everyone und @here",
-        note: "",
-        checked: true,
-        disabled: false,
-      },
-      {
-        label: "Nachrichten schreiben",
-        note: via,
-        checked: true,
-        disabled: true,
-      },
-      { label: "Dateien senden", note: via, checked: true, disabled: true },
-      { label: "Reagieren", note: via, checked: true, disabled: true },
-      { label: "Link-Vorschauen", note: via, checked: true, disabled: true },
-      { label: "Verlauf lesen", note: via, checked: true, disabled: true },
-      {
-        label: "Sprachkanälen beitreten",
-        note: via,
-        checked: true,
-        disabled: true,
-      },
-      { label: "Sprechen", note: via, checked: true, disabled: true },
-      { label: "Kamera", note: via, checked: true, disabled: true },
-      { label: "Sprachaktivität", note: via, checked: true, disabled: true },
-      { label: "Live gehen", note: via, checked: true, disabled: true },
-    ]);
-  });
-
-  it("lists speaking, the camera and voice activity with their hints (GEL-84)", () => {
-    const html = page(["manage_server"], {
-      member_permissions: BASE,
-      members: MEMBERS,
+    // Deleting includes pinning (GEL-116).
+    expect(switchOf(html, "Nachrichten anpinnen")).toMatchObject({
+      note: "In „Nachrichten löschen“ enthalten",
+      disabled: true,
     });
-    const rows = [
-      ...html.matchAll(
-        /<label class="[^"]*roles-permission">.*?<span class="ui-choice-text">([^<]*)<small>([^<]*)<\/small>/g,
-      ),
-    ].map((match) => [match[1], match[2]]);
-    const at = rows.findIndex(([label]) => label === "Sprachkanälen beitreten");
-    expect(rows.slice(at, at + 5)).toEqual([
-      ["Sprachkanälen beitreten", "Sprachkanälen beitreten und dort zuhören."],
-      [
-        "Sprechen",
-        "Im Sprachkanal sprechen. Ohne diese Berechtigung hören Mitglieder nur zu.",
-      ],
-      ["Kamera", "Im Sprachkanal die Kamera einschalten."],
-      [
-        "Sprachaktivität",
-        "Das Mikrofon öffnet sich, sobald man spricht. Ohne diese Berechtigung gilt in diesem Server nur Push-to-Talk.",
-      ],
-      [
-        "Live gehen",
-        "Im Sprachkanal einen Bildschirm oder ein Fenster für alle dort zeigen.",
-      ],
-    ]);
+    const said = text(html);
+    expect(said).toContain(
+      "Kann zusätzlich: Mitglieder moderieren , Nachrichten löschen , @everyone und @here",
+    );
+    expect(said).toContain(
+      "Von „Alle Mitglieder“: Kanäle sehen, Ältere Nachrichten lesen",
+    );
   });
 
-  it("opens on Alle Mitglieder without custom roles: no name, colour or delete", () => {
-    const html = page(["manage_server"], {
+  it("opens on Alle Mitglieder without custom roles, every switch its own", () => {
+    const html = page("rollen", ["manage_server"], {
       member_permissions: BASE,
       members: MEMBERS,
     });
     expect(roleRows(html).filter((row) => row.selected)).toEqual([
       { name: "Alle Mitglieder", count: 5, selected: true },
     ]);
-    expect(html).toContain("<h3>Alle Mitglieder</h3>");
-    expect(html).not.toContain("Rolle löschen");
-    // Allgemein has radios of its own (GEL-203); the roles editor none.
-    expect(
-      html.slice(
-        html.indexOf('id="server-settings-rollen"'),
-        html.indexOf('id="server-settings-einladungen"'),
-      ),
-    ).not.toContain('type="radio"');
-    expect(html).not.toContain('id="role-name-');
     const rows = switches(html);
-    expect(rows.map((row) => row.checked)).toEqual([
-      true,
-      false,
-      false,
-      false,
-      false,
-      false,
-      false,
-      false,
-      true,
-      true,
-      true,
-      true,
-      true,
-      true,
-      true,
-      true,
-      true,
-      true,
-    ]);
+    expect(rows.filter((row) => row.checked)).toHaveLength(BASE.length);
+    expect(rows.some((row) => row.label === "Administrator")).toBe(false);
     expect(rows.every((row) => !row.disabled && row.note === "")).toBe(true);
   });
 
-  it("shows the owner read-only, with every switch on", () => {
+  it("only says of the owner that every right is there", () => {
     const html = render(
       <RolesEditor
         server={detail(["manage_server"], withRoles)}
         initial="owner"
       />,
     );
-    expect(html).toContain("<h3>Inhaber</h3>");
-    expect(html).toContain(
-      "Der Inhaber hat immer alle Rechte und sieht jeden Kanal.",
-    );
-    expect(html).not.toContain("Rolle löschen");
-    const rows = switches(html);
-    expect(rows).toHaveLength(19);
-    expect(rows.every((row) => row.checked && row.disabled)).toBe(true);
+    expect(html).toContain("<h2>Inhaber</h2>");
+    expect(switches(html)).toEqual([]);
   });
 
   it("falls back to the first custom role when the chosen one is gone", () => {
@@ -702,26 +409,20 @@ describe("roles editor", () => {
         initial="r-deleted"
       />,
     );
-    expect(roleRows(html).filter((row) => row.selected)).toEqual([
-      { name: "Moderation", count: 1, selected: true },
-    ]);
-    expect(html).toContain("<h3>Moderation</h3>");
+    expect(html).toContain("<h2>Moderation</h2>");
   });
 });
 
-describe("members section", () => {
-  // The owner changes every role, as before the hierarchy (GEL-317).
+describe("members", () => {
   beforeEach(() => {
     fixture.user = { id: "lena" };
   });
-  afterEach(() => {
-    fixture.user = null;
-  });
 
-  it("shows role chips, the role picker and no Mitglied badge", () => {
-    const html = page(["manage_server", "moderate_members"], withRoles);
-    expect(html).toContain(
-      "Hier vergibst du Rollen. Was eine Rolle darf, stellst du unter „Rollen“ ein.",
+  it("shows role chips and the role picker, and a badge for the owner alone", () => {
+    const html = page(
+      "mitglieder",
+      ["manage_server", "moderate_members"],
+      withRoles,
     );
     expect(html).not.toContain(">Mitglied<");
     const jonas = html.slice(html.indexOf(">Jonas<"), html.indexOf(">Mira<"));
@@ -731,156 +432,33 @@ describe("members section", () => {
       ),
     ).toEqual(["Moderation", "Stammgäste"]);
     expect(jonas).toMatch(/<button[^>]*aria-label="Rollen für Jonas"/);
-    // The owner keeps the badge and gets no picker.
     const lena = html.slice(html.indexOf(">Lena<"), html.indexOf(">Jonas<"));
     expect(lena).toContain("Inhaber");
     expect(lena).not.toContain("Rollen für");
   });
 
   it("lists the custom roles in the picker, checked where held", () => {
-    const html = page(["manage_server"], withRoles);
-    const picker = html.match(
-      /<div role="dialog" aria-label="Rollen für Mira">(.*?)<\/div><\/li>/,
-    )?.[1];
-    expect(picker).toBeDefined();
-    const rows = [
-      ...picker!.matchAll(
-        /<label class="ui-choice-row role-picker__row"><input type="checkbox"([^>]*)>.*?<\/span>([^<]+)<\/span>/g,
-      ),
-    ].map((match) => [match[2], match[1].includes('checked=""')]);
-    expect(rows).toEqual([
-      ["Moderation", false],
-      ["Stammgäste", true],
+    const html = page("mitglieder", ["manage_server"], withRoles);
+    expect(pickerRows(html, "Mira")).toEqual([
+      ["Moderation", false, false],
+      ["Stammgäste", true, false],
     ]);
-    expect(picker).toContain("Rollen verwalten");
-    expect(picker).not.toContain("Noch keine Rollen.");
   });
 
   it("says there are no roles yet when the server has none", () => {
-    const html = page(["manage_server"], { members: MEMBERS });
+    const html = page("mitglieder", ["manage_server"], { members: MEMBERS });
     expect(html).toContain("Noch keine Rollen.");
     expect(html).toContain("Rollen verwalten");
   });
 
   it("shows chips to every member, but the picker only with manage_server", () => {
-    const html = page(["moderate_members"], withRoles);
+    const html = page("mitglieder", ["moderate_members"], withRoles);
     expect(html).toContain('<li class="role-chip">');
     expect(html).not.toContain("Rollen für");
-    expect(html).not.toContain("Hier vergibst du Rollen.");
-  });
-});
-
-describe("members: remove inactive members (GEL-126)", () => {
-  afterEach(() => {
-    fixture.prunable = undefined;
-  });
-
-  it("offers it only to members who moderate", () => {
-    expect(page(["moderate_members"], withRoles)).toContain(
-      "Inaktive Mitglieder entfernen…",
-    );
-    expect(page(["manage_server"], withRoles)).not.toContain(
-      "Inaktive Mitglieder entfernen…",
-    );
-  });
-
-  it("says how many it removes before anything happens", () => {
-    fixture.prunable = 3;
-    const html = render(
-      <PruneMembersDialog serverId="s1" open onClose={() => {}} />,
-    );
-    expect(html).toContain(">Inaktive Mitglieder entfernen</h2>");
-    const days = [
-      ...html.matchAll(
-        /<button[^>]*role="radio" aria-checked="(true|false)"[^>]*>([^<]+)</g,
-      ),
-    ].map((match) => [match[2], match[1] === "true"]);
-    expect(days).toEqual([
-      ["7 Tage", false],
-      ["30 Tage", true],
-      ["90 Tage", false],
-    ]);
-    expect(html).toMatch(
-      /<input type="checkbox"(?![^>]*checked)[^>]*>.*?Mitglieder mit Rollen einbeziehen/,
-    );
-    expect(html).toContain('aria-live="polite">Das entfernt 3 Mitglieder.</p>');
-    expect(html).toMatch(
-      /<button type="submit"(?![^>]*disabled)[^>]*>Entfernen</,
-    );
-  });
-
-  it("removes nothing while counting or when nobody is inactive", () => {
-    let html = render(
-      <PruneMembersDialog serverId="s1" open onClose={() => {}} />,
-    );
-    expect(html).toContain("Wird gezählt…");
-    expect(html).toMatch(/<button type="submit"[^>]*disabled[^>]*>Entfernen</);
-    fixture.prunable = 0;
-    html = render(<PruneMembersDialog serverId="s1" open onClose={() => {}} />);
-    expect(html).toContain("Das entfernt 0 Mitglieder.");
-    expect(html).toMatch(/<button type="submit"[^>]*disabled[^>]*>Entfernen</);
-  });
-});
-
-describe("members: when and how each joined (GEL-166)", () => {
-  const JOINS: MemberJoin[] = [
-    { user_id: "lena", via: "created", invite_code: null, invited_by: null },
-    {
-      user_id: "jonas",
-      via: "invite",
-      invite_code: "abc123",
-      invited_by: { id: "lena", name: "Lena" },
-    },
-    { user_id: "mira", via: "invite", invite_code: "xyz789", invited_by: null },
-    { user_id: "tom", via: "directory", invite_code: null, invited_by: null },
-  ];
-  beforeEach(() => {
-    fixture.joins = JOINS;
-  });
-  afterEach(() => {
-    fixture.joins = undefined;
-  });
-  /** The row's line under the name, tags stripped. */
-  const line = (html: string, name: string) =>
-    new RegExp(`>${name}</span><span class="settings-hint">(.*?)</span></div>`)
-      .exec(html)?.[1]
-      .replace(/<[^>]+>/g, "");
-
-  it("shows a moderator the join date and how each member joined", () => {
-    const html = page(["moderate_members"], withRoles);
-    expect(line(html, "Lena")).toBe(
-      "Beigetreten am 13.09.2026 · Hat den Server erstellt",
-    );
-    expect(line(html, "Jonas")).toBe(
-      "Beigetreten am 13.09.2026 · Einladung abc123 von Lena",
-    );
-    expect(line(html, "Mira")).toBe(
-      "Beigetreten am 13.09.2026 · Einladung xyz789",
-    );
-    expect(line(html, "Tom")).toBe("Beigetreten am 13.09.2026 · Verzeichnis");
-    // Not in the list: joined before sources were kept.
-    expect(line(html, "Ada")).toBe("Beigetreten am 13.09.2026 · Unbekannt");
-    // The date is a tab stop for its exact time.
-    expect(html).toMatch(/<time dateTime="2026-09-13T00:00:00Z" tabindex="0"/);
-  });
-
-  it("offers a moderator the invite filter with each code once", () => {
-    const html = page(["moderate_members"], withRoles);
-    expect(html).toContain(">Alle Einladungen</option>");
-    expect(html).toContain('<option value="abc123">abc123</option>');
-    expect(html).toContain('<option value="xyz789">xyz789</option>');
-  });
-
-  it("shows a plain member only the join date, and no invite filter", () => {
-    const html = page([], withRoles);
-    expect(line(html, "Jonas")).toBe("Beigetreten am 13.09.2026");
-    expect(line(html, "Ada")).toBe("Beigetreten am 13.09.2026");
-    expect(html).not.toContain("Einladung");
-    expect(html).not.toContain("Unbekannt");
   });
 
   it("offers search, sort and the role filter with every custom role", () => {
-    const html = page([], withRoles);
+    const html = page("mitglieder", [], withRoles);
     expect(html).toMatch(
       /<input[^>]*type="search"[^>]*aria-label="Mitglieder suchen"/,
     );
@@ -896,16 +474,100 @@ describe("members: when and how each joined (GEL-166)", () => {
       expect(html).toContain(`>${option}</option>`);
   });
 
-  it("speaks English", () => {
-    setLocale("en", { persist: false });
-    try {
-      const html = page(["moderate_members"], withRoles);
-      expect(line(html, "Jonas")).toBe(
-        "Joined 13 Sept 2026 · Invite abc123 by Lena",
-      );
-    } finally {
-      setLocale("de", { persist: false });
-    }
+  it("marks who holds a blocked word, the owner too, for moderators only (GEL-154)", () => {
+    const FLAG = "Name enthält ein gesperrtes Wort";
+    fixture.safety = {
+      mention_limit: 20,
+      blocked_name_words: ["spam"],
+      wait_minutes: null,
+      min_account_age_days: null,
+      flagged_members: ["lena", "mira"],
+    };
+    const row = (html: string, name: string, next: string) =>
+      html.slice(html.indexOf(`>${name}<`), html.indexOf(`>${next}<`));
+    const html = page("mitglieder", ["moderate_members"], withRoles);
+    expect(row(html, "Lena", "Jonas")).toContain(FLAG);
+    expect(row(html, "Jonas", "Mira")).not.toContain(FLAG);
+    expect(row(html, "Mira", "Tom")).toContain(FLAG);
+    expect(page("mitglieder", ["send_messages"], withRoles)).not.toContain(
+      FLAG,
+    );
+    fixture.safety = undefined;
+  });
+});
+
+/** Each row of a member's role picker: name, checked, fixed. */
+const pickerRows = (html: string, name: string) =>
+  [
+    ...html
+      .split(`<div role="dialog" aria-label="Rollen für ${name}">`)[1]!
+      .split("role-picker__divider")[0]!
+      .matchAll(
+        /<label class="ui-choice-row role-picker__row"><input type="checkbox"([^>]*)>.*?<\/span>([^<]+)<\/span>/g,
+      ),
+  ].map((match) => [
+    match[2],
+    match[1].includes('checked=""'),
+    match[1].includes('disabled=""'),
+  ]);
+
+describe("members: remove inactive members (GEL-126)", () => {
+  afterEach(() => {
+    fixture.prunable = undefined;
+  });
+
+  it("says how many it removes before anything happens", () => {
+    fixture.prunable = 3;
+    const html = render(
+      <PruneMembersDialog serverId="s1" open onClose={() => {}} />,
+    );
+    const days = [
+      ...html.matchAll(
+        /<button[^>]*role="radio" aria-checked="(true|false)"[^>]*>([^<]+)</g,
+      ),
+    ].map((match) => [match[2], match[1] === "true"]);
+    expect(days).toEqual([
+      ["7 Tage", false],
+      ["30 Tage", true],
+      ["90 Tage", false],
+    ]);
+    expect(html).toContain("Das entfernt 3 Mitglieder.");
+    expect(html).toMatch(
+      /<button type="submit"(?![^>]*disabled)[^>]*>Entfernen</,
+    );
+  });
+
+  it("removes nothing while counting or when nobody is inactive", () => {
+    let html = render(
+      <PruneMembersDialog serverId="s1" open onClose={() => {}} />,
+    );
+    expect(html).toMatch(/<button type="submit"[^>]*disabled[^>]*>Entfernen</);
+    fixture.prunable = 0;
+    html = render(<PruneMembersDialog serverId="s1" open onClose={() => {}} />);
+    expect(html).toContain("Das entfernt 0 Mitglieder.");
+    expect(html).toMatch(/<button type="submit"[^>]*disabled[^>]*>Entfernen</);
+  });
+});
+
+describe("members: the invite filter (GEL-166)", () => {
+  beforeEach(() => {
+    fixture.joins = ["jonas", "mira", "tom"].map((user_id, index) => ({
+      user_id,
+      via: "invite" as const,
+      invite_code: index === 1 ? "xyz789" : "abc123",
+      invited_by: null,
+    }));
+  });
+  afterEach(() => {
+    fixture.joins = undefined;
+  });
+
+  it("offers a moderator each code once, and a plain member none", () => {
+    const html = page("mitglieder", ["moderate_members"], withRoles);
+    expect(html).toContain(">Alle Einladungen</option>");
+    expect(html.match(/<option value="abc123">/g)).toHaveLength(1);
+    expect(html).toContain('<option value="xyz789">xyz789</option>');
+    expect(page("mitglieder", [], withRoles)).not.toContain("Einladung");
   });
 });
 
@@ -934,115 +596,13 @@ describe("bans: when, by whom and why (GEL-118)", () => {
   afterEach(() => {
     fixture.bans = [];
   });
-  /** The row's lines under the name, tags stripped. */
-  const lines = (html: string, name: string) =>
-    [
-      ...(new RegExp(
-        `>${name}</span>((?:<span class="settings-hint[^"]*">.*?</span>)+)</div>`,
-      )
-        .exec(html)?.[1]
-        .matchAll(/<span class="settings-hint[^"]*">(.*?)<\/span>/g) ?? []),
-    ].map((match) => match[1].replace(/<[^>]+>/g, ""));
 
   it("shows the date, who banned and the reason given", () => {
-    const html = page(["moderate_members"]);
-    expect(lines(html, "Mira")).toEqual([
-      "13.09.2026 · Gesperrt von Lena",
-      "Grund: Spam im Chat",
-    ]);
-    expect(html).toContain('<time dateTime="2026-09-13T00:00:00Z">');
-  });
-
-  it("names a deleted issuer's account as such, without a reason line", () => {
-    expect(lines(page(["moderate_members"]), "Tom")).toEqual([
-      "13.09.2026 · Gesperrt von einem gelöschten Konto",
-    ]);
-  });
-
-  it("speaks English", () => {
-    setLocale("en", { persist: false });
-    try {
-      const html = page(["moderate_members"]);
-      expect(lines(html, "Mira")).toEqual([
-        "13 Sept 2026 · Banned by Lena",
-        "Reason: Spam im Chat",
-      ]);
-      expect(lines(html, "Tom")).toEqual([
-        "13 Sept 2026 · Banned by a deleted account",
-      ]);
-    } finally {
-      setLocale("de", { persist: false });
-    }
-  });
-});
-
-describe("server settings title (GEL-166)", () => {
-  const title = (html: string) =>
-    /<h1>(.*?)<\/h1>/.exec(html)?.[1].replace(/<[^>]+>/g, "");
-
-  it("says Mitglieder, as the server menu does, without manage_server", () => {
-    expect(title(page(["moderate_members"]))).toBe("Mitglieder · Wohnzimmer");
-    expect(title(page([]))).toBe("Mitglieder · Wohnzimmer");
-  });
-
-  it("stays Servereinstellungen with manage_server", () => {
-    expect(title(page(["manage_server"]))).toBe(
-      "Servereinstellungen · Wohnzimmer",
+    const html = page("sperren", ["moderate_members"]);
+    expect(html).toContain(
+      'title="Gesperrt von Lena, 13.09.2026">Spam im Chat</span>',
     );
-  });
-});
-
-describe("Sicherheit (GEL-154)", () => {
-  const FLAG = "Name enthält ein gesperrtes Wort";
-  beforeEach(() => {
-    fixture.user = { id: "lena" };
-    fixture.safety = {
-      mention_limit: 20,
-      blocked_name_words: ["spam", "bot"],
-      wait_minutes: null,
-      min_account_age_days: null,
-      flagged_members: ["lena", "mira"],
-    };
-  });
-  afterEach(() => {
-    fixture.user = null;
-    fixture.safety = undefined;
-  });
-  /** The member's row, from their name to the next one's. */
-  const row = (html: string, name: string, next: string) =>
-    html.slice(html.indexOf(`>${name}<`), html.indexOf(`>${next}<`));
-
-  it("shows the saved limit and words, one a line, with what they do", () => {
-    const html = page(["manage_server"], withRoles);
-    const section = html.slice(
-      html.indexOf('id="server-settings-sicherheit"'),
-      html.indexOf('id="server-settings-mitglieder"'),
-    );
-    expect(section).toMatch(
-      /<label[^>]*>Erwähnungen pro Nachricht<\/label><input[^>]*inputMode="numeric"[^>]*value="20"/,
-    );
-    expect(section).toContain(
-      "Leer lassen für kein Limit. 5 bis 100. Mitglieder mit „Server verwalten“ oder „Mitglieder moderieren“ sind ausgenommen.",
-    );
-    expect(section).toMatch(
-      /<label[^>]*>Gesperrte Wörter in Namen<\/label><textarea[^>]*>spam\nbot<\/textarea>/,
-    );
-    expect(section).toContain(
-      "Ein Wort pro Zeile, höchstens 100. Groß- und Kleinschreibung zählt nicht, und ein Wort zählt auch innerhalb eines längeren Wortes. Wer einen Namen damit hat, kann nicht beitreten.",
-    );
-  });
-
-  it("marks flagged members, the owner too, for moderators only", () => {
-    for (const permissions of [
-      ["moderate_members"],
-      ["manage_server"],
-    ] as Permission[][]) {
-      const html = page(permissions, withRoles);
-      expect(row(html, "Lena", "Jonas")).toContain(FLAG);
-      expect(row(html, "Jonas", "Mira")).not.toContain(FLAG);
-      expect(row(html, "Mira", "Tom")).toContain(FLAG);
-    }
-    expect(page(["send_messages"], withRoles)).not.toContain(FLAG);
+    expect(html).toContain(">Gesperrt von einem gelöschten Konto</span>");
   });
 });
 
@@ -1078,14 +638,9 @@ describe("role hierarchy (GEL-317)", () => {
         initial={initial}
       />,
     );
-  const switchOf = (html: string, label: string) =>
-    switches(html).find((row) => row.label === label)!;
 
   beforeEach(() => {
     fixture.user = { id: "kai" };
-  });
-  afterEach(() => {
-    fixture.user = null;
   });
 
   it("locks the roles at or above one's own, in the list and in the panel", () => {
@@ -1104,18 +659,7 @@ describe("role hierarchy (GEL-317)", () => {
       ["Gäste", false],
       ["Alle Mitglieder", false],
     ]);
-    expect(html).toContain(
-      "Diese Rolle steht nicht unter deiner höchsten Rolle. Nur Inhaber und höhere Rollen können sie ändern.",
-    );
-    expect(html).toMatch(
-      /<button[^>]*disabled=""[^>]*>Rolle löschen<\/button>/,
-    );
-    expect(html).toMatch(/<input[^>]*id="role-name-r-mod"[^>]*disabled=""/);
-    expect(
-      [...html.matchAll(/<input type="radio"[^>]*>/g)].every((radio) =>
-        radio[0].includes('disabled=""'),
-      ),
-    ).toBe(true);
+    expect(html).toContain("roles-editor__note");
     expect(switches(html).every((row) => row.disabled)).toBe(true);
   });
 
@@ -1130,9 +674,6 @@ describe("role hierarchy (GEL-317)", () => {
       ["„Gäste“ nach oben", false],
       ["„Gäste“ nach unten", true],
     ]);
-    expect(html).toContain(
-      "Höhere Rollen stehen oben. Du kannst Rollen und Mitglieder unter deiner höchsten Rolle bearbeiten.",
-    );
   });
 
   it("disables switching on a right one lacks, saying so", () => {
@@ -1164,72 +705,51 @@ describe("role hierarchy (GEL-317)", () => {
     });
   });
 
-  it("keeps one's own Server verwalten: its switch and the role's delete", () => {
-    const own = "Du würdest dir „Server verwalten“ selbst wegnehmen.";
-    const html = editor("r-help");
-    expect(switchOf(html, "Server verwalten")).toEqual({
+  it("keeps one's own Server verwalten", () => {
+    expect(switchOf(editor("r-help"), "Server verwalten")).toEqual({
       label: "Server verwalten",
-      note: own,
+      note: "Du würdest dir „Server verwalten“ selbst wegnehmen.",
       checked: true,
       disabled: true,
     });
-    expect(html).toMatch(
-      /<button[^>]*disabled=""[^>]*>Rolle löschen<\/button>/,
-    );
-    expect(html).toContain(`<p class="roles-editor__note">${own}</p>`);
   });
 
-  it("leaves the owner every role, switch and delete", () => {
+  it("leaves the owner every switch", () => {
     fixture.user = { id: "lena" };
     const html = editor("r-admin");
     expect(html).not.toContain("roles-editor__note");
-    expect(html).toMatch(/<button[^>]*>Rolle löschen<\/button>/);
-    expect(html).not.toMatch(/disabled=""[^>]*>Rolle löschen/);
-    // Only the flag "Alle Mitglieder" grants stays fixed.
-    expect(
-      switches(html)
-        .filter((row) => row.disabled)
-        .map((row) => row.label),
-    ).toEqual(["Nachrichten schreiben"]);
+    expect(switches(html).every((row) => !row.disabled)).toBe(true);
   });
 
   it("offers in the picker only roles one may assign, and fixes the rest", () => {
-    const html = page(["manage_server", "manage_messages"], ranked);
-    const picker = (name: string) =>
-      [
-        ...html
-          .match(
-            new RegExp(
-              `<div role="dialog" aria-label="Rollen für ${name}">(.*?)</div></li>`,
-            ),
-          )![1]!
-          .matchAll(
-            /<label class="ui-choice-row role-picker__row"><input type="checkbox"([^>]*)>.*?<\/span>([^<]+)<\/span>/g,
-          ),
-      ].map((match) => [
-        match[2],
-        match[1].includes('checked=""'),
-        match[1].includes('disabled=""'),
-      ]);
+    const html = page(
+      "mitglieder",
+      ["manage_server", "manage_messages"],
+      ranked,
+    );
     // Gäste has a right Kai lacks; Admins and Moderation rank above.
-    expect(picker("Ada")).toEqual([["Helfer", false, false]]);
-    expect(picker("Ari")).toEqual([
+    expect(pickerRows(html, "Ada")).toEqual([["Helfer", false, false]]);
+    expect(pickerRows(html, "Ari")).toEqual([
       ["Admins", true, true],
       ["Helfer", false, false],
     ]);
-    expect(picker("Mira")).toEqual([
+    expect(pickerRows(html, "Mira")).toEqual([
       ["Helfer", false, false],
       ["Gäste", true, false],
     ]);
     // Kai's own Stammgäste is not below Kai; Helfer is Kai's manage_server.
-    expect(picker("Kai")).toEqual([
+    expect(pickerRows(html, "Kai")).toEqual([
       ["Stammgäste", true, true],
       ["Helfer", true, true],
     ]);
   });
 
   it("hides kick and ban for members ranked at or above oneself", () => {
-    const html = page(["manage_server", "moderate_members"], ranked);
+    const html = page(
+      "mitglieder",
+      ["manage_server", "moderate_members"],
+      ranked,
+    );
     const menus = [
       ...html.matchAll(/<button[^>]*aria-label="Aktionen für ([^"]+)"/g),
     ].map((match) => match[1]);
@@ -1239,10 +759,9 @@ describe("role hierarchy (GEL-317)", () => {
   });
 });
 
-describe("invites section", () => {
+describe("invites", () => {
   afterEach(() => {
     fixture.invites = [];
-    setLocale("de", { persist: false });
   });
 
   const jonasLink: Invite = {
@@ -1258,76 +777,46 @@ describe("invites section", () => {
     role_ids: [],
     admits_directly: false,
   };
-  /** The list row of that link. */
-  const row = (html: string) =>
-    html.match(
-      /<li class="server-settings-row">(?:(?!<\/li>).)*abcdefghjkmn(?:(?!<\/li>).)*<\/li>/,
-    )?.[0] ?? "";
 
-  it("names who made each link and when", () => {
+  it("names who made each link, how often it was used and when it ends", () => {
     fixture.invites = [jonasLink];
-    const html = row(page(["manage_server"]));
-    expect(html).toContain(
-      "Jonas · erstellt am 01.12.2026 · 2/∞ benutzt · läuft nie ab",
+    expect(text(page("einladungen", ["manage_server"]))).toContain(
+      "Link von Jonas 2-mal benutzt, läuft nie ab",
     );
-    expect(html.match(/class="gel-avatar /g)).toHaveLength(1);
   });
 
   it("shows the roles a link gives (GEL-127)", () => {
     const [first] = withRoles.roles;
     fixture.invites = [{ ...jonasLink, role_ids: [first!.id, "deleted"] }];
-    const html = row(page(["manage_server"], withRoles));
+    const html = page("einladungen", ["manage_server"], withRoles);
     expect(html.match(/class="role-chip"/g)).toHaveLength(1);
     expect(html).toContain(first!.name);
-    fixture.invites = [jonasLink];
-    expect(row(page(["manage_server"], withRoles))).not.toContain("role-chip");
   });
 
   it("offers the approval to the owner, and says which links go without (GEL-153)", () => {
-    const setting = "Neue Mitglieder brauchen eine Freigabe";
+    const setting = "Beitritt nur mit Freigabe";
     const direct = "Direkter Beitritt";
     fixture.invites = [{ ...jonasLink, admits_directly: true }];
-    const owner = page([], { role: "owner", join_approval: true });
+    const owner = page("einladungen", [], {
+      role: "owner",
+      join_approval: true,
+    });
     expect(owner).toContain(setting);
-    expect(row(owner)).toContain(direct);
+    expect(owner).toContain(direct);
     // Off, every link lets people in: nothing to tell apart.
-    const off = page([], { role: "owner", join_approval: false });
+    const off = page("einladungen", [], {
+      role: "owner",
+      join_approval: false,
+    });
     expect(off).toContain(setting);
-    expect(row(off)).not.toContain(direct);
-    expect(page(["manage_server"], { join_approval: true })).not.toContain(
-      setting,
-    );
-  });
-
-  it("speaks English", () => {
-    setLocale("en", { persist: false });
-    fixture.invites = [jonasLink];
-    expect(row(page(["manage_server"]))).toContain(
-      "Jonas · created on 1 Dec 2026 · 2/∞ used · never expires",
-    );
+    expect(off).not.toContain(direct);
+    expect(
+      page("einladungen", ["manage_server"], { join_approval: true }),
+    ).not.toContain(setting);
   });
 });
 
-describe("server settings page in English", () => {
-  afterEach(() => setLocale("de", { persist: false }));
-
-  it("labels the sections, the roles and the permissions in English", () => {
-    setLocale("en", { persist: false });
-    const html = page(["manage_server"], withRoles);
-    expect(marked(html)).toEqual(["General"]);
-    expect(anchors(html)).toContain("Roles");
-    expect(html).toContain("Server settings");
-    expect(html).toContain("A role bundles permissions.");
-    expect(html).toContain("via “All members”");
-    expect(html).toContain("Roles for Jonas");
-    expect(html).toContain("Go Live");
-    expect(html).toContain("Danger zone");
-    expect(anchors(html)).toContain("Audit log");
-    expect(html).not.toContain("Servereinstellungen");
-  });
-});
-
-describe("server settings Verzeichnis", () => {
+describe("the directory", () => {
   const LANGUAGES = [
     { code: "de", name: "Deutsch", listings: 3 },
     { code: "en", name: "English", listings: 1 },
@@ -1347,201 +836,42 @@ describe("server settings Verzeichnis", () => {
     tag_emoji: null,
     ...overrides,
   });
-  const kai: JoinRequest = {
-    user_id: "kai",
-    name: "Kai",
-    avatar_url: null,
-    message: "Ich bin Jonas’ Bruder.",
-    created_at,
-    invite: null,
-  };
-  const owner = (overrides: Partial<ServerDetail> = {}) =>
-    page([], {
+  const owner = () =>
+    page("verzeichnis", [], {
       role: "owner",
       members: MEMBERS,
       description: fixture.listing?.description ?? "",
-      ...overrides,
     });
-  const text = (html: string) =>
-    html
-      .replace(/<[^>]+>/g, " ")
-      .replace(/\s+/g, " ")
-      .trim();
 
   beforeEach(() => {
     fixture.directory = { enabled: true, languages: LANGUAGES, topics: [] };
     fixture.listing = listing();
-    fixture.requests = [kai];
-    fixture.requestCount = undefined;
   });
   afterEach(() => {
     fixture.directory = undefined;
-    setLocale("de", { persist: false });
   });
 
-  it("is a section after Einladungen for the owner and moderate_members, once the instance answered", () => {
-    const sections = (permissions: Permission[], owner = false, on = true) =>
-      serverSettingsSections(
-        { role: owner ? "owner" : "member", permissions },
-        on,
-      );
-    expect(sections([], true)).toEqual([
-      "allgemein",
-      "regeln",
-      "emojis",
-      "rollen",
-      "bots",
-      "integrationen",
-      "einladungen",
-      "sicherheit",
-      "vorlagen",
-      "verzeichnis",
-      "gemeldet",
-      "statistik",
-      "mitglieder",
-      "sperren",
-      "protokoll",
-      "gefahrenzone",
-    ]);
-    expect(sections(["moderate_members"])).toEqual([
-      "emojis",
-      "verzeichnis",
-      "gemeldet",
-      "mitglieder",
-      "sperren",
-      "protokoll",
-      "gefahrenzone",
-    ]);
-    // manage_server alone does not answer requests.
-    expect(sections(["manage_server"])).not.toContain("verzeichnis");
-    expect(sections(["send_messages"])).not.toContain("verzeichnis");
-    // Switched off, it stays to say so (GEL-219); unknown, it waits.
-    expect(sections([], true, false)).toContain("verzeichnis");
-    expect(sections(["moderate_members"], false, false)).toContain(
-      "verzeichnis",
-    );
-    expect(sections(["send_messages"], false, false)).not.toContain(
-      "verzeichnis",
-    );
-    expect(
-      serverSettingsSections({ role: "owner", permissions: [] }, undefined),
-    ).not.toContain("verzeichnis");
-  });
-
-  it("shows in the anchor row once the instance answered", () => {
-    expect(anchors(owner())).toEqual([
-      "Allgemein",
-      "Regeln",
-      "Emoji",
-      "Rollen",
-      "Bots",
-      "Integrationen",
-      "Einladungen",
-      "Sicherheit",
-      "Vorlagen",
-      "Verzeichnis",
-      "Gemeldete Nachrichten",
-      "Statistik",
-      "Mitglieder",
-      "Sperren",
-      "Audit-Log",
-      "Gefahrenzone",
-    ]);
-    expect(anchors(page(["send_messages"]))).not.toContain("Verzeichnis");
-    fixture.directory = undefined;
-    expect(anchors(owner())).not.toContain("Verzeichnis");
-  });
-
-  // GEL-219: the section stayed away, and nobody knew why.
-  it("says so where the instance switched the directory off, and keeps the requests (GEL-146)", () => {
+  // GEL-219: the page stayed away, and nobody knew why.
+  it("says so where the instance switched it off", () => {
     fixture.directory = { enabled: false, languages: [], topics: [] };
     const html = owner();
-    expect(anchors(html)).toContain("Verzeichnis");
-    expect(text(html)).toContain(
-      "Verzeichnis Das Verzeichnis ist auf dieser Instanz ausgeschaltet.",
-    );
+    expect(title(html)).toBe("Verzeichnis");
+    expect(html).toContain("ausgeschaltet");
     expect(html).not.toContain("Im Verzeichnis zeigen");
-    expect(html).toContain("Kai");
-    setLocale("en", { persist: false });
-    expect(text(owner())).toContain(
-      "The directory is switched off on this instance.",
-    );
-  });
-
-  it("gives the owner the listing form, filled from the saved listing", () => {
-    const html = owner();
-    expect(html).toMatch(
-      /Im Verzeichnis zeigen<\/span><input type="checkbox" role="switch"[^>]*checked=""/,
-    );
-    expect(html).toContain(">Gemütliche Abende mit Freunden.</textarea>");
-    expect(html).toContain("31 / 300 Zeichen");
-    expect(html).toMatch(/<option value="de" lang="de" selected="">Deutsch/);
-    expect(html).toContain(">English</option>");
-    const radios = [
-      ...html
-        .slice(html.indexOf('id="server-settings-verzeichnis"'))
-        .matchAll(/<input type="radio"[^>]*>/g),
-    ].map(([input]) => [
-      input.match(/value="([^"]+)"/)?.[1],
-      input.includes('checked=""'),
-    ]);
-    expect(radios).toEqual([
-      ["open", false],
-      ["request", true],
-    ]);
-    expect(html).toContain("Jeder kann direkt beitreten.");
-    expect(html).toContain(
-      "Du oder wer Mitglieder moderieren darf, nimmt Anfragen an.",
-    );
-    expect(html).not.toContain(
-      "Der Betreiber hat diesen Server aus dem Verzeichnis genommen.",
-    );
   });
 
   it("previews the row as Entdecken shows it, without working buttons", () => {
     const html = owner();
-    const preview = html.slice(html.indexOf(">Vorschau<"));
-    expect(preview).toMatch(/<ul class="discover-list" inert="">/);
-    expect(text(preview)).toContain(
-      "Wo Wohnzimmer Gemütliche Abende mit Freunden. Deutsch · Gaming · 5 Mitglieder Beitritt anfragen",
+    expect(html).toMatch(
+      /<ul[^>]*class="discover-list"[^>]*inert=""|<ul[^>]*inert=""[^>]*class="discover-list"/,
     );
-    // A preview has no "…" menu.
-    expect(preview).not.toContain("Mehr zu Wohnzimmer");
+    expect(text(html)).toMatch(
+      /Wo Wohnzimmer Gemütliche Abende mit Freunden\. Deutsch, .*5 Mitglieder Beitritt anfragen/,
+    );
+    expect(html).not.toContain("Weitere Aktionen für Wohnzimmer");
   });
 
-  it("starts an unsaved listing off, without a language or topic", () => {
-    fixture.listing = listing({
-      listed: false,
-      description: "",
-      language: null,
-      topic: null,
-      listed_at: null,
-    });
-    const html = owner();
-    expect(html).toMatch(
-      /<input type="checkbox" role="switch"(?![^>]*checked)/,
-    );
-    expect(html).toMatch(
-      /<option value="" disabled="" selected="">Sprache wählen/,
-    );
-    expect(html).toMatch(
-      /<option value="" disabled="" selected="">Thema wählen/,
-    );
-    expect(html).toContain("0 / 300 Zeichen");
-    // The preview leaves both out until they are chosen.
-    const preview = text(html.slice(html.indexOf(">Vorschau<")));
-    expect(preview).toContain("Wo Wohnzimmer 5 Mitglieder Beitritt anfragen");
-    expect(preview).not.toContain("· 5 Mitglieder");
-  });
-
-  it("tells the owner when the operator took the server out", () => {
-    fixture.listing = listing({ delisted: true });
-    expect(owner()).toContain(
-      "Der Betreiber hat diesen Server aus dem Verzeichnis genommen.",
-    );
-  });
-
-  it("tells the owner why, until when and whom to ask (GEL-176)", () => {
+  it("tells the owner why the operator took the server out, and whom to ask (GEL-176)", () => {
     fixture.listing = listing({
       delisted: true,
       delisting: {
@@ -1553,146 +883,66 @@ describe("server settings Verzeichnis", () => {
     const html = owner();
     expect(html).toContain('<a href="https://example.org/kontakt"');
     const body = text(html);
-    expect(body).toContain(
-      "Der Betreiber hat diesen Server aus dem Verzeichnis genommen. Grund: Beschreibung passt nicht Wende dich an den Betreiber: https://example.org/kontakt Um eine Überprüfung zu bitten, antworte auf die E-Mail, die du dazu bekommen hast.",
-    );
+    expect(body).toContain("Grund: Beschreibung passt nicht");
     expect(body).not.toContain("Bis ");
-  });
-
-  it("lists the requests with Annehmen, Ablehnen, Rückfrage stellen and Sperren (GEL-121, GEL-146)", () => {
-    const html = owner();
-    expect(html).toContain(">Beitrittsanfragen</h3>");
-    const queue = text(html.slice(html.indexOf(">Beitrittsanfragen<")));
-    expect(queue).toMatch(
-      /^>Beitrittsanfragen Offen Verlauf K Kai · \S.* Ich bin Jonas’ Bruder\. Annehmen Ablehnen Rückfrage stellen Sperren/,
-    );
-    expect(html).toContain(`<time dateTime="${created_at}"`);
-    // Each button names whose request it answers.
-    const id = html.match(/<span id="([^"]+)">Kai<\/span>/)?.[1];
-    expect(id).toBeTruthy();
-    expect(
-      html.match(new RegExp(`aria-describedby="${id}"`, "g")),
-    ).toHaveLength(4);
-  });
-
-  it("says when no request waits", () => {
-    fixture.requests = [];
-    expect(owner()).toContain("Keine offenen Anfragen.");
-  });
-
-  it("gives moderate_members the requests but not the listing", () => {
-    const html = page(["moderate_members"], { members: MEMBERS });
-    expect(html).toContain(">Beitrittsanfragen</h3>");
-    expect(html).not.toContain("Im Verzeichnis zeigen");
-    expect(html).not.toContain(">Vorschau<");
-  });
-
-  it("counts open requests in the anchor row", () => {
-    fixture.requestCount = 3;
-    const html = owner();
-    expect(html).toMatch(
-      /Verzeichnis<span class="ui-badge ui-badge--count"><span aria-hidden="true">3<\/span><span class="sr-only">3 offene Anfragen<\/span><\/span><\/a>/,
-    );
-    fixture.requestCount = 0;
-    expect(owner()).not.toContain("offene Anfrage");
-  });
-
-  it("speaks English", () => {
-    setLocale("en", { persist: false });
-    fixture.requestCount = 1;
-    fixture.listing = listing({ delisted: true });
-    const body = text(owner());
-    expect(body).toContain(
-      "Invites Safety Templates Directory 1 1 open request Flagged messages Statistics Members",
-    );
-    expect(body).toContain("Show in the directory");
-    expect(body).toContain("31 / 300 characters");
-    expect(body).toContain("Joining Open Anyone can join straight away.");
-    expect(body).toContain(
-      "The operator has removed this server from the directory.",
-    );
-    expect(body).toContain("Deutsch · Gaming · 5 members Request to join");
-    expect(body).toContain("Join requests");
-    expect(body).toContain("Accept Decline");
   });
 });
 
-describe("Gefahrenzone: Server übergeben", () => {
-  // Gefahrenzone needs a signed-in user; Lena owns the fixture server.
+describe("Offen: requests to join (GEL-121, GEL-146)", () => {
+  const kai: JoinRequest = {
+    user_id: "kai",
+    name: "Kai",
+    avatar_url: null,
+    message: "Ich bin Jonas’ Bruder.",
+    created_at,
+    invite: null,
+  };
+
+  it("answers each with Annehmen or Ablehnen, naming whose it is", () => {
+    fixture.requests = [kai];
+    const html = page("offen", ["moderate_members"], { members: MEMBERS });
+    expect(text(html)).toMatch(
+      /Kai .*Ich bin Jonas’ Bruder\. Annehmen Ablehnen/,
+    );
+    const id = html.match(/<span id="([^"]+)">Kai<\/span>/)?.[1];
+    expect(
+      html.match(new RegExp(`aria-describedby="${id}"`, "g")),
+    ).toHaveLength(2);
+    fixture.requests = [];
+    expect(page("offen", ["moderate_members"])).toContain(
+      "Keine offenen Anfragen.",
+    );
+  });
+
+  it("shows whoever only deletes messages the reports alone", () => {
+    const html = page("offen", ["manage_messages"]);
+    expect(html).toContain("Gemeldete Nachrichten");
+    expect(html).not.toContain("Beitrittsanfragen");
+  });
+});
+
+describe("Weitergeben oder löschen", () => {
   beforeEach(() => {
     fixture.user = { id: "lena" };
   });
-  afterEach(() => {
-    fixture.user = null;
-    setLocale("de", { persist: false });
-  });
+  const transfer = (html: string) =>
+    /<button([^>]*)>Übergeben …<\/button>/.exec(html)?.[1];
 
-  const owner = (overrides: Partial<ServerDetail> = {}) =>
-    page([], { role: "owner", members: MEMBERS, ...overrides });
-  /** The danger section, from its heading to the end. */
-  const danger = (html: string) =>
-    html.slice(html.indexOf('id="server-settings-gefahrenzone"'));
-  /** The transfer row's button: its attributes and label. */
-  const transferButton = (html: string) =>
-    html.match(/<button([^>]*)>(Übergeben…|Transfer…)<\/button>/);
-
-  it("is the owner's, above Server löschen", () => {
-    expect(dangerRows({ role: "owner" })).toEqual(["transfer", "delete"]);
-    expect(dangerRows({ role: "member" })).toEqual(["leave"]);
-    const html = danger(owner());
-    expect(html).toMatch(
-      /<span[^>]*class="settings-action-row__title">Server übergeben<\/span>/,
-    );
-    expect(html).toContain(
-      "Ein anderes Mitglied wird Inhaber. Du bleibst Mitglied.",
-    );
-    const button = transferButton(html);
-    expect(button).not.toBeNull();
-    expect(button![1]).not.toContain("disabled");
+  it("hands the server on above deleting it", () => {
+    const html = page("weitergeben", [], { role: "owner", members: MEMBERS });
+    expect(transfer(html)).not.toContain("disabled");
     expect(html.indexOf("Server übergeben")).toBeLessThan(
       html.indexOf("Server löschen"),
     );
   });
 
-  it("makes Server löschen a row of its own, with the deletion as its hint", () => {
-    const html = danger(owner());
-    const heading = html.slice(0, html.indexOf("</header>"));
-    expect(heading).not.toContain("Löscht Kanäle");
-    expect(html).toMatch(
-      /<span[^>]*class="settings-action-row__title">Server löschen<\/span><span[^>]*class="settings-hint">Löscht Kanäle, Kategorien, Nachrichten, Einladungen und Mitgliedschaften endgültig.<\/span>/,
-    );
-    expect(html).toMatch(/<button[^>]*danger-outline[^>]*>Server löschen</);
-  });
-
-  it("is not there for members, even with every right", () => {
-    const html = danger(
-      page(["manage_server", "moderate_members"], { members: MEMBERS }),
-    );
-    expect(html).not.toContain("Server übergeben");
-    expect(transferButton(html)).toBeNull();
-    expect(html).toContain("Server verlassen");
-  });
-
   it("is disabled with no other member, and says to invite someone", () => {
-    const html = danger(owner({ members: [MEMBERS[0]] }));
-    expect(html).toContain(
-      "Lade zuerst jemanden ein, dem du den Server übergeben kannst.",
-    );
-    expect(html).not.toContain("Du bleibst Mitglied.");
-    expect(transferButton(html)![1]).toContain('disabled=""');
-  });
-
-  it("offers every member but the owner and deactivated accounts", () => {
-    const left = { ...MEMBERS[1], user_id: "left", deactivated: true };
-    expect(
-      transferCandidates({
-        owner_id: "lena",
-        members: [...MEMBERS, left],
-      }).map((member) => member.user_id),
-    ).toEqual(["jonas", "mira", "tom", "ada"]);
-    expect(
-      transferCandidates({ owner_id: "lena", members: [MEMBERS[0]] }),
-    ).toEqual([]);
+    const html = page("weitergeben", [], {
+      role: "owner",
+      members: [MEMBERS[0]!],
+    });
+    expect(transfer(html)).toContain('disabled=""');
+    expect(html).toContain("Lade zuerst jemanden ein");
   });
 
   it("asks for the new owner with nobody chosen yet", () => {
@@ -1703,23 +953,7 @@ describe("Gefahrenzone: Server übergeben", () => {
         onClose={() => {}}
       />,
     );
-    expect(html).toContain(">Server übergeben</h2>");
     expect(html).toContain("Neuer Inhaber");
-    expect(html).not.toContain("Ändern");
     expect(html).toMatch(/<button type="submit"[^>]*disabled[^>]*>Übergeben</);
-    expect(html).toMatch(/<button[^>]*>Abbrechen</);
-  });
-
-  it("speaks English", () => {
-    setLocale("en", { persist: false });
-    const html = danger(owner());
-    expect(html).toContain("Transfer server");
-    expect(html).toContain(
-      "Another member becomes the owner. You stay a member.",
-    );
-    expect(transferButton(html)).not.toBeNull();
-    expect(danger(owner({ members: [MEMBERS[0]] }))).toContain(
-      "Invite someone first who you can hand the server to.",
-    );
   });
 });

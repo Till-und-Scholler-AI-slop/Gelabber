@@ -150,6 +150,7 @@ fn server_channel(
             None => Start::Channel {
                 name: title,
                 voice: voice_chat.is_some(),
+                topic: None,
                 note: StartNote::of(detail, ch, empty),
             },
         },
@@ -157,6 +158,7 @@ fn server_channel(
         can_edit: can_write,
         only_roles: writing.only_roles,
         held: writing.held,
+        rules: writing.rules,
         preview,
         preview_writes: preview && writing.writes,
         can_react: detail.server.may_react() && !preview && !writing.on_hold,
@@ -171,7 +173,6 @@ fn server_channel(
         emoji: detail.emoji.clone(),
         peer: None,
         group: None,
-        muted: s.read.get(&ch.id).is_some_and(|r| r.is_muted(now)),
         mentionable: Member::with_nicknames(mentions::mentionable(detail, ch), s),
         limited: ch.limited,
         topic: ch.topic.clone().filter(|_| post.is_none()),
@@ -239,11 +240,7 @@ fn awaited_post(ui: &mut Ui, app: &AppCtx, post: Uuid, failed: Option<bool>) {
 
 /// A group of friends (GEL-311): as a DM, with every member to mention and
 /// no one person in the header.
-fn group_conversation(
-    s: &gelabber_client::State,
-    group: &gelabber_client::Group,
-    now: gelabber_client::Timestamp,
-) -> Conversation {
+fn group_conversation(s: &gelabber_client::State, group: &gelabber_client::Group) -> Conversation {
     let me = s.me().map(|u| u.id).unwrap_or_default();
     let title = s.group_label(group);
     let members: Vec<Member> = group
@@ -273,6 +270,7 @@ fn group_conversation(
         can_edit: true,
         only_roles: None,
         held: None,
+        rules: false,
         preview: false,
         preview_writes: false,
         can_react: true,
@@ -289,7 +287,6 @@ fn group_conversation(
             count: group.members.len(),
         }),
         peer: None,
-        muted: s.read.get(&group.id).is_some_and(|r| r.is_muted(now)),
         limited: false,
         topic: None,
         request: None,
@@ -318,7 +315,7 @@ fn conversation(ui: &mut Ui, app: &mut AppCtx, channel: Uuid, voice_chat: Option
             .messages(channel)
             .is_none_or(|h| h.messages.is_empty() && h.pending.is_empty() && !h.has_more);
         if let Some(group) = s.group(channel) {
-            return Some((group_conversation(s, group, now), empty));
+            return Some((group_conversation(s, group), empty));
         }
         let dm = s.dm(channel)?;
         let me = s.me();
@@ -363,6 +360,7 @@ fn conversation(ui: &mut Ui, app: &mut AppCtx, channel: Uuid, voice_chat: Option
             can_edit: open && !full,
             only_roles: None,
             held: full.then(|| gelabber_i18n::friends::bar_outgoing_full(dm.peer.shown_name())),
+            rules: false,
             preview: false,
             preview_writes: false,
             can_react: open,
@@ -382,7 +380,6 @@ fn conversation(ui: &mut Ui, app: &mut AppCtx, channel: Uuid, voice_chat: Option
                 presence,
                 deleted: dm.peer.deleted,
             }),
-            muted: s.read.get(&channel).is_some_and(|r| r.is_muted(now)),
             limited: false,
             topic: None,
             request: dm.request.is_some().then(|| dm.clone()),

@@ -1,7 +1,7 @@
 //! Raid protection (GEL-157): the waiting period for new members and the
 //! pause of joins and new DMs. Time passes by moving the rows' timestamps.
 
-use crate::common;
+use crate::common::{self, create_server, invite, registered as user};
 
 use axum::http::{Method, StatusCode};
 use gelabber_api::AppState;
@@ -10,30 +10,11 @@ use sqlx::PgPool;
 
 use common::Client;
 
-const PASSWORD: &str = "test-pass-123";
-
 /// With the directory on, for the joins through it.
 pub(crate) fn state(pool: PgPool) -> AppState {
     let mut state = common::state(pool);
     state.directory = true;
     state
-}
-
-pub(crate) async fn user(state: &AppState, email: &str, name: &str) -> Client {
-    let mut client = Client::from_state(state.clone());
-    client.bootstrap().await;
-    let res = client.register(email, PASSWORD, name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
-
-/// A new server's detail.
-pub(crate) async fn create_server(owner: &mut Client, name: &str) -> Value {
-    let res = owner
-        .send(Method::POST, "/api/servers", Some(json!({ "name": name })))
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    res.body
 }
 
 pub(crate) fn id(server: &Value) -> String {
@@ -50,18 +31,6 @@ pub(crate) fn channel(server: &Value, kind: &str) -> String {
         .as_str()
         .unwrap()
         .to_owned()
-}
-
-pub(crate) async fn invite(owner: &mut Client, server_id: &str) -> String {
-    let res = owner
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server_id}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    res.body["code"].as_str().unwrap().to_owned()
 }
 
 pub(crate) async fn join(client: &mut Client, code: &str) -> common::Response {
@@ -220,7 +189,7 @@ fn time(value: &Value) -> chrono::DateTime<chrono::Utc> {
 /// GEL-157: a new member neither writes, reacts nor gets a media ticket
 /// until the waiting period ends; their flags stay granted, the owner never
 /// waits, and once the time has passed everything works without a refetch.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_new_member_waits_before_writing_reacting_and_voice(pool: PgPool) {
     let state = state(pool.clone());
     let mut owner = user(&state, "ada@example.com", "Ada").await;
@@ -283,7 +252,7 @@ async fn a_new_member_waits_before_writing_reacting_and_voice(pool: PgPool) {
 
 /// GEL-157: the wait ends at the later of the two settings; an older
 /// account, a custom role or the time passing each end it.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_account_age_a_role_and_the_time_decide_the_wait(pool: PgPool) {
     let state = state(pool.clone());
     let mut owner = user(&state, "ada@example.com", "Ada").await;
@@ -349,7 +318,7 @@ async fn the_account_age_a_role_and_the_time_decide_the_wait(pool: PgPool) {
 /// GEL-157: switching the waiting period on cuts the voice seat of a member
 /// who now waits, and the gateway refuses their join with
 /// `waiting_period` until it is off again.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_waiting_member_neither_keeps_nor_takes_a_voice_seat(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool).await;
     let mut owner = user(&state, "ada@example.com", "Ada").await;
@@ -382,7 +351,7 @@ async fn a_waiting_member_neither_keeps_nor_takes_a_voice_seat(pool: PgPool) {
 /// GEL-157: the waiting settings take only the offered values, need
 /// `manage_server`, and their changes are logged with the other safety
 /// fields.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_waiting_settings_are_validated_and_logged(pool: PgPool) {
     let state = state(pool);
     let mut owner = user(&state, "ada@example.com", "Ada").await;
@@ -508,7 +477,7 @@ fn assert_paused(res: &common::Response, what: &str) {
 /// directory or a request, members still open their invites, and only
 /// moderators pause, resume and see the pause. Resuming opens every way
 /// again; both are logged.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_pause_closes_every_way_in_until_it_is_resumed(pool: PgPool) {
     let state = state(pool.clone());
     let mut owner = user(&state, "ada@example.com", "Ada").await;
@@ -643,7 +612,7 @@ async fn a_pause_closes_every_way_in_until_it_is_resumed(pool: PgPool) {
 
 /// GEL-157: a pause without an end lasts until resumed, a new pause
 /// replaces it, and one whose end has passed stops nobody.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_pause_lasts_until_its_end(pool: PgPool) {
     let state = state(pool.clone());
     let mut owner = user(&state, "ada@example.com", "Ada").await;
@@ -692,7 +661,7 @@ async fn open_dm(client: &mut Client, user_id: &str) -> common::Response {
 /// share only that server from starting a DM, and the sender of a request
 /// from writing into it. Friends and a second shared server still open
 /// one; without `dms` nothing changes.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_pause_of_dms_stops_new_requests_between_strangers(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = user(&state, "ada@example.com", "Ada").await;

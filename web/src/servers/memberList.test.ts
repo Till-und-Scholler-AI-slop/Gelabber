@@ -4,29 +4,24 @@ import {
   inviteCodes,
   membersNamed,
   visibleMembers,
-  WHOLE_LIST,
   type MemberView,
 } from "./memberList.ts";
 import type { Member, MemberJoin } from "./types.ts";
+import { fakeMember } from "./fixtures.testing.ts";
 
 const member = (
   user_id: string,
   name: string,
   joined_at: string,
   role_ids: string[] = [],
-): Member => ({
-  user_id,
-  name,
-  username: name.toLowerCase(),
-  avatar_url: null,
-  nickname: null,
-  server_avatar_url: null,
-  joined_at,
-  deactivated: false,
-  bot: false,
-  role: "member",
-  role_ids,
-});
+): Member => fakeMember(user_id, name, { joined_at, role_ids });
+
+const WHOLE_LIST: MemberView = {
+  search: "",
+  sort: "oldest",
+  role: "all",
+  invite: null,
+};
 
 // In the server's order: join time, then user id.
 const MEMBERS = [
@@ -70,16 +65,6 @@ describe("visible members (GEL-166)", () => {
     ]);
   });
 
-  it("sorts names as the interface's language does, not by code point", () => {
-    expect(names({ sort: "name" })).toEqual([
-      "adam",
-      "Ärne",
-      "Bernd",
-      "Marta",
-      "Zoe",
-    ]);
-  });
-
   it("breaks a name tie by user id", () => {
     const twins = [
       member("b", "Kim", "2026-01-01T00:00:00Z"),
@@ -92,9 +77,10 @@ describe("visible members (GEL-166)", () => {
     ).toEqual(["a", "b"]);
   });
 
-  it("finds a name by any part of it, ignoring case and outer spaces", () => {
-    expect(names({ search: "  AR " })).toEqual(["Marta"]);
-    expect(names({ search: "är" })).toEqual(["Ärne"]);
+  it("finds a name by any part of it, ignoring case, accents and outer spaces", () => {
+    expect(names({ search: "  AR " })).toEqual(["Ärne", "Marta"]);
+    expect(names({ search: "arne" })).toEqual(["Ärne"]);
+    expect(names({ search: "är" })).toEqual(["Ärne", "Marta"]);
     expect(names({ search: "e" })).toEqual(["Zoe", "Ärne", "Bernd"]);
     expect(names({ search: "nobody" })).toEqual([]);
   });
@@ -152,6 +138,7 @@ describe("membersNamed", () => {
   it("finds people by display name, nickname and username", () => {
     expect(found(" zo ")).toEqual(["Zoe"]);
     expect(found("käpt")).toEqual(["adam"]);
+    expect(found("kapt")).toEqual(["adam"]);
     expect(found("schwester")).toEqual(["Zoe"]);
     expect(found("mia.k")).toEqual(["Mia"]);
     expect(found("@mia")).toEqual(["Mia"]);

@@ -16,6 +16,7 @@ vi.mock("../api/client.ts", async (original) => ({
 }));
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-router")>()),
+  ...(await import("../components/settingsLink.testing.tsx")),
   useSearch: () => ({}),
   useNavigate: () => () => Promise.resolve(),
 }));
@@ -23,20 +24,14 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
 import { ApiError } from "../api/client.ts";
 import { resetSessionForTests } from "../auth/session.ts";
 import { useSession } from "../auth/store.ts";
-import type { User } from "../auth/types.ts";
 import { setLocale } from "../i18n/locale.ts";
 import { SecurityArea } from "../pages/SecurityArea.tsx";
+import { fakeUser } from "../auth/user.testing.ts";
 
-const lena: User = {
-  id: "00000000-0000-0000-0000-000000000001",
+const lena = fakeUser("00000000-0000-0000-0000-000000000001", "Lena", {
   email: "lena@example.test",
-  name: "Lena",
-  username: "lena",
-  username_chosen: true,
-  avatar_url: null,
   created_at: "2026-01-01T00:00:00Z",
-  locale: "de",
-};
+});
 const NEW = "neu@example.test";
 
 /** What `POST /auth/email` answers, given the request body. */
@@ -73,10 +68,8 @@ async function security() {
 }
 
 const button = (name: string) => page.getByRole("button", { name });
-const dialog = () =>
-  page.getByRole("dialog", { name: "E-Mail-Adresse ändern" });
-const line = (address: string) =>
-  page.getByText(`Angemeldet als ${address}`, { exact: true });
+const dialog = () => page.getByRole("dialog", { name: "E-Mail ändern" });
+const line = (address: string) => page.getByText(address, { exact: true });
 const posts = () =>
   api.mock.calls
     .filter(([path, options]) => path === "/auth/email" && options?.body)
@@ -84,7 +77,7 @@ const posts = () =>
 
 /** Opens the dialog and fills the address and the password. */
 async function fill(address = NEW) {
-  await userEvent.click(button("E-Mail ändern"));
+  await userEvent.click(button("Ändern").first());
   await userEvent.fill(dialog().getByLabelText("Neue E-Mail-Adresse"), address);
   await userEvent.fill(
     dialog().getByLabelText("Aktuelles Passwort"),
@@ -124,13 +117,11 @@ describe("E-Mail ändern", () => {
     await security();
     await fill();
     await userEvent.click(
-      dialog().getByRole("button", { name: "Link senden" }),
+      dialog().getByRole("button", { name: "Bestätigungslink senden" }),
     );
     await expect
       .element(
-        dialog().getByText(
-          `Wir haben einen Link an ${NEW} geschickt. Er gilt 24 Stunden. Bis du ihn öffnest, bleibt deine bisherige Adresse.`,
-        ),
+        dialog().getByText(`Link an ${NEW} gesendet. Er gilt 24 Stunden.`),
       )
       .toBeVisible();
     expect(posts()).toEqual([
@@ -151,7 +142,7 @@ describe("E-Mail ändern", () => {
     expect(posts()).toEqual([]);
 
     await userEvent.click(
-      dialog().getByRole("button", { name: "Adresse ändern" }),
+      dialog().getByRole("button", { name: "E-Mail ändern" }),
     );
     await expect
       .element(dialog().getByText(`Deine E-Mail-Adresse ist jetzt ${NEW}.`))
@@ -177,17 +168,15 @@ describe("E-Mail ändern", () => {
       .element(dialog().getByLabelText("Code aus der Authenticator-App"))
       .not.toBeInTheDocument();
     await userEvent.click(
-      dialog().getByRole("button", { name: "Link senden" }),
+      dialog().getByRole("button", { name: "Bestätigungslink senden" }),
     );
     const code = dialog().getByLabelText("Code aus der Authenticator-App");
     await expect.element(code).toBeVisible();
     await userEvent.fill(code, "123456");
     await userEvent.click(
-      dialog().getByRole("button", { name: "Link senden" }),
+      dialog().getByRole("button", { name: "Bestätigungslink senden" }),
     );
-    await expect
-      .element(dialog().getByText(/Wir haben einen Link an/))
-      .toBeVisible();
+    await expect.element(dialog().getByText(/^Link an/)).toBeVisible();
     expect(posts()).toEqual([
       { email: NEW, current_password: "geheimgeheim", code: undefined },
       { email: NEW, current_password: "geheimgeheim", code: "123456" },
@@ -202,12 +191,12 @@ describe("E-Mail ändern", () => {
     await fill();
     await userEvent.click(dialog().getByRole("button", { name: "Weiter" }));
     await userEvent.click(
-      dialog().getByRole("button", { name: "Adresse ändern" }),
+      dialog().getByRole("button", { name: "E-Mail ändern" }),
     );
     await expect
       .element(dialog().getByLabelText("Neue E-Mail-Adresse"))
       .toHaveAccessibleDescription(
-        "Diese E-Mail-Adresse ist schon registriert.",
+        "Mit dieser E-Mail-Adresse gibt es schon ein Konto.",
       );
     expect(useSession.getState().user?.email).toBe(lena.email);
   });
@@ -220,7 +209,7 @@ describe("E-Mail ändern", () => {
     await security();
     await fill("Lena@example.test");
     await userEvent.click(
-      dialog().getByRole("button", { name: "Link senden" }),
+      dialog().getByRole("button", { name: "Bestätigungslink senden" }),
     );
     await expect
       .element(dialog().getByLabelText("Neue E-Mail-Adresse"))

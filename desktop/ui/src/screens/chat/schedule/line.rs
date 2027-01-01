@@ -16,7 +16,7 @@ use crate::widgets::{Link, link};
 
 const ROW: f32 = 20.0;
 const GAP: f32 = 8.0;
-const STYLE: TextStyle = TextStyle::new(13.0, 500.0, 1.35);
+const STYLE: TextStyle = crate::text::UI;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Line {
@@ -85,7 +85,7 @@ impl Line {
             }
             let icon = if failed { Icon::Warning } else { Icon::Clock };
             let show = texts::composer_show_unsent();
-            let text = words.join(" · ");
+            let text = words.join(", ");
             if part(ui, row, id.with("list"), (icon, failed), &text, show) {
                 pressed = Some(Pressed::ShowList);
             }

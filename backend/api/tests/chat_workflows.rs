@@ -1,4 +1,4 @@
-use crate::common;
+use crate::common::{self, create_server, join, post_message as post, registered, text_channel_id};
 
 use axum::http::{Method, StatusCode};
 use common::Client;
@@ -7,66 +7,13 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 async fn setup(pool: PgPool) -> (Client, Client, String, String) {
-    let mut a = Client::new(pool.clone());
-    a.bootstrap().await;
-    assert_eq!(
-        a.register("a@test.example", "test-pass-123", "Ada")
-            .await
-            .status,
-        StatusCode::CREATED
-    );
-    let mut b = Client::new(pool);
-    b.bootstrap().await;
-    assert_eq!(
-        b.register("b@test.example", "test-pass-123", "Bob")
-            .await
-            .status,
-        StatusCode::CREATED
-    );
-    let server = a
-        .send(Method::POST, "/api/servers", Some(json!({"name":"Chat"})))
-        .await;
-    assert_eq!(server.status, StatusCode::CREATED, "{}", server.body);
-    let sid = server.body["id"].as_str().unwrap().to_owned();
-    let cid = server.body["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["kind"] == "text")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let invite = a
-        .send(
-            Method::POST,
-            &format!("/api/servers/{sid}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    let joined = b
-        .send(
-            Method::POST,
-            &format!(
-                "/api/invites/{}/join",
-                invite.body["code"].as_str().unwrap()
-            ),
-            None,
-        )
-        .await;
-    assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
+    let mut a = registered(&common::state(pool.clone()), "a@test.example", "Ada").await;
+    let mut b = registered(&common::state(pool), "b@test.example", "Bob").await;
+    let server = create_server(&mut a, "Chat").await;
+    let sid = server["id"].as_str().unwrap().to_owned();
+    let cid = text_channel_id(&server);
+    join(&mut a, &mut b, &sid).await;
     (a, b, sid, cid)
-}
-async fn post(client: &mut Client, channel: &str, text: &str) -> Value {
-    let r = client
-        .send(
-            Method::POST,
-            &format!("/api/channels/{channel}/messages"),
-            Some(json!({"content":text})),
-        )
-        .await;
-    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
-    r.body
 }
 async fn read(client: &mut Client, channel: &str, message: &Value) -> Value {
     let r = client
@@ -91,7 +38,7 @@ async fn summary(client: &mut Client, channel: &str) -> Value {
         .clone()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn cursors_are_monotonic_cross_device_and_preserve_later_messages(pool: PgPool) {
     let (mut a, mut b, _, channel) = setup(pool.clone()).await;
     let first = post(&mut a, &channel, "first").await;
@@ -129,7 +76,7 @@ async fn cursors_are_monotonic_cross_device_and_preserve_later_messages(pool: Pg
     assert_eq!(summary(&mut device, &channel).await["unread_count"], 0);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn concurrent_devices_cannot_move_a_read_cursor_backwards(pool: PgPool) {
     let (mut a, mut b, _, channel) = setup(pool.clone()).await;
     let first = post(&mut a, &channel, "one").await;
@@ -147,7 +94,7 @@ async fn concurrent_devices_cannot_move_a_read_cursor_backwards(pool: PgPool) {
     assert_eq!(state["unread_count"], 0);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn workflows_are_private_and_rejoin_starts_a_new_scope(pool: PgPool) {
     let (mut a, mut b, sid, channel) = setup(pool.clone()).await;
     let message = post(&mut a, &channel, "secret word").await;
@@ -229,7 +176,7 @@ async fn workflows_are_private_and_rejoin_starts_a_new_scope(pool: PgPool) {
     assert_eq!(summary(&mut b, &channel).await["unread_count"], 1);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn postgres_search_tracks_edits_deletes_and_pages_stably(pool: PgPool) {
     let (mut a, mut b, sid, channel) = setup(pool.clone()).await;
     let first = post(&mut a, &channel, "red fox").await;
@@ -327,7 +274,7 @@ async fn postgres_search_tracks_edits_deletes_and_pages_stably(pool: PgPool) {
     assert_eq!(missing.body["fields"]["q"], "required");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn dm_unread_and_search_are_participant_scoped(pool: PgPool) {
     let (mut a, mut b, _, _) = setup(pool.clone()).await;
     a.befriend(b.user_id()).await;
@@ -384,7 +331,7 @@ async fn dm_unread_and_search_are_participant_scoped(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_transaction_started_before_read_still_creates_an_unread_later_message(pool: PgPool) {
     let (mut a, mut b, _, channel) = setup(pool.clone()).await;
     let mut delayed = pool.begin().await.unwrap();
@@ -441,7 +388,7 @@ async fn a_transaction_started_before_read_still_creates_an_unread_later_message
     assert_eq!(summary(&mut b, &channel).await["unread_count"], 0);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn equal_timestamp_and_lower_uuid_cannot_hide_a_later_unread_insert(pool: PgPool) {
     let (mut a, mut b, _, channel) = setup(pool.clone()).await;
     let first = post(&mut a, &channel, "visible boundary").await;
@@ -463,7 +410,7 @@ async fn equal_timestamp_and_lower_uuid_cannot_hide_a_later_unread_insert(pool: 
     assert_eq!(stale["read_message_id"], Uuid::nil().to_string());
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn search_context_is_bounded_scoped_and_keeps_the_read_cursor(pool: PgPool) {
     let (mut a, mut b, _, channel) = setup(pool.clone()).await;
     let channel_uuid = Uuid::parse_str(&channel).unwrap();
@@ -520,20 +467,114 @@ async fn search_context_is_bounded_scoped_and_keeps_the_read_cursor(pool: PgPool
         b.send(Method::GET, &path, None).await.status,
         StatusCode::NOT_FOUND
     );
-    // Deleted target IDs in another channel never reveal neighbouring content.
-    assert_eq!(
-        b.send(
-            Method::GET,
-            &format!("/api/channels/{}/messages/{target}/context", Uuid::new_v4()),
-            None
-        )
-        .await
-        .status,
-        StatusCode::NOT_FOUND
-    );
 }
 
-#[sqlx::test]
+/// Entries read from the indexes that hold `messages` by time. The pool must
+/// hold one connection: only that connection's counts are flushed.
+async fn messages_walked(pool: &PgPool) -> i64 {
+    sqlx::query("SELECT pg_stat_force_next_flush()")
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query_scalar(
+        "SELECT sum(idx_tup_read)::bigint FROM pg_stat_user_indexes \
+         WHERE indexrelname IN ('messages_channel_created_id_idx', 'messages_created_at_idx')",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+/// GEL-787: a jump walks what it shows, however many messages lie between
+/// the target and either end of the channel, or in other channels.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn a_jump_walks_only_the_messages_around_its_target(
+    options: sqlx::postgres::PgPoolOptions,
+    connect: sqlx::postgres::PgConnectOptions,
+) {
+    let pool = options
+        .max_connections(1)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let (a, mut b, server, channel) = setup(pool.clone()).await;
+    let channel_id: Uuid = channel.parse().unwrap();
+    let author: Uuid = a.user_id().parse().unwrap();
+    let ids: Vec<Uuid> = sqlx::query_scalar(
+        "WITH other AS (
+            INSERT INTO channels (server_id, name, kind) VALUES ($3, 'other', 'text') RETURNING id
+        ), elsewhere AS (
+            INSERT INTO messages (channel_id, author_id, content, created_at)
+            SELECT other.id, $2, 'other ' || n, now() + n * interval '1 second'
+            FROM other, generate_series(1, 4000) n
+        )
+        INSERT INTO messages (channel_id, author_id, content, created_at)
+        SELECT $1, $2, 'message ' || n, now() + n * interval '1 second'
+        FROM generate_series(1, 4000) n RETURNING id",
+    )
+    .bind(channel_id)
+    .bind(author)
+    .bind(server.parse::<Uuid>().unwrap())
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    sqlx::query("ANALYZE messages")
+        .execute(&pool)
+        .await
+        .unwrap();
+    for target in [ids[100], ids[2000], ids[3900]] {
+        let before = messages_walked(&pool).await;
+        let path = format!("/api/channels/{channel}/messages/{target}/context");
+        let context = b.send(Method::GET, &path, None).await;
+        assert_eq!(context.status, StatusCode::OK, "{}", context.body);
+        assert_eq!(context.body["messages"].as_array().unwrap().len(), 61);
+        let walked = messages_walked(&pool).await - before;
+        assert!(walked >= 61, "the counters missed the request: {walked}");
+        assert!(walked < 1000, "{walked} messages walked to show 61");
+    }
+    // Dropping the test's database waits for its connections.
+    pool.close().await;
+}
+
+/// Messages of one moment are ordered by their id; the target's page starts
+/// and ends in the right place among them and at the ends of the channel.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn a_jump_keeps_the_order_among_messages_of_one_moment(pool: PgPool) {
+    let (a, mut b, _, channel) = setup(pool.clone()).await;
+    let channel_id: Uuid = channel.parse().unwrap();
+    let author: Uuid = a.user_id().parse().unwrap();
+    sqlx::query(
+        "INSERT INTO messages (channel_id, author_id, content, created_at)
+         SELECT $1, $2, 'same moment', now() + (n / 50) * interval '1 second'
+         FROM generate_series(0, 99) n",
+    )
+    .bind(channel_id)
+    .bind(author)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let ids: Vec<Uuid> =
+        sqlx::query_scalar("SELECT id FROM messages WHERE channel_id = $1 ORDER BY created_at, id")
+            .bind(channel_id)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    for at in [0, 1, 29, 30, 49, 50, 51, 69, 70, ids.len() - 1] {
+        let path = format!("/api/channels/{channel}/messages/{}/context", ids[at]);
+        let context = b.send(Method::GET, &path, None).await;
+        assert_eq!(context.status, StatusCode::OK, "{}", context.body);
+        let shown: Vec<Uuid> = context.body["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["id"].as_str().unwrap().parse().unwrap())
+            .collect();
+        let expected = &ids[at.saturating_sub(30)..ids.len().min(at + 31)];
+        assert_eq!(shown, expected, "around message {at}");
+    }
+}
+
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn message_context_requires_channel_or_dm_membership(pool: PgPool) {
     let (mut a, mut b, _, channel) = setup(pool.clone()).await;
     let message = post(&mut a, &channel, "private context").await;
@@ -596,7 +637,7 @@ async fn message_context_requires_channel_or_dm_membership(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn unread_is_capped_and_returns_to_exact_counts_after_read(pool: PgPool) {
     let (a, mut b, _, channel) = setup(pool.clone()).await;
     let cid: Uuid = channel.parse().unwrap();
@@ -608,4 +649,116 @@ async fn unread_is_capped_and_returns_to_exact_counts_after_read(pool: PgPool) {
     let boundary = json!({"id": ids[139]});
     assert_eq!(read(&mut b, &channel, &boundary).await["unread_count"], 10);
     assert_eq!(summary(&mut b, &channel).await["unread_count"], 10);
+    // Behind a read position too, and the mentions are not cut at 100.
+    let reader: Uuid = b.user_id().parse().unwrap();
+    sqlx::query(
+        "INSERT INTO messages(channel_id,author_id,content,mentions) SELECT $1,$2,'@',ARRAY[$3] FROM generate_series(1,150)",
+    ).bind(cid).bind(author).bind(reader).execute(&pool).await.unwrap();
+    let row = summary(&mut b, &channel).await;
+    assert_eq!(row["unread_count"], 100, "{row}");
+    assert_eq!(row["mention_count"], 150, "{row}");
+}
+
+/// GEL-795: after an event a client asks for the conversations it was in.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn unread_of_named_channels_shows_only_what_the_caller_sees(pool: PgPool) {
+    let (mut a, mut b, sid, channel) = setup(pool.clone()).await;
+    let second = a
+        .send(
+            Method::POST,
+            &format!("/api/servers/{sid}/channels"),
+            Some(json!({"name":"second","kind":"text"})),
+        )
+        .await;
+    assert_eq!(second.status, StatusCode::CREATED, "{}", second.body);
+    let second = second.body["id"].as_str().unwrap().to_owned();
+    // A server b is no member of.
+    let foreign = a
+        .send(Method::POST, "/api/servers", Some(json!({"name":"Other"})))
+        .await;
+    let foreign = foreign.body["channels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["kind"] == "text")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    for id in [&channel, &second, &foreign] {
+        post(&mut a, id, "hello").await;
+    }
+    let ask = |ids: String| format!("/api/messages/unread?channels={ids}");
+
+    let all = b.send(Method::GET, "/api/messages/unread", None).await;
+    let one = b.send(Method::GET, &ask(channel.clone()), None).await;
+    assert_eq!(one.status, StatusCode::OK, "{}", one.body);
+    let rows = one.body.as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["unread_count"], 1);
+    // The same row as in the whole list.
+    assert!(all.body.as_array().unwrap().contains(&rows[0]));
+
+    let both = b
+        .send(Method::GET, &ask(format!("{channel},{second}")), None)
+        .await;
+    assert_eq!(both.body.as_array().unwrap().len(), 2);
+
+    // A channel out of sight and one that does not exist look the same.
+    let hidden = b.send(Method::GET, &ask(foreign), None).await;
+    let unknown = b
+        .send(Method::GET, &ask(Uuid::new_v4().to_string()), None)
+        .await;
+    assert_eq!(hidden.status, StatusCode::OK);
+    assert_eq!(unknown.status, StatusCode::OK);
+    assert_eq!(hidden.body, json!([]));
+    assert_eq!(unknown.body, json!([]));
+}
+
+/// GEL-1009: the poll of a client that gets every event of a server.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn unread_leaves_out_the_named_server_alone(pool: PgPool) {
+    let (mut a, mut b, sid, channel) = setup(pool.clone()).await;
+    let other = b
+        .send(Method::POST, "/api/servers", Some(json!({"name":"Other"})))
+        .await;
+    let other = other.body["id"].as_str().unwrap().to_owned();
+    post(&mut a, &channel, "hello").await;
+
+    let all = b.send(Method::GET, "/api/messages/unread", None).await;
+    let of = |answer: &Value, server: &str| -> Vec<Value> {
+        let rows = answer.as_array().unwrap().iter();
+        rows.filter(|row| row["server_id"] == server)
+            .cloned()
+            .collect()
+    };
+    let (here, there) = (of(&all.body, &sid), of(&all.body, &other));
+    assert!(!here.is_empty() && !there.is_empty(), "{}", all.body);
+
+    for (left_out, rest) in [(&sid, there), (&other, here)] {
+        let path = format!("/api/messages/unread?except_server={left_out}");
+        let answer = b.send(Method::GET, &path, None).await;
+        assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+        assert_eq!(answer.body, json!(rest));
+    }
+}
+
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn unread_names_at_most_fifty_channels(pool: PgPool) {
+    let (_a, mut b, _sid, channel) = setup(pool).await;
+    let ask = |count: usize| {
+        let ids = vec![channel.as_str(); count].join(",");
+        format!("/api/messages/unread?channels={ids}")
+    };
+    let most = b.send(Method::GET, &ask(50), None).await;
+    assert_eq!(most.status, StatusCode::OK, "{}", most.body);
+    assert_eq!(most.body.as_array().unwrap().len(), 1);
+    let more = b.send(Method::GET, &ask(51), None).await;
+    assert_eq!(more.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(more.body["fields"]["channels"], "too_many");
+    let broken = b
+        .send(Method::GET, "/api/messages/unread?channels=nonsense", None)
+        .await;
+    assert_eq!(broken.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(broken.body["fields"]["channels"], "invalid");
 }

@@ -36,8 +36,9 @@ use crate::error::ApiError;
 use crate::state::{AppState, Worker};
 use crate::storage::{ObjectStore, StoreError};
 
-/// The version of what the worker makes. Raising it (and the index
-/// predicate in a migration) makes the worker redo every picture.
+/// The version of what the worker makes. Raising it, together with the
+/// literal in the claim query of [`run_once`] and the index predicate in a
+/// migration, makes the worker redo every picture.
 pub const MEDIA_VERSION: i16 = 1;
 /// `placeholder` form: 1 = average colour `#rrggbb`.
 pub const PLACEHOLDER_VERSION: i16 = 1;
@@ -193,7 +194,9 @@ pub async fn prepare(
     Ok(Prepared::Ready)
 }
 
-/// How often the worker looks for pictures to prepare.
+/// How often the worker looks for pictures to prepare without being woken:
+/// retries, the backfill, and pictures of a process that ended before its
+/// own worker got to them.
 pub(crate) const TICK: Duration = Duration::from_secs(2);
 
 pub fn start(state: AppState) {
@@ -207,7 +210,10 @@ pub fn start(state: AppState) {
         let mut tick = tokio::time::interval(every);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
-            tick.tick().await;
+            tokio::select! {
+                _ = tick.tick() => {}
+                () = state.pictures_due.notified() => {}
+            }
             if state.db.is_closed() {
                 break;
             }
@@ -227,6 +233,14 @@ pub fn start(state: AppState) {
             }
         }
     });
+}
+
+/// Tells this process's worker that a message with these files was
+/// committed. A wake during a pass is kept for the next one.
+pub fn wake(state: &AppState, files: &[super::Attachment]) {
+    if files.iter().any(|file| is_picture(&file.content_type)) {
+        state.pictures_due.notify_one();
+    }
 }
 
 #[derive(FromRow)]
@@ -641,7 +655,7 @@ mod tests {
         bomb.extend_from_slice(&20000u32.to_be_bytes());
         bomb.extend_from_slice(&[8, 2, 0, 0, 0, 0, 0, 0, 0]);
         assert!(render("image/png", &bomb).is_err());
-        // 8192×8192 fits the edge bound but not with 9000.
+        // 16000×9000 fits the edge bound but has more than 2^26 pixels.
         let mut wide = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
         wide.extend_from_slice(&16000u32.to_be_bytes());
         wide.extend_from_slice(&9000u32.to_be_bytes());

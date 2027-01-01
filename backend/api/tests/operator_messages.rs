@@ -2,7 +2,7 @@
 //! which reads them in a conversation of their own, hears of them on its
 //! sockets, and finds measures there when the operator asked for it.
 
-use crate::common;
+use crate::common::{self, PASSWORD, create_server, registered};
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -16,7 +16,6 @@ use sqlx::PgPool;
 use common::Client;
 use common::ws::{self, connect};
 
-const PASSWORD: &str = "correct horse";
 const LENA: &str = "lena@example.test";
 const TOM: &str = "tom@example.test";
 
@@ -25,14 +24,6 @@ fn with_operator(mut state: AppState) -> AppState {
     state.public_url = Some("https://chat.example.org".parse().unwrap());
     state.operator_contact = Some(OperatorContact::Mail("abuse@example.org".to_owned()));
     state
-}
-
-async fn registered(state: &AppState, email: &str, name: &str) -> Client {
-    let mut client = Client::from_state(state.clone());
-    client.bootstrap().await;
-    let res = client.register(email, PASSWORD, name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
 }
 
 async fn write(op: &mut Client, to: &str, content: Value) -> common::Response {
@@ -77,7 +68,7 @@ async fn messages_sent(op: &mut Client, email: &str) -> Value {
     res.body["accounts"][0]["messages_sent"].clone()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn only_operators_write_and_read_what_was_sent(pool: PgPool) {
     let state = with_operator(common::state(pool.clone()));
     let mut tom = registered(&state, TOM, "Tom").await;
@@ -104,7 +95,7 @@ async fn only_operators_write_and_read_what_was_sent(pool: PgPool) {
     assert_eq!(rows, 0);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_message_is_checked_before_it_is_stored(pool: PgPool) {
     let state = with_operator(common::state(pool.clone()));
     let mut lena = registered(&state, LENA, "Lena").await;
@@ -142,7 +133,7 @@ async fn a_message_is_checked_before_it_is_stored(pool: PgPool) {
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn only_the_recipient_reads_the_message_until_it_is_read(pool: PgPool) {
     let state = with_operator(common::state(pool.clone()));
     let mut lena = registered(&state, LENA, "Lena").await;
@@ -240,7 +231,7 @@ async fn only_the_recipient_reads_the_message_until_it_is_read(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_recipients_sockets_hear_of_new_and_read_messages(pool: PgPool) {
     let state = with_operator(common::ws_state(pool));
     let addr = common::serve_ws_state(state.clone()).await;
@@ -282,21 +273,14 @@ async fn the_recipients_sockets_hear_of_new_and_read_messages(pool: PgPool) {
     assert_eq!(leaked, None);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_measure_posts_its_notice_when_asked_to(pool: PgPool) {
     let state = with_operator(common::ws_state(pool.clone()));
     let mut lena = registered(&state, LENA, "Lena").await;
     let mut tom = registered(&state, TOM, "Tom").await;
     let ben = registered(&state, "ben@example.test", "Ben").await;
-    let res = tom
-        .send(
-            Method::POST,
-            "/api/servers",
-            Some(json!({ "name": "Keller" })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let server = res.body["id"].as_str().unwrap().to_owned();
+    let res = create_server(&mut tom, "Keller").await;
+    let server = res["id"].as_str().unwrap().to_owned();
 
     // Without "message" the measure posts nothing.
     let res = lena
@@ -374,7 +358,7 @@ async fn a_measure_posts_its_notice_when_asked_to(pool: PgPool) {
     assert_eq!(res.body["fields"], json!({ "message": "invalid" }));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn nobody_can_take_the_operators_name(pool: PgPool) {
     let state = common::state(pool);
     let mut client = Client::from_state(state.clone());

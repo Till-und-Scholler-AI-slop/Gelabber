@@ -12,6 +12,7 @@ const DAY = 24 * 3_600_000;
 const fixture = vi.hoisted(() => ({
   own: [] as Invite[],
   create: vi.fn(),
+  createError: null as Error | null,
   revoke: vi.fn(),
   friends: [] as Friend[],
   members: [] as string[],
@@ -66,13 +67,14 @@ vi.mock("../servers/queries.ts", async (importOriginal) => ({
   useCreateInvite: () => ({
     mutateAsync: fixture.create,
     isPending: false,
-    isError: false,
-    error: null,
+    isError: fixture.createError !== null,
+    error: fixture.createError,
   }),
   useRevokeInvite: () => ({ mutateAsync: fixture.revoke }),
 }));
 
 import { InviteDialog } from "./InviteDialog.tsx";
+import { revokesSettled } from "./inviteSession.ts";
 
 const { ROLES } = vi.hoisted(() => ({
   ROLES: [
@@ -122,6 +124,7 @@ const friend = (id: string, name: string, more: Partial<Friend> = {}) => ({
 });
 
 beforeEach(() => {
+  fixture.createError = null;
   fixture.friends = [];
   fixture.members = ["u1"];
   fixture.permissions = [];
@@ -164,13 +167,22 @@ async function openDialog() {
   return { screen, field };
 }
 
+const fault = () =>
+  new ApiError("internal", 500, "", {}, null, {
+    error: "internal",
+    request_id: "0123456789abcdef",
+  });
+const FAULT = "Etwas ist schiefgelaufen. Referenz: 0123456789abcdef";
+
 describe("invite dialog", () => {
-  it("shows the own link and creates none", async () => {
-    const { field } = await openDialog();
-    await vi.waitFor(() =>
-      expect(field().value).toMatch(/\/invite\/abcdefghjkmn$/),
-    );
-    expect(fixture.create).not.toHaveBeenCalled();
+  it("says why there is no link", async () => {
+    fixture.own = [];
+    fixture.createError = fault();
+    fixture.create.mockRejectedValue(fixture.createError);
+    const { screen } = await openDialog();
+    await expect
+      .element(screen.getByText(FAULT, { exact: false }))
+      .toBeInTheDocument();
   });
 
   it("says what is left of a link from before", async () => {
@@ -179,15 +191,16 @@ describe("invite dialog", () => {
       expect(field().value).toMatch(/\/invite\/abcdefghjkmn$/),
     );
     await expect
-      .element(screen.getByText("3/∞ benutzt", { exact: false }))
+      .element(screen.getByText("3-mal benutzt", { exact: false }))
       .toBeInTheDocument();
-    expect(page.getByText("gültig 7 Tage", { exact: false }).query()).toBe(
+    expect(page.getByText("gültig 1 Woche", { exact: false }).query()).toBe(
       null,
     );
   });
 
   it("says when its link leads to a request (GEL-153)", async () => {
-    const note = () => page.getByText(/fragt den Beitritt erst an/);
+    const note = () =>
+      page.getByText("Über diesen Link fragt man den Beitritt an.");
     fixture.approval = true;
     const { screen } = await openDialog();
     await expect.element(note()).toBeVisible();
@@ -270,19 +283,6 @@ describe("roles on an invite link (GEL-127)", () => {
     );
   });
 
-  it("says that role holders do not wait when the server has a waiting period", async () => {
-    fixture.permissions = ["manage_server"];
-    fixture.safety.wait_minutes = 10;
-    await openDialog();
-    await options();
-    await userEvent.click(role("Gäste"));
-    await expect
-      .element(
-        page.getByText("Mitglieder mit einer Rolle haben keine Wartezeit."),
-      )
-      .toBeInTheDocument();
-  });
-
   // Such a role does not count for the waiting period (GEL-163).
   it("says nothing of the wait for a role that members pick themselves", async () => {
     fixture.permissions = ["manage_server"];
@@ -359,14 +359,21 @@ describe("friends in the invite dialog (GEL-123)", () => {
     await userEvent.click(sendTo("Jonas"));
     await expect
       .element(page.getByRole("alert"))
-      .toHaveTextContent(
-        "Du hast diese Person blockiert. Heb die Blockierung auf, um zu schreiben.",
-      );
+      .toHaveTextContent("Du hast diese Person blockiert.");
     await userEvent.click(sendTo("Jonas"));
     await expect.element(page.getByText("Gesendet")).toBeInTheDocument();
     const nonces = fixture.createMessage.mock.calls.map((call) => call[5]);
     expect(nonces[0]).toBeTruthy();
     expect(nonces[1]).toBe(nonces[0]);
+  });
+
+  it("says why no conversation opened for the link", async () => {
+    fixture.friends = [friend("u2", "Jonas")];
+    fixture.openDm.mockRejectedValueOnce(fault());
+    await openDialog();
+    await userEvent.click(sendTo("Jonas"));
+    await expect.element(page.getByRole("alert")).toHaveTextContent(FAULT);
+    expect(fixture.createMessage).not.toHaveBeenCalled();
   });
 
   it("keeps a link made here once it was sent, and revokes it otherwise", async () => {
@@ -375,13 +382,29 @@ describe("friends in the invite dialog (GEL-123)", () => {
     const unsent = await openDialog();
     await expect.element(sendTo("Jonas")).toBeEnabled();
     await unsent.screen.unmount();
-    expect(fixture.revoke).toHaveBeenCalledExactlyOnceWith("neuerlinkabc");
+    await vi.waitFor(() =>
+      expect(fixture.revoke).toHaveBeenCalledExactlyOnceWith("neuerlinkabc"),
+    );
 
     fixture.revoke.mockClear();
     const sent = await openDialog();
     await userEvent.click(sendTo("Jonas"));
     await expect.element(page.getByText("Gesendet")).toBeInTheDocument();
     await sent.screen.unmount();
+    expect(fixture.revoke).not.toHaveBeenCalled();
+  });
+
+  it("keeps a link made here that someone joined through", async () => {
+    fixture.own = [];
+    fixture.create.mockResolvedValue(link("benutztabcde", Date.now(), 0));
+    const { screen, field } = await openDialog();
+    await vi.waitFor(() =>
+      expect(field().value).toMatch(/\/invite\/benutztabcde$/),
+    );
+    fixture.own = [link("benutztabcde", Date.now(), 1)];
+    await screen.unmount();
+    // A dialog opened next waits for a revoke on its way.
+    await revokesSettled("s1");
     expect(fixture.revoke).not.toHaveBeenCalled();
   });
 

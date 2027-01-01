@@ -11,17 +11,6 @@ export type Row =
   | { kind: "channel"; key: string; channel: Channel }
   | { kind: "empty"; key: string; categoryId: string };
 
-export const CATEGORY_PX = 40;
-export const CHANNEL_PX = 34;
-export const EMPTY_PX = 28;
-
-export function rowHeight(row: Row | undefined): number {
-  if (!row) return CHANNEL_PX;
-  if (row.kind === "category") return CATEGORY_PX;
-  if (row.kind === "empty") return EMPTY_PX;
-  return CHANNEL_PX;
-}
-
 export function buildRows(server: ServerDetail): Row[] {
   const rows: Row[] = [];
   for (const channel of server.channels) {
@@ -53,11 +42,6 @@ export type SectionRow = { kind: "section"; key: string; label: string };
 export type DividerRow = { kind: "divider"; key: string };
 
 export type ListedRow = Row | SectionRow | DividerRow;
-
-/** The uncategorised voice rooms' heading, in the interface's language. */
-export function voiceHeading(): string {
-  return translate(servers, "voiceHeading");
-}
 
 /** The heading in every language: a server keeps the names its creator's
  * language gave it, and every viewer must merge them. */
@@ -121,7 +105,7 @@ export function sidebarRows(server: ServerDetail): (Row | SectionRow)[] {
           {
             kind: "section" as const,
             key: "voice-heading",
-            label: voiceHeading(),
+            label: translate(servers, "voiceHeading"),
           },
           ...voice,
         ]

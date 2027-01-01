@@ -29,6 +29,17 @@ import { join } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
 import { chromium } from "playwright";
 import { builtApp } from "./built-app.mjs";
+import {
+  AT,
+  SERVER,
+  channel,
+  commonAnswer,
+  id,
+  member,
+  person,
+  serverDetail,
+  serverRow,
+} from "./smoke-api.mjs";
 
 // Secure, as the session's Web Locks need it, and without a server behind it.
 const ORIGIN = "https://chat.test";
@@ -65,7 +76,6 @@ function png(width, height) {
   ]);
 }
 
-const id = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 /** Pictures of their own size, by attachment id; any other is PIXEL. */
 const pictures = new Map([
   // The wide screenshot of a single chat line, larger than the box.
@@ -75,86 +85,18 @@ const pictures = new Map([
 ]);
 const ME = id(6);
 const JONAS = id(7);
-const SERVER = id(101);
 const TEXT = id(201);
-const AT = "2026-01-01T00:00:00Z";
-const permissions = ["send_messages", "send_files", "add_reactions"];
-const server = {
-  id: SERVER,
+const server = serverRow({
   name: "Wohnzimmer",
   owner_id: JONAS,
-  icon_url: null,
-  created_at: AT,
   role: "member",
-  permissions,
-  member_permissions: permissions,
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
-  default_notify_level: "all",
-  afk_channel_id: null,
-  afk_timeout_s: 900,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
-};
-const person = (userId, name) => ({ id: userId, name, avatar_url: null });
-/** A member as `GET /api/servers/{id}` lists them. */
-const member = (userId, name, role) => ({
-  user_id: userId,
-  name,
-  username: name.toLowerCase(),
-  avatar_url: null,
-  joined_at: AT,
-  deactivated: false,
-  bot: false,
-  status_text: null,
-  accent_color: null,
-  avatar_decoration: null,
-  role_ids: [],
-  role,
+  permissions: ["send_messages", "send_files", "add_reactions"],
 });
-const detail = {
-  ...server,
-  categories: [],
-  channels: [
-    {
-      id: TEXT,
-      server_id: SERVER,
-      category_id: null,
-      name: "allgemein",
-      kind: "text",
-      created_at: AT,
-      limited: false,
-      role_ids: [],
-      user_limit: null,
-      audio_quality: "standard",
-      topic: null,
-      content_warning: null,
-    },
-  ],
-  members: [member(ME, "Lena", "member"), member(JONAS, "Jonas", "owner")],
-  roles: [],
-  emoji: [],
-  welcome: null,
-  directory_join_mode: null,
-  channel_notices: [],
-  forums: true,
-  rules: null,
-};
+const detail = serverDetail(
+  server,
+  [channel(TEXT, "allgemein", "text")],
+  [member(ME, "Lena"), member(JONAS, "Jonas", { role: "owner" })],
+);
 const WORDS =
   "Das ist ein ganz gewöhnlicher Satz in einer Unterhaltung, der eine Zeile füllt und dann weitergeht. ";
 /** Message `n`, oldest first. Older ones are far taller than estimated. */
@@ -197,49 +139,13 @@ const newest = all.slice(50);
 const older = all.slice(0, 50);
 
 function answer(path, method, unread) {
-  if (path === "/api/auth/session")
-    return {
-      user: {
-        ...person(ME, "Lena"),
-        email: "lena@example.test",
-        username: "lena",
-        username_chosen: true,
-        created_at: AT,
-        bio: null,
-        pronouns: null,
-        status_text: null,
-        accent_color: null,
-        banner_color: null,
-        banner_url: null,
-        avatar_decoration: null,
-        locale: "de",
-      },
-      csrf_token: "a".repeat(64),
-      operator: false,
-    };
-  if (path === "/api/servers") return [server];
-  if (path === `/api/servers/${SERVER}`) return detail;
   if (path === "/api/messages/unread") return unread ? [unread] : [];
-  if (
-    path === "/api/dms" ||
-    path === "/api/dms/requests" ||
-    path === "/api/notification-settings" ||
-    path === "/api/category-notification-settings" ||
-    path === "/api/users/me/blocks"
-  )
-    return [];
-  // The DM button counts the requests that wait (GEL-242).
-  if (path === "/api/friends")
-    return { friends: [], incoming: [], outgoing: [] };
-  if (path === "/api/me/themes/v2")
-    return {
-      version: 2,
-      revision: 1,
-      active: "dark",
-      system: { light: "light", dark: "dark" },
-      useServerAccents: true,
-      customThemes: [],
-    };
+  const common = commonAnswer(path, {
+    user: person(ME, "Lena"),
+    server,
+    detail,
+  });
+  if (common) return common;
   if (path.endsWith("/read") || method !== "GET")
     return readRow({
       read_message_id: newest.at(-1).id,
@@ -303,7 +209,7 @@ const { out, files, remove } = await builtApp("chat-scroll");
 let browser;
 const problems = [];
 
-/** The rows of `name` that are visible now: the first whose bottom is in. */
+/** The names of the rows visible now, top to bottom. */
 const visibleNames = (page) =>
   page.evaluate(() => {
     const log = document.querySelector('[role="log"]');
@@ -1058,7 +964,19 @@ try {
       .filter({ hasText: "Nachricht 100." });
     await newest.waitFor();
     await frames(page, 8);
-    await newest.hover();
+    await newest.hover().catch(async (error) => {
+      const list = await page.locator('[role="log"]').evaluate((log) => ({
+        belowView: log.scrollHeight - log.scrollTop - log.clientHeight,
+        height: log.scrollHeight,
+        busy: log.getAttribute("aria-busy"),
+        rows: [...log.querySelectorAll("[data-index]")].length,
+        pills: document.querySelector(".lr-jump-pills")?.textContent ?? null,
+      }));
+      throw new Error(
+        `${label}: the pointer does not reach the newest message, the list: ${JSON.stringify(list)}`,
+        { cause: error },
+      );
+    });
     await newest.getByRole("button", { name: "Weitere Aktionen" }).click();
     await page.getByRole("menuitem", { name: "Text kopieren" }).click();
     const toast = page.locator(".ui-toast");

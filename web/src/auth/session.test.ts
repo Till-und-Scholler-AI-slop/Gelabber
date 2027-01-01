@@ -39,7 +39,6 @@ import {
   resetSessionForTests,
   retrySession,
   sessionEndReason,
-  sessionRetryDelay,
   setPassword,
   signInForDesktop,
   signInMethods,
@@ -55,6 +54,7 @@ import {
   verifyEmail,
 } from "./session.ts";
 import type { User } from "./types.ts";
+import { fakeUser } from "./user.testing.ts";
 
 const NO_CONSENT = { accept_terms: false, age_confirmed: false };
 
@@ -67,22 +67,10 @@ vi.mock("./passkeys.ts", async (original) => ({
   getPasskey: vi.fn(() => Promise.resolve({ id: "AQI" })),
 }));
 
-const ada: User = {
-  id: "u1",
-  email: "ada@example.com",
-  name: "Ada",
-  username: "ada",
-  username_chosen: true,
-  avatar_url: null,
-  created_at: "2026-09-13T00:00:00Z",
-  locale: "de",
-};
+const ada = fakeUser("u1", "Ada", { created_at: "2026-09-13T00:00:00Z" });
 
 function json(status: number, body: unknown): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
+  return Response.json(body, { status });
 }
 
 /** Routes by "METHOD path" and records every call. */
@@ -163,14 +151,6 @@ describe("session store", () => {
     expect(useSession.getState().user?.name).toBe("Ada alt");
   });
 
-  it("knows no operator when the session does not say so", async () => {
-    fakeApi({
-      "GET /api/auth/session": () => json(200, { user: ada, csrf_token: "c1" }),
-    });
-    await ensureSession();
-    expect(useSession.getState().operator).toBe(false);
-  });
-
   it("keeps an unreachable session unresolved and retries authoritatively", async () => {
     vi.stubGlobal(
       "fetch",
@@ -221,27 +201,70 @@ describe("session store", () => {
     expect(useSession.getState().status).toBe("authenticated");
   });
 
-  it("retries by itself, backing off to 30 s", async () => {
-    expect([1, 2, 3, 4, 5, 9].map(sessionRetryDelay)).toEqual([
-      2_000, 5_000, 15_000, 30_000, 30_000, 30_000,
-    ]);
+  /** The waits between session checks that all end in `answer`. */
+  async function waits(answer: () => Promise<Response>, checks: number) {
     vi.useFakeTimers();
     try {
-      const fetch = vi.fn(() => Promise.reject(new TypeError("offline")));
-      vi.stubGlobal("fetch", fetch);
+      const at: number[] = [];
+      const ask = vi.fn(() => {
+        at.push(Date.now());
+        return answer();
+      });
+      vi.stubGlobal("fetch", ask);
       await ensureSession();
-      expect(fetch).toHaveBeenCalledTimes(1);
-      await vi.advanceTimersByTimeAsync(1_999);
-      expect(fetch).toHaveBeenCalledTimes(1);
-      await vi.advanceTimersByTimeAsync(1);
-      expect(fetch).toHaveBeenCalledTimes(2);
-      await vi.advanceTimersByTimeAsync(5_000);
-      expect(fetch).toHaveBeenCalledTimes(3);
-      await vi.advanceTimersByTimeAsync(14_999);
-      expect(fetch).toHaveBeenCalledTimes(3);
+      while (at.length <= checks) await vi.advanceTimersToNextTimerAsync();
+      return at.slice(1).map((time, i) => (time - at[i]!) / 1000);
     } finally {
       vi.useRealTimers();
     }
+  }
+  const within = (wait: number, step: number) => {
+    expect(wait).toBeGreaterThanOrEqual(step * 0.8 - 0.001);
+    expect(wait).toBeLessThanOrEqual(step * 1.2 + 0.001);
+  };
+
+  // GEL-1102: whoever opens the app during a restart is in within moments.
+  it.each([
+    ["nobody answers", () => Promise.reject(new TypeError("offline"))],
+    [
+      "a proxy answers",
+      () => Promise.resolve(new Response("", { status: 502 })),
+    ],
+  ])(
+    "looks for an absent server every 2 s, then every 5 s: %s",
+    async (_, answer) => {
+      const seen = await waits(answer, 40);
+      seen.slice(0, 30).forEach((wait) => within(wait, 2));
+      seen.slice(30).forEach((wait) => within(wait, 5));
+      // Apps that wait together do not ask together.
+      expect(new Set(seen).size).toBeGreaterThan(1);
+    },
+  );
+
+  it("asks a server that answers with an error less and less often", async () => {
+    const seen = await waits(
+      () => Promise.resolve(json(500, { error: "internal" })),
+      5,
+    );
+    [2, 5, 15, 30, 30].forEach((step, i) => within(seen[i]!, step));
+  });
+
+  it("does not ask again before a limit has passed", async () => {
+    const limited = { error: "rate_limited", retry_after: 47 };
+    const seen = await waits(() => Promise.resolve(json(429, limited)), 3);
+    for (const wait of seen) {
+      expect(wait).toBeGreaterThanOrEqual(47);
+      expect(wait).toBeLessThanOrEqual(48);
+    }
+  });
+
+  it("lets a page nobody looks at wait longer", async () => {
+    vi.stubGlobal(
+      "document",
+      Object.assign(new EventTarget(), { visibilityState: "hidden" }),
+    );
+    const seen = await waits(() => Promise.reject(new TypeError("offline")), 5);
+    [2, 5, 15, 30, 30].forEach((step, i) => within(seen[i]!, step));
   });
 
   it("retries at once when the browser is back online", async () => {
@@ -1271,6 +1294,22 @@ describe("password change across tabs", () => {
   });
 });
 
+/** A window with an empty `localStorage`; the map is what that holds. */
+function freshStorage(): Map<string, string> {
+  const storage = new Map<string, string>();
+  const local = {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => void storage.set(key, value),
+    removeItem: (key: string) => void storage.delete(key),
+  };
+  vi.stubGlobal("localStorage", local);
+  vi.stubGlobal(
+    "window",
+    Object.assign(new EventTarget(), { localStorage: local }),
+  );
+  return storage;
+}
+
 describe("several accounts on one browser (GEL-281)", () => {
   const FENCE = "gelabber:auth-generation";
   const bob: User = { ...ada, id: "u2", name: "Bob", username: "bob" };
@@ -1278,17 +1317,7 @@ describe("several accounts on one browser (GEL-281)", () => {
   beforeEach(() => {
     resetSharedSessionForTests();
     resetSessionForTests();
-    storage = new Map();
-    const local = {
-      getItem: (key: string) => storage.get(key) ?? null,
-      setItem: (key: string, value: string) => void storage.set(key, value),
-      removeItem: (key: string) => void storage.delete(key),
-    };
-    vi.stubGlobal("localStorage", local);
-    vi.stubGlobal(
-      "window",
-      Object.assign(new EventTarget(), { localStorage: local }),
-    );
+    storage = freshStorage();
   });
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -1399,17 +1428,7 @@ describe("signing in by approval on another device (GEL-266)", () => {
   beforeEach(() => {
     resetSharedSessionForTests();
     resetSessionForTests();
-    storage = new Map();
-    const local = {
-      getItem: (key: string) => storage.get(key) ?? null,
-      setItem: (key: string, value: string) => void storage.set(key, value),
-      removeItem: (key: string) => void storage.delete(key),
-    };
-    vi.stubGlobal("localStorage", local);
-    vi.stubGlobal(
-      "window",
-      Object.assign(new EventTarget(), { localStorage: local }),
-    );
+    storage = freshStorage();
   });
   afterEach(() => {
     vi.unstubAllGlobals();

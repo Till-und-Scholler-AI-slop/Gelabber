@@ -12,7 +12,7 @@ use crate::task::{Pending, poll};
 use crate::text::{self, Block, Rich};
 use crate::theme::{Theme, space};
 use crate::widgets::field::{field_id, layout_unit};
-use crate::widgets::{Checkbox, Link, external, focus_ring, keyboard_focus, link};
+use crate::widgets::{Checkbox, Link, external, focus_ring, keyboard_focus};
 
 #[derive(Default)]
 pub struct Consent {
@@ -96,11 +96,7 @@ impl Consent {
 /// The published terms and privacy policy, in the interface's language
 /// where the page has one.
 fn pages(app: &AppCtx) -> (Option<String>, Option<String>) {
-    let url = |kind: LegalPageKind| {
-        let pages = app.public_pages.as_ref()?;
-        let (_, page) = pages.legal.iter().find(|(k, _)| *k == kind)?;
-        Some(app.client.http().url(page.path(gelabber_i18n::get())?))
-    };
+    let url = |kind| super::layout::legal_page(app, kind);
     (url(LegalPageKind::Terms), url(LegalPageKind::Privacy))
 }
 
@@ -173,7 +169,7 @@ fn accepted_pages(ui: &mut Ui, terms: Option<&str>, privacy: Option<&str>) -> bo
         rich = match url {
             Some(url) => {
                 links.push((i, piece.text.to_owned(), url.to_owned()));
-                rich.push(piece.text, link_style, theme.c.accent_text)
+                rich.push(piece.text, link_style, theme.c.text)
             }
             None => rich.push(piece.text, text::META, theme.c.muted),
         };
@@ -182,19 +178,11 @@ fn accepted_pages(ui: &mut Ui, terms: Option<&str>, privacy: Option<&str>) -> bo
     let top_left = ui.cursor().min;
     super::layout::show_block(ui, &block);
     for (index, label, url) in links {
-        let Some(rect) = block.section_rect(top_left, index) else {
+        let id = Id::unique(("gelabber-auth-consent", index));
+        let Some(response) = Link::in_text(ui, &block, top_left, index, link_style, id, &label)
+        else {
             continue;
         };
-        link::underline(
-            ui.painter(),
-            link_style,
-            rect.top(),
-            rect.left(),
-            rect.right(),
-            theme.c.accent_text,
-        );
-        let id = Id::unique(("gelabber-auth-consent", index));
-        let response = Link::interact(ui, rect, id, &label);
         external::describe(&response);
         if response.clicked() {
             crate::platform::open_link(ui.ctx(), &url);

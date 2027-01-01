@@ -2,7 +2,6 @@ import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import {
   type KeyboardEvent,
   useCallback,
-  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -15,7 +14,6 @@ import { emoji as catalog } from "../i18n/catalogs/emoji.ts";
 import { useCurrentLocale } from "../i18n/locale.ts";
 import {
   allEmoji,
-  cldr,
   emojiEntries,
   findGlyphs,
   variantsOf,
@@ -53,6 +51,7 @@ import {
   HeartIcon,
   ImageIcon,
   LeafIcon,
+  SearchIcon,
   SmileIcon,
   UsersIcon,
 } from "./Icons.tsx";
@@ -60,6 +59,9 @@ import { useServerEmoji } from "./serverEmojiContext.ts";
 import { Input } from "./ui/Input.tsx";
 import { useMediaQuery } from "./useMediaQuery.ts";
 import "./emojiPicker.css";
+
+/** The narrowest a cell gets. */
+const CELL_WIDTH = 38;
 
 const SERVER = "server";
 const FREQUENT = "frequent";
@@ -131,7 +133,6 @@ export default function EmojiPicker({
   const entries = useMemo(() => inLanguage(names), [names]);
   const tone = useEmojiTone((state) => state.tone);
   const serverEmoji = useServerEmoji();
-  const id = useId();
   const [query, setQuery] = useState("");
   // Taken once when the picker opens: with Shift it stays open, and a
   // section that reordered under the pointer would send the next click to
@@ -199,9 +200,19 @@ export default function EmojiPicker({
   );
   const current = Math.min(active, Math.max(0, cells.length - 1));
 
-  const wide = useMediaQuery("(min-width: 640px)");
-  const medium = useMediaQuery("(min-width: 380px)");
-  const cols = wide ? 8 : medium ? 6 : 5;
+  const [cols, setCols] = useState(8);
+  useLayoutEffect(() => {
+    const grid = scrollRef.current;
+    if (!grid) return;
+    const measure = () => {
+      if (grid.clientWidth > 0)
+        setCols(Math.max(5, Math.floor(grid.clientWidth / CELL_WIDTH)));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(grid);
+    return () => observer.disconnect();
+  }, []);
   const rows = useMemo(
     () =>
       gridRows(
@@ -345,45 +356,48 @@ export default function EmojiPicker({
       tabIndex={-1}
       ref={dialogFocusWhen(touch).ref}
     >
-      <label htmlFor={`${id}-search`}>{t("picker.search")}</label>
-      <div className="lr-emoji-search">
-        <Input
-          id={`${id}-search`}
-          type="search"
-          value={query}
-          ref={searchRef}
-          onChange={(event) => {
-            setQuery(event.target.value);
-            setActive(0);
-          }}
-          onKeyDown={onSearchKey}
-          autoFocus={!touch}
-        />
+      <div className="lr-emoji-head">
+        <label className="lr-emoji-search">
+          <SearchIcon size={16} />
+          <Input
+            bare
+            type="search"
+            aria-label={t("picker.search")}
+            placeholder={t("picker.searchShort")}
+            value={query}
+            ref={searchRef}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setActive(0);
+            }}
+            onKeyDown={onSearchKey}
+            autoFocus={!touch}
+          />
+        </label>
+        <nav className="lr-emoji-groups" aria-label={t("picker.groups")}>
+          {browsed.map((section, index) => {
+            const Icon = ICONS[section.id];
+            return (
+              <button
+                key={section.id}
+                type="button"
+                aria-label={section.title ?? undefined}
+                title={section.title ?? undefined}
+                aria-current={section.id === inView || undefined}
+                onClick={() => openSection(index)}
+              >
+                <Icon size={18} />
+              </button>
+            );
+          })}
+        </nav>
         <EmojiToneButton />
       </div>
-      <nav className="lr-emoji-groups" aria-label={t("picker.groups")}>
-        {browsed.map((section, index) => {
-          const Icon = ICONS[section.id];
-          return (
-            <button
-              key={section.id}
-              type="button"
-              aria-label={section.title ?? undefined}
-              title={section.title ?? undefined}
-              aria-current={section.id === inView || undefined}
-              onClick={() => openSection(index)}
-            >
-              <Icon size={20} />
-            </button>
-          );
-        })}
-      </nav>
-      <p role="status" className="lr-emoji-note">
-        {t("picker.found", {
-          count: sections
-            .filter((section) => section.id !== FREQUENT)
-            .reduce((sum, section) => sum + section.cells.length, 0),
-        })}
+      <p
+        role="status"
+        className={cells.length === 0 ? "lr-emoji-none" : "sr-only"}
+      >
+        {searching ? t("picker.found", { count: cells.length }) : null}
       </p>
       <div
         ref={scrollRef}
@@ -441,14 +455,6 @@ export default function EmojiPicker({
           })}
         </div>
       </div>
-      <a
-        href="/emoji-license.txt"
-        target="_blank"
-        rel="noreferrer"
-        className="lr-emoji-note"
-      >
-        {t("picker.licence", { version, cldr })}
-      </a>
     </div>
   );
 }

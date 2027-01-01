@@ -1,7 +1,7 @@
 //! Polls (GEL-90): what a poll may hold, who votes and how often, how it ends
 //! and what the others read of it.
 
-use crate::common;
+use crate::common::{self, World, history, registered as person, world};
 
 use axum::http::{Method, StatusCode};
 use common::ws::{connect, send, until};
@@ -20,67 +20,6 @@ fn state(pool: PgPool) -> AppState {
 fn without_worker(mut state: AppState) -> AppState {
     state.workers.polls = None;
     state
-}
-
-async fn person(state: &AppState, email: &str, name: &str) -> Client {
-    let mut client = Client::from_state(state.clone());
-    client.bootstrap().await;
-    let res = client.register(email, "test-pass-123", name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
-
-struct World {
-    /// Owns the server.
-    ada: Client,
-    bob: Client,
-    server: String,
-    channel: String,
-}
-
-async fn world(state: &AppState) -> World {
-    let mut ada = person(state, "ada@example.com", "Ada").await;
-    let mut bob = person(state, "bob@example.com", "Bob").await;
-    let made = ada
-        .send(
-            Method::POST,
-            "/api/servers",
-            Some(json!({ "name": "Club" })),
-        )
-        .await;
-    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
-    let server = made.body["id"].as_str().unwrap().to_owned();
-    let channel = made.body["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["kind"] == "text")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    join(&mut ada, &server, &mut bob).await;
-    World {
-        ada,
-        bob,
-        server,
-        channel,
-    }
-}
-
-async fn join(owner: &mut Client, server: &str, guest: &mut Client) {
-    let invite = owner
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    let code = invite.body["code"].as_str().unwrap();
-    let joined = guest
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
 }
 
 async fn open_dm(from: &mut Client, to: &Client) -> String {
@@ -156,19 +95,6 @@ async fn end(client: &mut Client, id: &str) -> Response {
         .await
 }
 
-/// The conversation as `client` reads it, oldest first.
-async fn history(client: &mut Client, channel: &str) -> Vec<Value> {
-    let page = client
-        .send(
-            Method::GET,
-            &format!("/api/channels/{channel}/messages"),
-            None,
-        )
-        .await;
-    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
-    page.body["messages"].as_array().unwrap().clone()
-}
-
 fn counts(message: &Value) -> Vec<i64> {
     message["poll"]["answers"]
         .as_array()
@@ -187,7 +113,7 @@ async fn run_out(pool: &PgPool, id: &str) {
         .unwrap();
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_poll_is_a_message_of_its_own_with_plain_text(pool: PgPool) {
     let state = state(pool);
     let World {
@@ -265,7 +191,7 @@ async fn a_poll_is_a_message_of_its_own_with_plain_text(pool: PgPool) {
     assert_eq!(edited.body["fields"]["poll"], "not_editable");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_single_choice_moves_and_several_add_up(pool: PgPool) {
     let state = state(pool);
     let World {
@@ -321,7 +247,7 @@ async fn a_single_choice_moves_and_several_add_up(pool: PgPool) {
     assert_eq!(end(&mut ada, &plain).await.status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn its_author_or_a_moderator_ends_it_early(pool: PgPool) {
     let state = state(pool);
     let World {
@@ -368,9 +294,9 @@ async fn its_author_or_a_moderator_ends_it_early(pool: PgPool) {
 
     // It is unread for the others, and nobody edits it.
     let unread = bob.send(Method::GET, "/api/messages/unread", None).await;
-    let row = unread.body["channels"]
+    let row = unread
+        .body
         .as_array()
-        .or(unread.body.as_array())
         .unwrap()
         .iter()
         .find(|row| row["channel_id"] == channel.as_str())
@@ -394,7 +320,7 @@ async fn its_author_or_a_moderator_ends_it_early(pool: PgPool) {
     assert_eq!(line["system"]["params"]["winners"], json!([]));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_poll_ends_when_its_time_is_up(pool: PgPool) {
     let state = state(pool.clone());
     let World {
@@ -441,7 +367,7 @@ async fn a_poll_ends_when_its_time_is_up(pool: PgPool) {
     assert_eq!(line["reply"]["deleted"], true);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn voting_takes_the_right_to_react(pool: PgPool) {
     let state = state(pool.clone());
     let World {
@@ -486,7 +412,7 @@ async fn voting_takes_the_right_to_react(pool: PgPool) {
 
 /// Bob, blocked by Ada, must not learn of it (#619): he votes as before, and
 /// only he reads it.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_vote_under_a_block_stays_the_voters(pool: PgPool) {
     let state = state(pool.clone());
     let World {
@@ -539,7 +465,7 @@ async fn a_vote_under_a_block_stays_the_voters(pool: PgPool) {
     assert_eq!(his, both);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_message_request_takes_no_poll(pool: PgPool) {
     let state = state(pool);
     let World {
@@ -558,7 +484,7 @@ async fn a_message_request_takes_no_poll(pool: PgPool) {
 
 /// Each vote reaches everyone as counts; only the voter's sockets hear what
 /// they chose, also one that comes back after somebody else voted.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn results_go_out_live_without_the_voters(pool: PgPool) {
     let (addr, state) = {
         let state = without_worker(common::ws_state(pool));

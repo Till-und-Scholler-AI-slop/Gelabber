@@ -12,69 +12,26 @@ import { serverKeys, useServer } from "../servers/queries.ts";
 import type { Member, ServerDetail, ServerRole } from "../servers/types.ts";
 import { applyVoiceJoin, resetVoiceRoster } from "../voice/roster.ts";
 import { RolesEditor } from "./ServerRoles.tsx";
+import {
+  fakeMember,
+  fakeRole,
+  fakeServerDetail,
+} from "../servers/fixtures.testing.ts";
 
-const created_at = "2026-12-01T00:00:00Z";
-const role = (id: string, name: string, position: number): ServerRole => ({
-  id,
-  server_id: "s1",
-  name,
-  color: "blue",
-  color2: null,
-  icon: null,
-  permissions: [],
-  position,
-  hoist: false,
-  mentionable: false,
-  self_assignable: false,
-  description: null,
-  created_at,
-});
-const member = (user_id: string, role_ids: string[]): Member => ({
-  user_id,
-  name: user_id,
-  username: user_id.toLowerCase(),
-  avatar_url: null,
-  nickname: null,
-  server_avatar_url: null,
-  joined_at: created_at,
-  deactivated: false,
-  bot: false,
-  role: user_id === "lena" ? "owner" : "member",
-  role_ids,
-});
+const role = (id: string, name: string, position: number): ServerRole =>
+  fakeRole(id, name, { position });
+const member = (user_id: string, role_ids: string[]): Member =>
+  fakeMember(user_id, user_id, {
+    role: user_id === "lena" ? "owner" : "member",
+    role_ids,
+  });
 // Max holds Moderation: below Admins, above Stammgäste and Gäste.
-const SERVER: ServerDetail = {
-  default_notify_level: "all",
-  afk_channel_id: null,
-  afk_timeout_s: 900,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
+const SERVER = fakeServerDetail({
   id: "s1",
   name: "Wohnzimmer",
   owner_id: "lena",
-  created_at,
   role: "member",
   permissions: ["manage_server"],
-  member_permissions: [],
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
-  categories: [],
-  channels: [],
   members: [member("lena", []), member("max", ["r-mod"])],
   roles: [
     role("r-admin", "Admins", 0),
@@ -82,13 +39,7 @@ const SERVER: ServerDetail = {
     role("r-reg", "Stammgäste", 2),
     role("r-guest", "Gäste", 3),
   ],
-  emoji: [],
-  welcome: null,
-  directory_join_mode: null,
-  channel_notices: [],
-  forums: true,
-  rules: null,
-};
+});
 
 const orders: unknown[] = [];
 /** Each `PATCH /api/roles/{id}`: the role id and the body. */
@@ -172,11 +123,7 @@ beforeEach(() => {
         holdersOf.set(holders[1]!, after);
         body = { role_id: holders[1], user_ids: after };
       }
-      return Promise.resolve(
-        new Response(JSON.stringify(body), {
-          headers: { "Content-Type": "application/json" },
-        }),
-      );
+      return Promise.resolve(Response.json(body));
     }),
   );
 });
@@ -189,7 +136,7 @@ afterEach(() => {
 });
 
 /** The editor on the cached server, so an optimistic write shows. */
-function Editor({ initial = "r-guest" }: { initial?: string }) {
+function Editor({ initial }: { initial: string }) {
   const { data } = useServer("s1");
   return data ? <RolesEditor server={data} initial={initial} /> : null;
 }
@@ -245,18 +192,7 @@ const names = () =>
   );
 
 it("moves only roles below one's own, sending the whole order", async () => {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
-  });
-  client.setQueryData(
-    serverKeys.detail("max", scopeGeneration(), "s1"),
-    SERVER,
-  );
-  await render(
-    <QueryClientProvider client={client}>
-      <Editor />
-    </QueryClientProvider>,
-  );
+  await renderEditor(SERVER, "r-guest");
 
   // Max may not move Admins or his own Moderation, nor past it.
   await expect
@@ -297,12 +233,12 @@ it("asks before switching off a voice right of people in voice", async () => {
 
   await switchOf("Live gehen").click();
   const dialog = page.getByRole("alertdialog", {
-    name: "„Live gehen“ für „Gäste“ abschalten?",
+    name: "„Live gehen“ für „Gäste“ ausschalten?",
   });
   await expect
     .element(dialog)
     .toHaveAccessibleDescription(
-      "2 Personen im Sprachkanal verlieren das Recht und werden sofort getrennt.",
+      "2 Personen im Sprachkanal werden sofort getrennt.",
     );
   await dialog.getByRole("button", { name: "Abbrechen" }).click();
   await vi.waitFor(() => expect(useConfirm.getState().pending).toBeNull());
@@ -310,7 +246,7 @@ it("asks before switching off a voice right of people in voice", async () => {
 
   // Only the confirmed click writes.
   await switchOf("Live gehen").click();
-  await dialog.getByRole("button", { name: "Abschalten" }).click();
+  await dialog.getByRole("button", { name: "Ausschalten" }).click();
   await expect.element(switchOf("Live gehen")).not.toBeChecked();
   await expect.poll(() => patches).toEqual([["r-guest", { permissions: [] }]]);
 });
@@ -340,9 +276,9 @@ it("asks before switching off Server verwalten on one's own role", async () => {
 
   await switchOf("Server verwalten").click();
   const dialog = page.getByRole("alertdialog", {
-    name: "„Server verwalten“ an deiner eigenen Rolle abschalten?",
+    name: "„Server verwalten“ an deiner eigenen Rolle ausschalten?",
   });
-  await dialog.getByRole("button", { name: "Abschalten" }).click();
+  await dialog.getByRole("button", { name: "Ausschalten" }).click();
   await expect.poll(() => patches).toEqual([["r-guest", { permissions: [] }]]);
 });
 
@@ -369,7 +305,7 @@ it("always asks before switching off Kanäle sehen on Alle Mitglieder", async ()
   await expect
     .element(dialog)
     .toHaveAccessibleDescription(
-      "Mitglieder ohne eine Rolle mit „Kanäle sehen“ sehen dann keinen Kanal mehr, auch neue Mitglieder.",
+      "Mitglieder ohne andere Rolle sehen dann keinen Kanal.",
     );
   await dialog.getByRole("button", { name: "Abbrechen" }).click();
   await vi.waitFor(() => expect(useConfirm.getState().pending).toBeNull());
@@ -423,6 +359,7 @@ it("undoes the last switch and the last colour once", async () => {
     .element(page.getByRole("button", { name: "Rückgängig" }))
     .not.toBeInTheDocument();
 
+  await page.getByRole("tab", { name: "Aussehen" }).click();
   await page.getByRole("radio", { name: "Grün" }).click();
   await page.getByRole("button", { name: "Rückgängig" }).click();
   await expect.element(page.getByRole("radio", { name: "Blau" })).toBeChecked();
@@ -457,29 +394,13 @@ const TEAM: ServerDetail = {
   ],
 };
 
-async function openTeam(user: string, initial: string) {
-  useSession.setState({
-    status: "authenticated",
-    user: { id: user, name: user, email: `${user}@example.test` } as never,
-  });
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
-  });
-  client.setQueryData(serverKeys.detail(user, scopeGeneration(), "s1"), TEAM);
-  await render(
-    <QueryClientProvider client={client}>
-      <Editor initial={initial} />
-    </QueryClientProvider>,
-  );
-}
-
 const holderNames = () =>
   [...document.querySelectorAll(".role-members__name")].map(
     (name) => name.textContent,
   );
 
 it("adds several members in one request and removes one in another", async () => {
-  await openTeam("max", "r-guest");
+  await renderEditor(TEAM, "r-guest");
   await page.getByRole("tab", { name: "Mitglieder (1)" }).click();
   expect(holderNames()).toEqual(["Mira"]);
 
@@ -519,10 +440,10 @@ it("adds several members in one request and removes one in another", async () =>
 });
 
 it("locks a role at or above one's own", async () => {
-  await openTeam("max", "r-admin");
+  await renderEditor(TEAM, "r-admin");
   await page.getByRole("tab", { name: "Mitglieder (1)" }).click();
   await expect
-    .element(page.getByText(/^Diese Rolle steht nicht unter deiner höchsten/))
+    .element(page.getByText("Nur höhere Rollen können sie ändern."))
     .toBeVisible();
   await expect
     .element(page.getByRole("button", { name: "Mitglieder hinzufügen" }))
@@ -533,7 +454,7 @@ it("locks a role at or above one's own", async () => {
 });
 
 it("disables adding a role with a right one lacks, saying so", async () => {
-  await openTeam("max", "r-live");
+  await renderEditor(TEAM, "r-live");
   await page.getByRole("tab", { name: "Mitglieder (0)" }).click();
   await expect
     .element(page.getByRole("button", { name: "Mitglieder hinzufügen" }))
@@ -545,7 +466,7 @@ it("disables adding a role with a right one lacks, saying so", async () => {
 });
 
 it("keeps one's own last Server verwalten", async () => {
-  await openTeam("kai", "r-help");
+  await renderEditor(TEAM, "r-help", "kai");
   await page.getByRole("tab", { name: "Mitglieder (1)" }).click();
   await expect
     .element(page.getByRole("button", { name: "Kai entfernen" }))
@@ -566,8 +487,9 @@ it("keeps one's own last Server verwalten", async () => {
 
 it("lists a role apart in the member list from its switch (GEL-321)", async () => {
   await renderEditor(SERVER, "r-guest");
+  await page.getByRole("tab", { name: "Aussehen" }).click();
   const hoist = page.getByRole("switch", {
-    name: /In der Mitgliederliste getrennt anzeigen/,
+    name: "Getrennt in der Mitgliederliste",
   });
   await expect.element(hoist).not.toBeChecked();
   await hoist.click();
@@ -589,17 +511,11 @@ it("lists a role apart in the member list from its switch (GEL-321)", async () =
 
 it("lets anyone mention a role from its switch (GEL-107)", async () => {
   await renderEditor(SERVER, "r-guest");
+  await page.getByRole("tab", { name: "Aussehen" }).click();
   const mentionable = page.getByRole("switch", {
     name: /Jeder darf diese Rolle erwähnen/,
   });
   await expect.element(mentionable).not.toBeChecked();
-  await expect
-    .element(
-      page.getByText(
-        "Sonst erreicht @Gäste nur, wer „@everyone und @here“ verwenden darf.",
-      ),
-    )
-    .toBeVisible();
   await mentionable.click();
   await expect.element(mentionable).toBeChecked();
   // Undone once, like a colour.
@@ -619,20 +535,21 @@ it("lets anyone mention a role from its switch (GEL-107)", async () => {
 
 it("lets members choose a role without permissions, and then takes none (GEL-163)", async () => {
   await renderEditor(SERVER, "r-guest");
-  const option = switchOf("Mitglieder können diese Rolle selbst wählen");
-  await expect.element(option).not.toBeChecked();
+  const permissions = page.getByRole("tab", { name: "Rechte" });
+  const look = page.getByRole("tab", { name: "Aussehen" });
+  const option = switchOf("Mitglieder können sie selbst wählen");
   await expect.element(switchOf("Server verwalten")).toBeEnabled();
+  await look.click();
+  await expect.element(option).not.toBeChecked();
   await option.click();
   await expect.element(option).toBeChecked();
+  await permissions.click();
   await expect.element(switchOf("Server verwalten")).toBeDisabled();
   await expect
-    .element(
-      page.getByText(
-        "Mitglieder können diese Rolle selbst wählen. Schalte das zuerst aus, um ihr Rechte zu geben.",
-      ),
-    )
+    .element(page.getByText("Selbst wählbare Rollen haben keine Rechte."))
     .toBeVisible();
 
+  await look.click();
   const description = page.getByRole("textbox", { name: "Beschreibung" });
   await description.fill(" Für Spieleabende ");
   await userEvent.keyboard("{Enter}");
@@ -646,8 +563,9 @@ it("lets members choose a role without permissions, and then takes none (GEL-163
 
 it("offers no choice of a role with permissions (GEL-163)", async () => {
   await renderEditor(LIVE, "r-guest");
+  await page.getByRole("tab", { name: "Aussehen" }).click();
   await expect
-    .element(switchOf("Mitglieder können diese Rolle selbst wählen"))
+    .element(switchOf("Mitglieder können sie selbst wählen"))
     .toBeDisabled();
   await expect
     .element(page.getByText("Nur für Rollen ohne Rechte"))
@@ -661,7 +579,10 @@ it("duplicates a role below itself and opens the copy (GEL-323)", async () => {
     .element(page.getByRole("searchbox", { name: "Rollen filtern" }))
     .not.toBeInTheDocument();
 
-  await page.getByRole("button", { name: "Rolle duplizieren" }).click();
+  await page
+    .getByRole("button", { name: "Weitere Aktionen für Stammgäste" })
+    .click();
+  await page.getByRole("menuitem", { name: "Rolle duplizieren" }).click();
 
   await expect
     .element(page.getByRole("heading", { name: "Stammgäste (Kopie)" }))
@@ -682,21 +603,26 @@ it("duplicates a role below itself and opens the copy (GEL-323)", async () => {
 });
 
 it("does not duplicate a role above one's own or with a right one lacks", async () => {
-  await openTeam("max", "r-admin");
-  await expect
-    .element(page.getByRole("button", { name: "Rolle duplizieren" }))
-    .toBeDisabled();
+  const copy = page.getByRole("menuitem", { name: /^Rolle duplizieren/ });
+  await renderEditor(TEAM, "r-admin");
+  await page
+    .getByRole("button", { name: "Weitere Aktionen für Admins" })
+    .click();
+  await expect.element(copy).toBeDisabled();
+  await userEvent.keyboard("{Escape}");
 
   await page.getByRole("button", { name: /^Streamer/ }).click();
-  await expect
-    .element(page.getByRole("button", { name: "Rolle duplizieren" }))
-    .toBeDisabled();
+  await page
+    .getByRole("button", { name: "Weitere Aktionen für Streamer" })
+    .click();
+  await expect.element(copy).toBeDisabled();
   await expect.element(page.getByText(/^Duplizieren geht nicht/)).toBeVisible();
   expect(duplicates).toEqual([]);
 });
 
 it("leaves a role without a colour and its dot (GEL-323)", async () => {
   await renderEditor(SERVER, "r-reg");
+  await page.getByRole("tab", { name: "Aussehen" }).click();
   await page.getByRole("radio", { name: "Keine Farbe" }).click();
   await expect
     .element(page.getByRole("radio", { name: "Keine Farbe" }))
@@ -710,7 +636,8 @@ it("leaves a role without a colour and its dot (GEL-323)", async () => {
 
 it("draws a role in a gradient of two colours and back (GEL-82)", async () => {
   await renderEditor(SERVER, "r-reg");
-  await page.getByRole("radio", { name: "Verlauf" }).click();
+  await page.getByRole("tab", { name: "Aussehen" }).click();
+  await page.getByRole("radio", { name: "Farbverlauf" }).click();
   const second = page.getByRole("radiogroup", { name: "Zweite Farbe" });
   // It starts at the palette's colour after the first, blue.
   await expect
@@ -740,7 +667,7 @@ it("draws a role in a gradient of two colours and back (GEL-82)", async () => {
   // A role without a colour has no gradient to offer.
   await first.getByRole("radio", { name: "Keine Farbe" }).click();
   await expect
-    .element(page.getByRole("radio", { name: "Verlauf" }))
+    .element(page.getByRole("radio", { name: "Farbverlauf" }))
     .not.toBeInTheDocument();
 });
 
@@ -754,10 +681,11 @@ it("clears the gradient with the colour, and undoes both (GEL-82)", async () => 
     },
     "r-reg",
   );
+  await page.getByRole("tab", { name: "Aussehen" }).click();
   await page.getByRole("radio", { name: "Keine Farbe" }).click();
   await page.getByRole("button", { name: "Rückgängig" }).click();
   await expect
-    .element(page.getByRole("radio", { name: "Verlauf" }))
+    .element(page.getByRole("radio", { name: "Farbverlauf" }))
     .toBeChecked();
   await expect
     .poll(() => patches)
@@ -769,6 +697,7 @@ it("clears the gradient with the colour, and undoes both (GEL-82)", async () => 
 
 it("gives a role a standard emoji as its icon and takes it away (GEL-82)", async () => {
   await renderEditor(SERVER, "r-reg");
+  await page.getByRole("tab", { name: "Aussehen" }).click();
   await page.getByRole("button", { name: "Symbol wählen" }).click();
   const picker = page.getByRole("dialog", { name: "Rollensymbol" });
   await picker
@@ -860,19 +789,16 @@ it("asks the owner before switching Administrator on, not before off", async () 
   await expect.element(switchOf("Administrator")).not.toBeChecked();
   expect(patches).toEqual([]);
 
-  // Confirm: the stored flags go along, and the others read as included.
+  // Confirm: the stored flags go along, and the others are gone.
   await switchOf("Administrator").click();
   await dialog.getByRole("button", { name: "Administrator geben" }).click();
   await expect.element(switchOf("Administrator")).toBeChecked();
   await expect
     .poll(() => patches)
     .toEqual([["r-guest", { permissions: ["administrator", "send_files"] }]]);
+  // It has them all: no switches for the others.
   const manage = switchOf("Kanäle verwalten");
-  await expect.element(manage).toBeChecked();
-  await expect.element(manage).toBeDisabled();
-  await expect
-    .element(page.getByText("in „Administrator“ enthalten").first())
-    .toBeVisible();
+  await expect.element(manage).not.toBeInTheDocument();
 
   // Off: no question, and Dateien senden is still the role's own flag.
   await switchOf("Administrator").click();
@@ -885,7 +811,7 @@ it("asks the owner before switching Administrator on, not before off", async () 
   await expect.element(switchOf("Dateien senden")).toBeChecked();
 });
 
-it("keeps Administrator the owner's to switch, and shows what it includes", async () => {
+it("keeps Administrator the owner's to switch", async () => {
   // Max manages the server above Gäste, which already is an administrator role.
   await renderEditor(
     {
@@ -899,7 +825,5 @@ it("keeps Administrator the owner's to switch, and shows what it includes", asyn
   await expect.element(switchOf("Administrator")).toBeChecked();
   await expect.element(switchOf("Administrator")).toBeDisabled();
   await expect.element(page.getByText("Nur der Inhaber")).toBeVisible();
-  await expect.element(switchOf("Dateien senden")).toBeChecked();
-  await expect.element(switchOf("Dateien senden")).toBeDisabled();
   expect(patches).toEqual([]);
 });

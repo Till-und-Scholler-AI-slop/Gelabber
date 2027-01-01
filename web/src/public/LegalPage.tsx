@@ -21,12 +21,6 @@ import {
   type LegalPageId,
 } from "./urls.ts";
 
-const PAGE_KEYS = {
-  imprint: KEY.imprint,
-  privacy: KEY.privacy,
-  terms: KEY.terms,
-} as const;
-
 /** The top bar: the brand, this page in the other language, and sign-in.
  * The feedback pages (FeedbackPage.tsx) share it. */
 export function LegalTop({
@@ -66,7 +60,7 @@ export function LegalNav({
     <nav className="legal-nav" aria-label={text("legal.navLabel")}>
       <ul>
         {LEGAL_PAGES.map((item) => (
-          <If key={item} when={PAGE_KEYS[item]}>
+          <If key={item} when={KEY[item]}>
             <li>
               <a
                 href={legalUrl(locale, item)}

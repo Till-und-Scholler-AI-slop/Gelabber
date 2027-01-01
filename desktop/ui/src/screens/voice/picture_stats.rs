@@ -1,6 +1,6 @@
 //! "Technische Angaben": resolution,
-//! frame rate, codec and bitrate on every large picture, switched on in a
-//! picture's menu for all of them on this device, and what the own Live
+//! frame rate, codec and bitrate on every large picture, switched on in the
+//! settings of this device, and what the own Live
 //! sends, in the Live menu. The figures are the call's
 //! ([`Call::watch_pictures`]), read once a second while one of them shows.
 
@@ -36,7 +36,7 @@ fn line_text(p: &Picture) -> String {
     let mut parts = frame_parts(p);
     parts.extend(p.codec.clone());
     parts.extend(p.bitrate_bps.map(|b| diagnostics::format_bps(Some(b))));
-    parts.join(" · ")
+    parts.join(", ")
 }
 
 fn watch_figures(ui: &Ui, call: &Call, key: VideoKey) -> Option<Picture> {
@@ -83,14 +83,14 @@ impl Line {
     }
 }
 
-/// "Sendet 1280×720 · 30 fps": what the own Live really
+/// "Sendet 1280×720, 30 fps": what the own Live really
 /// sends, as measured, or why there is nothing to name.
 pub fn sending(ui: &mut Ui, call: &Call, key: VideoKey, watchers: usize, width: f32) {
     let measured = watch_figures(ui, call, key);
     let rate = measured.as_ref().and_then(|p| p.bitrate_bps);
     let sent = measured
         .filter(|_| rate.is_some_and(|rate| rate > 0.0))
-        .map(|p| frame_parts(&p).join(" · "))
+        .map(|p| frame_parts(&p).join(", "))
         .filter(|sent| !sent.is_empty());
     let words = match (sent, watchers) {
         (Some(sent), 0) => texts::live_sending_to_nobody(&sent),
@@ -102,12 +102,4 @@ pub fn sending(ui: &mut Ui, call: &Call, key: VideoKey, watchers: usize, width: 
     let muted = Theme::of(ui.ctx()).c.muted;
     let (id, role) = ("gelabber-live-sending", egui::Role::Label);
     controls::read_paragraph(ui, id, role, &words, controls::HINT, muted, width);
-}
-
-pub fn switch(ui: &mut Ui, width: f32, indent: f32) {
-    let on = prefs::get(ui.ctx()).picture_stats;
-    let (label, hint) = (texts::stats_label(), texts::stats_hint());
-    if super::call_bar::switch_entry(ui, label, Some(hint), on, width, indent) {
-        prefs::update(ui.ctx(), |p| p.picture_stats = !on);
-    }
 }

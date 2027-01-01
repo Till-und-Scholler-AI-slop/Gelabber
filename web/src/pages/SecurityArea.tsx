@@ -1,10 +1,8 @@
-// Einstellungen → Sicherheit: the section "Anmeldung" with the password,
-// one row per sign-in provider (#518), the passkeys (GEL-262) and the
-// authenticator app (GEL-258), "Angemeldete Geräte" with one row
-// per signed-in device, signing in a new one (GEL-266) and signing out all
-// the others (GEL-139), and
-// "Kontodaten" with the data export, deactivating the account (GEL-287) and
-// deleting it (#519).
+// Settings › Anmeldung & Sicherheit: the address (GEL-273), the password,
+// one row per sign-in provider (#518), the passkeys (GEL-262), the
+// authenticator app (GEL-258) and the way to the devices (DevicesArea.tsx);
+// then the account's data (today's uploads, the export); and last leaving:
+// deactivating the account (GEL-287) and deleting it (#519).
 
 import {
   useMutation,
@@ -13,12 +11,12 @@ import {
 } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import {
+  Fragment,
   useEffect,
   useId,
   useRef,
   useState,
   type FormEvent,
-  type ReactNode,
 } from "react";
 
 import {
@@ -32,7 +30,7 @@ import {
 import { EmailRow } from "../account/EmailRow.tsx";
 import { ExportRow } from "../account/ExportRow.tsx";
 import { OwnedServersDialog } from "../account/OwnedServers.tsx";
-import { UploadQuotaSection } from "../account/uploadQuota.tsx";
+import { UploadQuotaRow } from "../account/uploadQuota.tsx";
 import { ApiError, type AccountEnd } from "../api/client.ts";
 import {
   apiErrorMessage,
@@ -41,16 +39,7 @@ import {
   oidcErrorMessage,
   validatePassword,
 } from "../auth/rules.ts";
-import {
-  deviceLabel,
-  failsInDialog,
-  sessionLine,
-  sessionsKey,
-  signOutDevices,
-  signOutHere,
-  useSessions,
-  type DeviceSession,
-} from "../auth/devices.ts";
+import { sessionsKey, useSessions } from "../auth/devices.ts";
 import {
   changePassword,
   disconnectProvider,
@@ -78,25 +67,22 @@ import {
   withPassword,
   withoutFeedback,
   type SignInFeedback,
-  reopensSignOut,
-  signOutReturn,
 } from "../auth/signInMethods.ts";
 import type { AuthProvider, SignInMethods } from "../auth/types.ts";
 import { useFormErrors } from "../auth/useFormErrors.ts";
 import { StepUpCodeField } from "../auth/StepUpCodeField.tsx";
 import { useStepUpCode } from "../auth/useStepUpCode.ts";
 import { ActionRow } from "../components/ActionRow.tsx";
+import { PageRow, SettingsGroup } from "../components/SettingsRows.tsx";
 import { confirmAction } from "../components/confirm.ts";
 import { Field } from "../components/Field.tsx";
 import { FormError } from "../components/FormError.tsx";
 import { LoadError } from "../components/LoadError.tsx";
-import { focusRowAfterRemoval } from "../components/rowFocus.ts";
-import { GhostButton, Modal } from "../components/Modal.tsx";
+import { Modal } from "../components/Modal.tsx";
 import { SubmitButton } from "../components/SubmitButton.tsx";
-import { Button } from "../components/ui/Button.tsx";
-import { Badge } from "../components/ui/Badge.tsx";
+import { Button, GhostButton } from "../components/ui/Button.tsx";
 import { PasswordField } from "../components/ui/PasswordField.tsx";
-import { RadioCard } from "../components/ui/RadioCard.tsx";
+import { ChoiceRow } from "../components/ui/ChoiceRow.tsx";
 import { SkeletonRows } from "../components/ui/Skeleton.tsx";
 import { useTooltip } from "../components/ui/Tooltip.tsx";
 import {
@@ -110,57 +96,71 @@ import { auth } from "../i18n/catalogs/auth.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { settings } from "../i18n/catalogs/settings.ts";
 import { useServers } from "../servers/queries.ts";
-import { useSettingsSection } from "./settingsSection.ts";
-import { SignInDeviceRow } from "./ApproveDevice.tsx";
 import { PasskeyRows } from "./Passkeys.tsx";
 import { TwoFactorRow } from "./TwoFactor.tsx";
 import "./settings.css";
 
-/** Settings area "Sicherheit". */
+/** Settings › Anmeldung & Sicherheit. */
 export function SecurityArea() {
   const user = useSession((state) => state.user);
   if (!user) return null;
-  return <AccountSecurity key={user.id} userId={user.id} email={user.email} />;
-}
-
-/** The address (GEL-273), the sign-in methods (#518) and the signed-in devices (#519). */
-function AccountSecurity({ userId, email }: { userId: string; email: string }) {
+  const { id, email } = user;
   return (
-    <>
-      <EmailRow userId={userId} email={email} />
-      <SignInSection userId={userId} />
-      <DevicesSection userId={userId} />
-      <UploadQuotaSection userId={userId} />
-      <AccountDataSection userId={userId} />
-    </>
+    <Fragment key={id}>
+      <SignInSection userId={id} email={email} />
+      <DataSection userId={id} />
+      <LeaveSection userId={id} />
+    </Fragment>
   );
 }
 
-/** The section "Anmeldung", with the rows once the methods are known. */
-export function SignInSection({ userId }: { userId: string }) {
+/** The ways to sign in, with the address first (GEL-273), and the way to
+ * the devices. */
+export function SignInSection({
+  userId,
+  email,
+}: {
+  userId: string;
+  email: string;
+}) {
   const t = useT(settings);
+  const ta = useT(account);
   const query = useSignInMethods(userId);
   const feedback = useSignInFeedback();
+  // "Neu" on a device is worth a look.
+  const unknown = useSessions(userId).data?.some(
+    (session) => session.new && !session.current,
+  );
   return (
-    <section
-      className="settings-group settings-action-section"
-      aria-labelledby="sign-in-heading"
-    >
-      <h3 id="sign-in-heading" className="settings-group-title">
-        {t("security.signIn.title")}
-      </h3>
-      {query.data ? (
-        <SignInRows userId={userId} methods={query.data} feedback={feedback} />
-      ) : query.isError ? (
-        <LoadError
-          message={t("security.signIn.loadFailed")}
-          pending={query.isFetching}
-          onRetry={() => void query.refetch()}
-        />
-      ) : (
-        <SkeletonRows count={2} />
-      )}
-    </section>
+    <SettingsGroup title={t("security.signIn.title")}>
+      <ul>
+        <EmailRow userId={userId} email={email} />
+        {query.data ? (
+          <SignInRows
+            userId={userId}
+            methods={query.data}
+            feedback={feedback}
+          />
+        ) : (
+          <li>
+            {query.isError ? (
+              <LoadError
+                message={t("security.signIn.loadFailed")}
+                pending={query.isFetching}
+                onRetry={() => void query.refetch()}
+              />
+            ) : (
+              <SkeletonRows count={3} />
+            )}
+          </li>
+        )}
+      </ul>
+      <PageRow
+        area="devices"
+        label={t("area.devices.label")}
+        dot={unknown && ta("devices.new")}
+      />
+    </SettingsGroup>
   );
 }
 
@@ -208,7 +208,7 @@ export function SignInRows({
   const t = useT(settings);
   const errorRows = feedback.oidcError ? oidcErrorRows(methods) : [];
   return (
-    <ul className="settings-action-list">
+    <>
       <PasswordRow
         userId={userId}
         methods={methods}
@@ -247,7 +247,7 @@ export function SignInRows({
         methods={methods}
         reopen={feedback.setUpAuthenticator === true}
       />
-    </ul>
+    </>
   );
 }
 
@@ -279,16 +279,11 @@ function PasswordRow({
         queryKey: signInMethodsKey(userId),
       });
   };
-  const hint = methods.password
-    ? t("security.signIn.password.hint")
-    : provider
-      ? t("security.signIn.password.none", { provider: provider.name })
-      : t("security.signIn.password.unset");
   return (
     <ActionRow
-      section="password"
+      setting="password"
       title={t("security.signIn.password")}
-      hint={hint}
+      hint={methods.password ? null : t("security.signIn.password.unset")}
       status={status}
       action={(describedBy) => (
         <Button
@@ -696,7 +691,6 @@ function ProviderRow({
         provider.connected
           ? t("security.signIn.provider.connected", {
               email: provider.connected.email,
-              date: formatDate(provider.connected.since),
             })
           : t("security.signIn.provider.notConnected")
       }
@@ -799,7 +793,7 @@ export function ConnectProviderDialog({
     >
       <form ref={form} onSubmit={onSubmit} noValidate className="settings-form">
         <p id={leadId} className="settings-hint">
-          {t("security.signIn.connect.lead", params)}
+          {t("security.signIn.connect.lead")}
         </p>
         <PasswordField
           id="link_current_password"
@@ -827,464 +821,6 @@ export function ConnectProviderDialog({
   );
 }
 
-/**
- * The section "Angemeldete Geräte": a hint for a device nobody knows, one
- * row per session in the API's order, then "Alle anderen Geräte abmelden"
- * once the list has another device (GEL-139).
- */
-export function DevicesSection({ userId }: { userId: string }) {
-  const t = useT(account);
-  const query = useSessions(userId);
-  const search = useSearch({ strict: false });
-  // Back from "Mit … bestätigen": that sign-out dialog is open again. The
-  // sign-in section's feedback hook takes `sign_out` out of the address,
-  // so it is read once here, before the list has loaded.
-  const [reopen] = useState(() => reopensSignOut(search));
-  const list = useRef<HTMLUListElement>(null);
-  const heading = useSettingsSection<HTMLHeadingElement>("devices");
-  // The row being signed out, whose button focus leaves with it.
-  const leaving = useRef<{ id: string; index: number } | null>(null);
-  useEffect(() => {
-    const gone = leaving.current;
-    if (!gone || !query.data || !list.current) return;
-    if (query.data.some((session) => session.id === gone.id)) return;
-    leaving.current = null;
-    focusRowAfterRemoval(list.current, gone.index);
-  }, [query.data]);
-  const others = query.data?.some((session) => !session.current) ?? false;
-  return (
-    <section
-      className="settings-group settings-action-section"
-      aria-labelledby={heading.id}
-    >
-      <h3 {...heading} className="settings-group-title">
-        {t("devices.title")}
-      </h3>
-      <p className="settings-hint">{t("devices.unknownHint")}</p>
-      <ul ref={list} className="settings-action-list">
-        {query.data ? (
-          query.data.map((session, index) => (
-            <DeviceRow
-              key={session.id}
-              userId={userId}
-              session={session}
-              reopen={reopen === session.id}
-              onSignOut={() => {
-                leaving.current = { id: session.id, index };
-              }}
-            />
-          ))
-        ) : (
-          <li className="settings-action-list__state">
-            {query.isError ? (
-              <LoadError
-                message={t("devices.loadFailed")}
-                pending={query.isFetching}
-                onRetry={() => void query.refetch()}
-              />
-            ) : (
-              <SkeletonRows count={3} />
-            )}
-          </li>
-        )}
-        <SignInDeviceRow userId={userId} />
-        {others ? (
-          <OtherDevicesRow userId={userId} reopen={reopen === "others"} />
-        ) : null}
-      </ul>
-    </section>
-  );
-}
-
-function DeviceRow({
-  userId,
-  session,
-  reopen,
-  onSignOut,
-}: {
-  userId: string;
-  session: DeviceSession;
-  reopen: boolean;
-  onSignOut: () => void;
-}) {
-  if (session.current) return <ThisDeviceRow session={session} />;
-  return (
-    <OtherDeviceRow
-      userId={userId}
-      session={session}
-      reopen={reopen}
-      onSignOut={onSignOut}
-    />
-  );
-}
-
-/** This device's row: "Abmelden" signs out here, as the user panel does. */
-function ThisDeviceRow({ session }: { session: DeviceSession }) {
-  const t = useT(account);
-  const navigate = useNavigate();
-  const { status, show } = useInlineStatus();
-
-  const signOut = useMutation({
-    mutationFn: signOutHere,
-    onSuccess: (result) => {
-      if (result === "signedOutHere") void navigate({ to: "/login" });
-    },
-    onError: (error) => {
-      const message = failureMessage(error);
-      if (message) show({ tone: "error", message });
-    },
-  });
-
-  return (
-    <ActionRow
-      title={deviceLabel(session)}
-      badge={
-        <>
-          <Badge tone="accent">{t("devices.current")}</Badge>
-          <NewDeviceBadge session={session} />
-        </>
-      }
-      hint={sessionLine(session)}
-      status={status}
-      action={(describedBy) => (
-        <Button
-          size="sm"
-          aria-describedby={describedBy}
-          onClick={() => {
-            show(null);
-            signOut.mutate();
-          }}
-        >
-          {t("devices.signOut")}
-        </Button>
-      )}
-    />
-  );
-}
-
-/** "Neu": the sign-in the owner was mailed about (GEL-254). */
-function NewDeviceBadge({ session }: { session: DeviceSession }) {
-  const t = useT(account);
-  return session.new ? <Badge tone="accent">{t("devices.new")}</Badge> : null;
-}
-
-/** Another device: "Abmelden" asks for the password first. */
-export function OtherDeviceRow({
-  userId,
-  session,
-  reopen = false,
-  onSignOut = () => {},
-  initialFailed = false,
-}: {
-  userId: string;
-  session: DeviceSession;
-  /** Opens with the dialog, back from "Mit … bestätigen". */
-  reopen?: boolean;
-  onSignOut?: () => void;
-  /** Opens with the failure line and "Erneut versuchen" (for tests). */
-  initialFailed?: boolean;
-}) {
-  const t = useT(account);
-  const label = deviceLabel(session);
-  return (
-    <SignOutRow
-      userId={userId}
-      target={session}
-      title={label}
-      badge={<NewDeviceBadge session={session} />}
-      hint={sessionLine(session)}
-      buttonLabel={t("devices.signOut")}
-      dialogTitle={t("devices.one.title", { device: label })}
-      failedMessage={t("devices.one.failed")}
-      onSignOut={onSignOut}
-      reopen={reopen}
-      initialFailed={initialFailed}
-    />
-  );
-}
-
-/** "Alle anderen Geräte abmelden", as the last row of the devices. This
- * device stays signed in. */
-export function OtherDevicesRow({
-  userId,
-  reopen = false,
-  initialFailed = false,
-}: {
-  userId: string;
-  /** Opens with the dialog, back from "Mit … bestätigen". */
-  reopen?: boolean;
-  /** Opens with the failure line and "Erneut versuchen" (for tests). */
-  initialFailed?: boolean;
-}) {
-  const t = useT(account);
-  return (
-    <SignOutRow
-      userId={userId}
-      target="others"
-      title={t("devices.others")}
-      hint={t("devices.others.hint")}
-      buttonLabel={t("devices.others")}
-      buttonVariant="danger-outline"
-      dialogTitle={t("devices.others")}
-      failedMessage={t("devices.others.failed")}
-      onSignOut={() => {}}
-      reopen={reopen}
-      initialFailed={initialFailed}
-    />
-  );
-}
-
-/**
- * A row whose button signs out other devices after the password dialog.
- * A wrong password or a needed fresh sign-in stays in the dialog. Any other
- * failure closes it and says on the row that the devices are still signed
- * in, and the button becomes "Erneut versuchen", which sends the same
- * confirmation again; the person stays on the page.
- */
-function SignOutRow({
-  userId,
-  target,
-  title,
-  badge,
-  hint,
-  buttonLabel,
-  buttonVariant,
-  dialogTitle,
-  failedMessage,
-  onSignOut,
-  reopen,
-  initialFailed,
-}: {
-  userId: string;
-  target: SignOutTarget;
-  title: string;
-  badge?: ReactNode;
-  hint: string;
-  buttonLabel: string;
-  buttonVariant?: "danger-outline";
-  dialogTitle: string;
-  failedMessage: string;
-  onSignOut: () => void;
-  reopen: boolean;
-  initialFailed: boolean;
-}) {
-  const t = useT(account);
-  const tc = useT(common);
-  const queryClient = useQueryClient();
-  const [open, setOpen] = useState(reopen);
-  const [failed, setFailed] = useState(initialFailed);
-  // The confirmation the failed request sent, for "Erneut versuchen".
-  const kept = useRef("");
-
-  const retry = useMutation({
-    mutationFn: () => signOutDevices(target, kept.current, userId, queryClient),
-    onSuccess: () => {
-      kept.current = "";
-      setFailed(false);
-    },
-    onError: (error) => {
-      // The password no longer holds (or a fresh sign-in is due): ask again.
-      if (failsInDialog(error)) {
-        kept.current = "";
-        setFailed(false);
-        setOpen(true);
-      }
-    },
-  });
-
-  return (
-    <ActionRow
-      title={title}
-      badge={badge}
-      hint={hint}
-      status={failed ? { tone: "error", message: failedMessage } : null}
-      action={(describedBy) => (
-        <Button
-          size="sm"
-          variant={buttonVariant}
-          aria-describedby={describedBy}
-          pending={retry.isPending}
-          pendingLabel={t("devices.signingOut")}
-          onClick={() => {
-            if (failed) {
-              onSignOut();
-              retry.mutate();
-            } else setOpen(true);
-          }}
-        >
-          {failed ? tc("tryAgain") : buttonLabel}
-        </Button>
-      )}
-    >
-      <SignOutDialog
-        userId={userId}
-        target={target}
-        title={dialogTitle}
-        lead={target === "others" ? t("devices.others.hint") : null}
-        submitLabel={buttonLabel}
-        open={open}
-        onClose={() => setOpen(false)}
-        onSending={onSignOut}
-        onFailed={(confirmation) => {
-          kept.current = confirmation;
-          setFailed(true);
-        }}
-      />
-    </ActionRow>
-  );
-}
-
-/** What a sign-out from the device list ends: one other device, or all. */
-type SignOutTarget = Pick<DeviceSession, "id"> | "others";
-
-/**
- * Confirms signing out other devices: the current password, or for an
- * account without one nothing to type, but the API may first want a fresh
- * sign-in through the provider ("Mit … bestätigen").
- */
-export function SignOutDialog({
-  userId,
-  target,
-  title,
-  lead,
-  submitLabel,
-  open,
-  onClose,
-  onSending = () => {},
-  onFailed,
-  initialReauth = false,
-}: {
-  userId: string;
-  target: SignOutTarget;
-  title: string;
-  lead: string | null;
-  submitLabel: string;
-  open: boolean;
-  onClose: () => void;
-  onSending?: () => void;
-  /** The request failed for another reason than the confirmation; the
-   * dialog has closed. */
-  onFailed: (confirmation: string) => void;
-  /** Opens on the "confirm it is you" step (for tests and previews). */
-  initialReauth?: boolean;
-}) {
-  const t = useT(account);
-  const ts = useT(settings);
-  const tc = useT(common);
-  const ta = useT(auth);
-  const queryClient = useQueryClient();
-  const methods = useSignInMethods(userId).data;
-  // Until the methods are known, ask for the password as before sign-in.
-  const hasPassword = methods?.password ?? true;
-  const provider = methods ? signInProvider(methods) : null;
-  const form = useRef<HTMLFormElement>(null);
-  const [password, setPassword] = useState("");
-  const [reauth, setReauth] = useState(initialReauth);
-  const { errors, clear, clearField, setFields, fromError } =
-    useFormErrors(form);
-
-  const reset = () => {
-    setPassword("");
-    setReauth(false);
-    clear();
-  };
-  const close = () => {
-    reset();
-    onClose();
-  };
-
-  const signOut = useMutation({
-    mutationFn: (confirmation: string) =>
-      signOutDevices(target, confirmation, userId, queryClient),
-    onSuccess: close,
-    onError: (error, confirmation) => {
-      if (needsReauth(error)) {
-        clear();
-        setReauth(true);
-        return;
-      }
-      if (failsInDialog(error)) {
-        fromError(error);
-        return;
-      }
-      if (error instanceof DOMException && error.name === "AbortError") return;
-      close();
-      onFailed(confirmation);
-    },
-  });
-
-  const confirm = useMutation({
-    mutationFn: (id: string) =>
-      startOidc(id, { purpose: "sign_in", redirect: signOutReturn(target) }),
-    onError: fromError,
-  });
-
-  const onSubmit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (signOut.isPending) return;
-    if (hasPassword && password.length === 0) {
-      setFields({
-        current_password: fieldMessage("current_password", "required"),
-      });
-      return;
-    }
-    onSending();
-    signOut.mutate(hasPassword ? password : "");
-  };
-
-  return (
-    <Modal open={open} onClose={close} title={title} dirty={password !== ""}>
-      <form ref={form} onSubmit={onSubmit} noValidate className="settings-form">
-        {lead ? <p className="settings-hint">{lead}</p> : null}
-        {hasPassword ? (
-          <PasswordField
-            id="sign_out_current_password"
-            label={ts("security.currentPassword")}
-            autoComplete="current-password"
-            value={password}
-            onChange={(event) => {
-              setPassword(event.target.value);
-              clearField("current_password");
-            }}
-            error={errors.fields.current_password}
-            hint={t("devices.confirm.password")}
-          />
-        ) : null}
-        {reauth ? (
-          <div role="alert" className="settings-row-note">
-            <p>{errorMessage("reauth_required")}</p>
-            {provider ? (
-              <Button
-                size="sm"
-                className="settings-signin-reauth"
-                pending={confirm.isPending}
-                pendingLabel={ta("oidc.redirecting", {
-                  provider: provider.name,
-                })}
-                onClick={() => confirm.mutate(provider.id)}
-              >
-                {ts("security.signIn.reauth", { provider: provider.name })}
-              </Button>
-            ) : null}
-          </div>
-        ) : null}
-        <FormError message={errors.form} reference={errors.reference} />
-        <div className="settings-dialog-actions">
-          <GhostButton onClick={close}>{tc("cancel")}</GhostButton>
-          <Button
-            type="submit"
-            variant="danger"
-            pending={signOut.isPending}
-            pendingLabel={t("devices.signingOut")}
-          >
-            {submitLabel}
-          </Button>
-        </div>
-      </form>
-    </Modal>
-  );
-}
-
 /** A row's error line for a failed request; nothing for an abort. */
 function failureMessage(error: unknown): string | null {
   if (error instanceof ApiError) return apiErrorMessage(error);
@@ -1292,51 +828,53 @@ function failureMessage(error: unknown): string | null {
   return errorMessage("internal");
 }
 
-/** The section "Kontodaten": the data export, deactivating the account and
- * deleting it. */
-export function AccountDataSection({ userId }: { userId: string }) {
-  const t = useT(account);
+/** What there is of the account: today's uploads and the data export. */
+export function DataSection({ userId }: { userId: string }) {
+  const t = useT(settings);
   return (
-    <section
-      className="settings-group settings-action-section"
-      aria-labelledby="account-data-heading"
-    >
-      <h3 id="account-data-heading" className="settings-group-title">
-        {t("data.title")}
-      </h3>
-      <ul className="settings-action-list">
+    <SettingsGroup title={t("security.data")}>
+      <ul>
+        <UploadQuotaRow userId={userId} />
         <ExportRow userId={userId} />
+      </ul>
+    </SettingsGroup>
+  );
+}
+
+/** Deactivating the account and deleting it, at the end. */
+export function LeaveSection({ userId }: { userId: string }) {
+  const t = useT(settings);
+  return (
+    <SettingsGroup title={t("security.leave")}>
+      <ul>
         <LeaveAccountRow userId={userId} end="deactivated" />
         <LeaveAccountRow userId={userId} end="deleted" />
       </ul>
-    </section>
+    </SettingsGroup>
   );
 }
 
 /**
  * What tells deactivating the account until the next sign-in (GEL-287)
- * apart from deleting it for good (#519): the texts, how loud the row's
- * button is, and where "Mit … bestätigen" comes back to. Confirming, the
+ * apart from deleting it for good (#519): the texts, and where "Mit … bestätigen" comes back to. Confirming, the
  * servers in the way and leaving for the sign-in page are the same.
  */
 const LEAVE = {
   deactivated: {
-    section: undefined,
+    setting: "deactivate",
     texts: "deactivate",
     submit: "deactivate.submit",
     pending: "deactivate.deactivating",
     exportHint: null,
-    row: "secondary",
     returnTo: DEACTIVATE_ACCOUNT_RETURN,
     reopens: reopensDeactivation,
   },
   deleted: {
-    section: "delete-account",
+    setting: "delete-account",
     texts: "delete",
-    submit: "delete.title",
+    submit: "delete.submit",
     pending: "delete.deleting",
     exportHint: "delete.confirm.exportHint",
-    row: "danger-outline",
     returnTo: DELETE_ACCOUNT_RETURN,
     reopens: reopensDeletion,
   },
@@ -1355,14 +893,13 @@ function LeaveAccountRow({ userId, end }: { userId: string; end: AccountEnd }) {
   const [confirmFirst, setConfirmFirst] = useState(false);
   return (
     <ActionRow
-      section={leave.section}
+      setting={leave.setting}
       title={t(`${leave.texts}.title`)}
       hint={t(`${leave.texts}.hint`)}
       status={null}
       action={(describedBy) => (
         <Button
           size="sm"
-          variant={leave.row}
           aria-describedby={describedBy}
           onClick={() => {
             // Only an account without a password confirms with a sign-in.
@@ -1373,7 +910,7 @@ function LeaveAccountRow({ userId, end }: { userId: string; end: AccountEnd }) {
             setOpen(true);
           }}
         >
-          {t(`${leave.texts}.title`)}
+          {t(leave.submit)}
         </Button>
       )}
     >
@@ -1597,13 +1134,13 @@ function ConfirmLeaveDialog({
               <legend className="ui-label mb-2">
                 {t("delete.messages.legend")}
               </legend>
-              <RadioCard
+              <ChoiceRow
                 name="delete-messages"
                 label={t("delete.messages.keep")}
                 checked={keepMessages}
                 onChange={() => setKeepMessages(true)}
               />
-              <RadioCard
+              <ChoiceRow
                 name="delete-messages"
                 label={t("delete.messages.delete")}
                 checked={!keepMessages}

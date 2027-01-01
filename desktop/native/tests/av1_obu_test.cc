@@ -7,6 +7,7 @@
 // host's C++ compiler. By hand, in desktop/native:
 //   c++ -std=c++20 -O2 -I src -o av1_obu_test tests/av1_obu_test.cc && ./av1_obu_test
 #include "av1_obu.h"
+#include "expect.h"
 
 #include <cstdio>
 #include <string>
@@ -16,16 +17,6 @@ namespace av1 = gelabber::av1;
 
 namespace
 {
-	int failures = 0;
-
-	void Expect(bool holds, const std::string& what)
-	{
-		if (holds)
-			return;
-		++failures;
-		std::printf("FAILED: %s\n", what.c_str());
-	}
-
 	using Bytes = std::vector<uint8_t>;
 
 	Bytes Join(std::initializer_list<Bytes> parts)

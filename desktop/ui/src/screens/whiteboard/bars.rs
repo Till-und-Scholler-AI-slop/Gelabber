@@ -1,6 +1,5 @@
-//! The floating bars at the bottom of the whiteboard: the tools with colour
-//! and stroke, and the zoom (web/src/whiteboard/Tools.tsx, ui-whiteboard
-//! §2).
+//! The floating bars at the bottom of the whiteboard: the tools, over the
+//! one in the hand the colours and strokes it draws with, and the zoom.
 
 use egui::{
     Color32, Id, Key, Pos2, Rect, Response, Role, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
@@ -25,9 +24,9 @@ const TOOLS: [(Tool, Key, Icon); 6] = [
 /// `.whiteboard-bars`: 12 from the board's edges, 8 between two bars.
 const EDGE: f32 = 12.0;
 const GAP: f32 = 8.0;
-/// Up to here the zoom goes over the tools, and those show only what the
-/// tool in the hand has a use for.
-const STACKED: f32 = 960.0;
+/// Lower than this the board has no room for the zoom's bar: the wheel, the
+/// trackpad, + and - zoom there.
+const ZOOM_MIN: f32 = 240.0;
 /// `.whiteboard-bar`: a 1px border and 5 around buttons of 32.
 const PAD: f32 = 6.0;
 const BUTTON: f32 = 32.0;
@@ -80,25 +79,35 @@ pub fn show(
     rights: &Rights,
     page: &mut Page,
 ) {
-    let held = rights.held.as_deref();
-    let tools = tools(ui, client, theme, area, held, page);
+    let (tools, in_hand) = tools(ui, client, theme, area, rights, page);
     let mut top = tools.top();
-    if page.scene.full && held.is_none() {
+    // The zoom stands beside the tools where both fit, else over them.
+    let width = zoom_width();
+    let beside = area.right() - EDGE - width - GAP >= tools.right();
+    let zoom = (area.height() >= ZOOM_MIN).then(|| {
+        let bottom = if beside {
+            area.bottom() - EDGE
+        } else {
+            top - GAP
+        };
+        zoom(ui, theme, area, bottom, page)
+    });
+    if let Some(zoom) = zoom.filter(|_| !beside) {
+        top = zoom.top();
+    }
+    page.covered = area.bottom() - top;
+    if page.scene.full && !page.scene.partial && !rights.held {
         top = notice(ui, theme, area, top - GAP).top();
     }
-    let bottom = if area.width() > STACKED {
-        area.bottom() - EDGE
-    } else {
-        top - GAP
-    };
-    let zoom = zoom(ui, theme, area, bottom, page);
+    if let Some(tool) = in_hand {
+        top = top.min(drawn_with(ui, theme, area, tool, top - GAP, page).top());
+    }
     // Toasts and the floating Live stay over the bars.
     let bars = Rect::from_min_max(
-        pos2(area.left() + EDGE, top.min(zoom.top())),
+        pos2(area.left() + EDGE, top),
         pos2(area.right() - EDGE, tools.bottom()),
     );
     crate::toasts::set_anchor(ui.ctx(), bars);
-    page.covered = bars.height();
 }
 
 /// Where each button of `groups` goes in rows at most `max` wide, each row
@@ -159,30 +168,20 @@ fn tools(
     client: &Client,
     theme: &Theme,
     area: Rect,
-    held: Option<&str>,
+    rights: &Rights,
     page: &mut Page,
-) -> Rect {
+) -> (Rect, Option<Rect>) {
     let max = (area.width() - 2.0 * (EDGE + PAD)).max(BUTTON);
-    let now = page.tool_now(held.is_some());
-    let all = area.width() > STACKED;
-    let colors = if all || now.draws() {
-        &BoardColor::ALL[..]
-    } else {
-        &[]
-    };
-    let sizes = if all || now.strokes() {
-        &BoardSize::ALL[..]
-    } else {
-        &[]
-    };
-    let tools = if held.is_some() { &TOOLS[..1] } else { &TOOLS };
-    let reason = held.map(|held| {
+    let now = page.tool_now(rights.held);
+    let mut in_hand = None;
+    let tools = if rights.held { &TOOLS[..1] } else { &TOOLS };
+    let reason = rights.reason.as_deref().map(|reason| {
         let room = (max - BUTTON - GROUP_GAP - 8.0).max(80.0);
-        Block::wrapped(ui, held, text::UI, theme.c.muted, room)
+        Block::wrapped(ui, reason, text::UI, theme.c.muted, room)
     });
-    let (places, mut size) = match &reason {
-        Some(_) => flow(&[1], max),
-        None => flow(&[TOOLS.len(), colors.len(), sizes.len(), 1], max),
+    let (places, mut size) = match rights.held {
+        true => flow(&[1], max),
+        false => flow(&[TOOLS.len(), 2], max),
     };
     if let Some(reason) = &reason {
         size.x += GROUP_GAP + reason.width() + 8.0;
@@ -210,6 +209,9 @@ fn tools(
             .disabled(off)
             .at(next());
         let button = ui.add(button);
+        if now == *tool && now.draws() {
+            in_hand = Some(button.rect);
+        }
         button.widget_info(|| egui::WidgetInfo::selected(Role::Button, !off, now == *tool, name));
         if *tool == Tool::Note && page.focus == Some(Focus::NoteTool) {
             page.focus = None;
@@ -231,14 +233,70 @@ fn tools(
         reason.paint(ui.painter(), at);
         let id = Id::unique("gelabber-whiteboard-reason");
         let line = ui.interact(Rect::from_min_size(at, reason.size()), id, Sense::hover());
-        announce(&line, Role::Label, held.unwrap_or_default());
-        return rect;
+        announce(
+            &line,
+            Role::Label,
+            rights.reason.as_deref().unwrap_or_default(),
+        );
     }
-    for &color in colors {
+    if rights.held {
+        return (rect, None);
+    }
+    let steps = [
+        (texts::undo(), undo_keys(ui), page.history.can_undo()),
+        (texts::redo(), redo_keys(ui), page.history.can_redo()),
+    ];
+    for (i, (name, keys, there)) in steps.into_iter().enumerate() {
+        let title = format!("{name} ({keys})");
+        let button = IconButton::new(Icon::Undo, name)
+            .title(&title)
+            .icon_size(18.0)
+            .disabled(!there)
+            .at(next());
+        let button = if i == 1 { button.mirrored() } else { button };
+        if ui.add(button).clicked() {
+            if i == 1 {
+                page.redo(client);
+            } else {
+                page.undo(client);
+            }
+        }
+    }
+    (rect, in_hand)
+}
+
+/// What the `tool` in the hand draws with, over its button: the colours, and
+/// the strokes of what has one.
+fn drawn_with(
+    ui: &mut Ui,
+    theme: &Theme,
+    area: Rect,
+    tool: Rect,
+    bottom: f32,
+    page: &mut Page,
+) -> Rect {
+    let max = (area.width() - 2.0 * (EDGE + PAD)).max(BUTTON);
+    let sizes = if page.tool.strokes() {
+        &BoardSize::ALL[..]
+    } else {
+        &[]
+    };
+    let (places, size) = flow(&[BoardColor::ALL.len(), sizes.len()], max);
+    let size = size + Vec2::splat(2.0 * PAD);
+    let left = (tool.center().x - size.x / 2.0)
+        .min(area.right() - EDGE - size.x)
+        .max(area.left() + EDGE);
+    let min = pos2(left.round(), bottom - size.y);
+    let rect = Rect::from_min_size(min, size);
+    frame(ui, theme, rect, texts::colors());
+    let origin = min.to_vec2() + Vec2::splat(PAD);
+    let mut places = places.into_iter().map(|place| place.translate(origin));
+    let mut next = || places.next().unwrap_or(Rect::NOTHING);
+    for color in BoardColor::ALL {
         let ink = shapes::color(theme, color);
         let on = page.color == color;
         let name = (texts::colors(), color_name(color));
-        let swatch = choice(ui, theme, next(), name, on, false, |ui, at| {
+        let swatch = choice(ui, theme, next(), name, on, |ui, at| {
             ui.painter().circle(at, 9.0, ink, Stroke::NONE);
             let ring = Stroke::new(1.0, theme.c.border);
             ui.painter().circle_stroke(at, 8.5, ring);
@@ -248,15 +306,10 @@ fn tools(
         }
     }
     for &size in sizes {
-        let disabled = !now.strokes();
         let on = page.size == size;
-        let ink = match (disabled, on) {
-            (_, true) => theme.c.text,
-            (true, false) => theme.c.subtle,
-            (false, false) => theme.c.muted,
-        };
+        let ink = if on { theme.c.text } else { theme.c.muted };
         let name = (texts::sizes(), size_name(size));
-        let stroke = choice(ui, theme, next(), name, on, disabled, |ui, at| {
+        let stroke = choice(ui, theme, next(), name, on, |ui, at| {
             let line = Rect::from_center_size(at, vec2(18.0, size.stroke()));
             ui.painter()
                 .rect_filled(line, corner(theme.radius.full), ink);
@@ -265,22 +318,18 @@ fn tools(
             page.size = size;
         }
     }
-    let undo = texts::undo();
-    let title = format!("{undo} ({})", undo_keys(ui));
-    let button = IconButton::new(Icon::Undo, undo)
-        .title(&title)
-        .icon_size(18.0)
-        .disabled(page.history.is_empty())
-        .at(next());
-    if ui.add(button).clicked() {
-        page.undo(client);
-    }
     rect
 }
 
 fn undo_keys(ui: &Ui) -> String {
     let keys = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, Key::Z);
     ui.ctx().format_shortcut(&keys)
+}
+
+fn redo_keys(ui: &Ui) -> String {
+    let keys = egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
+    ui.ctx()
+        .format_shortcut(&egui::KeyboardShortcut::new(keys, Key::Z))
 }
 
 /// A colour or a stroke to choose (`.whiteboard-swatch`,
@@ -291,19 +340,13 @@ fn choice(
     rect: Rect,
     (group, name): (&str, &str),
     on: bool,
-    disabled: bool,
     paint: impl FnOnce(&Ui, Pos2),
 ) -> Response {
-    let sense = if disabled {
-        Sense::hover()
-    } else {
-        Sense::click()
-    };
     let label = format!("{group}: {name}");
     let id = Id::unique(("gelabber-whiteboard-choice", &label));
-    let response = ui.interact(rect, id, sense).on_hover_text(name);
-    response.widget_info(|| egui::WidgetInfo::selected(Role::Button, !disabled, on, &label));
-    let fill = if on || !disabled && response.hovered() {
+    let response = ui.interact(rect, id, Sense::click()).on_hover_text(name);
+    response.widget_info(|| egui::WidgetInfo::selected(Role::Button, true, on, &label));
+    let fill = if on || response.hovered() {
         theme.c.hover
     } else {
         Color32::TRANSPARENT
@@ -325,7 +368,7 @@ fn choice(
     if response.has_focus() && keyboard_focus(ui.ctx()) {
         focus_ring(ui.painter(), rect, theme.radius.sm, theme);
     }
-    if !disabled && response.hovered() {
+    if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     response
@@ -350,9 +393,12 @@ fn notice(ui: &Ui, theme: &Theme, area: Rect, bottom: f32) -> Rect {
     rect
 }
 
+fn zoom_width() -> f32 {
+    3.0 * (BUTTON + BUTTON_GAP) + PERCENT + 2.0 * PAD
+}
+
 fn zoom(ui: &mut Ui, theme: &Theme, area: Rect, bottom: f32, page: &mut Page) -> Rect {
-    let inner = 3.0 * (BUTTON + BUTTON_GAP) + PERCENT;
-    let size = vec2(inner + 2.0 * PAD, BUTTON + 2.0 * PAD);
+    let size = vec2(zoom_width(), BUTTON + 2.0 * PAD);
     let min = pos2(area.right() - EDGE - size.x, bottom - size.y);
     let rect = Rect::from_min_size(min, size);
     let Some(view) = page.view else { return rect };
@@ -407,7 +453,7 @@ mod tests {
 
     #[test]
     fn the_tools_wrap_where_they_have_no_room() {
-        let groups = [6, 7, 3, 1];
+        let groups = [7, 3, 6, 1];
         let (wide, size) = flow(&groups, 800.0);
         assert_eq!((wide.len(), size.y), (17, 32.0));
         for max in [32.0, 150.0, 240.0, 460.0] {

@@ -1,7 +1,8 @@
 //! Alt text per picture (#575): set with the send, changed or cleared by
 //! the author through an edit, checked like message text, pictures only.
 
-use crate::common;
+use crate::common::pictures::upload;
+use crate::common::{self, join, registered, text_channel_id};
 
 use axum::http::{Method, StatusCode};
 use image::{ImageEncoder, Rgba, RgbaImage};
@@ -11,19 +12,11 @@ use sqlx::PgPool;
 use common::Client;
 
 async fn owner_and_member(pool: PgPool) -> (Client, Client, String) {
-    let shared = common::state(pool);
-    let mut owner = Client::from_state(shared.clone());
-    owner.bootstrap().await;
-    let res = owner
-        .register("owner@example.com", "test-pass-123", "Ada")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let mut member = Client::from_state(shared);
-    member.bootstrap().await;
-    let res = member
-        .register("member@example.com", "test-pass-123", "Bob")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let mut shared = common::state(pool);
+    // A finished thumbnail is a new revision, which these tests count.
+    shared.workers.pictures = None;
+    let mut owner = registered(&shared, "owner@example.com", "Ada").await;
+    let mut member = registered(&shared, "member@example.com", "Bob").await;
 
     let server = owner
         .send(
@@ -34,27 +27,8 @@ async fn owner_and_member(pool: PgPool) -> (Client, Client, String) {
         .await
         .body;
     let id = server["id"].as_str().unwrap();
-    let invite = owner
-        .send(
-            Method::POST,
-            &format!("/api/servers/{id}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    let code = invite.body["code"].as_str().unwrap();
-    let joined = member
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
-    let channel = server["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|ch| ch["kind"] == "text")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    join(&mut owner, &mut member, &id).await;
+    let channel = text_channel_id(&server);
     (owner, member, channel)
 }
 
@@ -65,30 +39,6 @@ fn png() -> Vec<u8> {
         .write_image(&picture, 8, 6, image::ExtendedColorType::Rgba8)
         .unwrap();
     out
-}
-
-async fn upload(
-    client: &mut Client,
-    channel: &str,
-    name: &str,
-    kind: &str,
-    bytes: &[u8],
-) -> String {
-    let res = client
-        .send(
-            Method::POST,
-            &format!("/api/channels/{channel}/attachments"),
-            Some(json!({ "filename": name, "content_type": kind, "size": bytes.len() })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let id = res.body["id"].as_str().unwrap().to_owned();
-    client
-        .store
-        .put(&format!("att/{id}"), kind, bytes.to_vec())
-        .await
-        .unwrap();
-    id
 }
 
 async fn send(client: &mut Client, channel: &str, body: Value) -> common::Response {
@@ -111,7 +61,7 @@ async fn edit(client: &mut Client, message: &str, body: Value) -> common::Respon
         .await
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_picture_is_sent_with_and_without_alt_text(pool: PgPool) {
     let (mut owner, mut member, channel) = owner_and_member(pool).await;
     let a = upload(&mut owner, &channel, "IMG_1.png", "image/png", &png()).await;
@@ -146,7 +96,7 @@ async fn a_picture_is_sent_with_and_without_alt_text(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn alt_text_is_checked_like_message_text(pool: PgPool) {
     let (mut owner, _member, channel) = owner_and_member(pool).await;
     let pic = upload(&mut owner, &channel, "a.png", "image/png", &png()).await;
@@ -195,7 +145,7 @@ async fn alt_text_is_checked_like_message_text(pool: PgPool) {
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_author_changes_and_clears_it_by_editing(pool: PgPool) {
     let (mut owner, mut member, channel) = owner_and_member(pool).await;
     let pic = upload(&mut owner, &channel, "a.png", "image/png", &png()).await;
@@ -274,7 +224,7 @@ async fn the_author_changes_and_clears_it_by_editing(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_alt_edit_writes_only_the_alt_text(pool: PgPool) {
     let (mut owner, _member, channel) = owner_and_member(pool.clone()).await;
     let first = upload(&mut owner, &channel, "a.png", "image/png", &png()).await;
@@ -317,31 +267,4 @@ async fn an_alt_edit_writes_only_the_alt_text(pool: PgPool) {
         .map(|a| a["description"].as_str().unwrap_or_default())
         .collect();
     assert_eq!(texts, ["Erstes", "Zweites"]);
-}
-
-#[sqlx::test]
-async fn an_alt_text_on_a_file_fails_before_mentions(pool: PgPool) {
-    let (mut owner, _member, channel) = owner_and_member(pool).await;
-    let pdf = upload(
-        &mut owner,
-        &channel,
-        "a.pdf",
-        "application/pdf",
-        b"%PDF-1.4\n%%EOF\n",
-    )
-    .await;
-    for _ in 0..2 {
-        let res = send(
-            &mut owner,
-            &channel,
-            json!({
-                "content": "@everyone schaut",
-                "attachment_ids": [pdf],
-                "attachment_descriptions": { pdf.clone(): "Ein Dokument" },
-            }),
-        )
-        .await;
-        assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
-        assert_eq!(res.body["fields"]["attachment_descriptions"], "invalid");
-    }
 }

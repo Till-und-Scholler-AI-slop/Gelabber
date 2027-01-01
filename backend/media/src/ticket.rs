@@ -3,20 +3,6 @@
 //! `gelabber-shared` so a renamed field cannot fail closed in silence.
 
 use gelabber_shared::ticket;
-pub use gelabber_shared::ticket::{ALPHABET, CODE_LEN, REDIS_PREFIX, TicketClaim};
-
-pub fn redis_key(code: &str) -> String {
-    ticket::redis_key(code)
-}
-
-pub fn is_valid(raw: &str) -> bool {
-    ticket::is_valid(raw)
-}
-
-pub fn decode(raw: &str) -> Result<TicketClaim, serde_json::Error> {
-    ticket::decode(raw)
-}
-
 pub use gelabber_shared::ticket::AuthorizedTicketClaim;
 use std::time::Duration;
 
@@ -63,10 +49,10 @@ fn deadline_error() -> redis::RedisError {
 /// Consumption and authority validation run in one Redis operation. Invalid
 /// envelopes are consumed as well; Redis failure never grants a peer.
 pub async fn consume(
-    redis: &impl crate::redis_connection::ConnectionSource,
+    redis: &crate::redis_connection::CachedRedis,
     code: &str,
 ) -> Result<Option<AuthorizedTicketClaim>, redis::RedisError> {
-    if !is_valid(code) {
+    if !ticket::is_valid(code) {
         return Ok(None);
     }
     tokio::time::timeout(Duration::from_millis(500), async {
@@ -74,7 +60,7 @@ pub async fn consume(
         let raw: Option<String> = redis::cmd("EVAL")
             .arg(CONSUME)
             .arg(1)
-            .arg(redis_key(code))
+            .arg(ticket::redis_key(code))
             .arg(ticket::MEMBER_AUTHORITY_PREFIX)
             .arg(ticket::CHANNEL_AUTHORITY_PREFIX)
             .arg(ticket::SESSION_AUTHORITY_PREFIX)
@@ -92,7 +78,7 @@ pub async fn consume(
 /// Only the API renews the short session lease. Media refreshes demand after
 /// atomic validation and never deletes another tab's demand on leave.
 pub async fn validate_authority(
-    redis: &impl crate::redis_connection::ConnectionSource,
+    redis: &crate::redis_connection::CachedRedis,
     claim: &AuthorizedTicketClaim,
 ) -> Result<bool, redis::RedisError> {
     if !claim.well_formed() {

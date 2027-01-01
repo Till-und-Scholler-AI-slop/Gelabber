@@ -15,7 +15,7 @@ import { readPlace, serverKeys } from "../servers/queries.ts";
 import type { Channel, ServerDetail, ServerEmoji } from "../servers/types.ts";
 import { playMessageSound } from "../voice/callSounds.ts";
 import { isDoNotDisturb } from "../presence/mode.ts";
-import { useMediaSettings } from "../voice/settings.ts";
+import { announces, useMediaSettings } from "../voice/settings.ts";
 import { useVoice } from "../voice/session.ts";
 import { useInstallation } from "../pwa/install.ts";
 import { getGateway } from "../ws/client.ts";
@@ -367,7 +367,8 @@ export type MessageNoticeDeps = {
   /** Local clock, for pacing. */
   now: () => number;
   serverNow: () => number;
-  device: () => MessageDevice;
+  /** For a direct message, or one on a server. */
+  device: (dm: boolean) => MessageDevice;
   /** pwa/notifiers.ts `announcedElsewhere`. */
   elsewhere: (channelId: string) => "viewed" | "native" | null;
   toast: (toast: Omit<MessageToast, "id" | "count" | "at">) => void;
@@ -375,8 +376,8 @@ export type MessageNoticeDeps = {
     notification: MessageNotification,
     onClick: () => void,
   ) => Promise<"worker" | "page" | "viewed" | "none">;
-  /** callSounds.ts `playMessageSound`; `messageSound` is its switch. */
-  sound: () => void;
+  /** callSounds.ts `playMessageSound`; `soundKinds` are its switches. */
+  sound: (kind: "dm" | "server") => void;
   /** Plays the cue unless another window of the account just did
    * (pwa/notifications.ts `oneCue`). */
   turn: (play: () => void) => void;
@@ -396,8 +397,7 @@ export type MessageNoticeDeps = {
 export type NamedPost = {
   forumId: string;
   title: string;
-  /** Absent from a v0.32 server (remove in v0.34). */
-  personal?: boolean | undefined;
+  personal: boolean;
 };
 
 export type MessageNoticeMemory = {
@@ -433,10 +433,11 @@ export function createMessageNotices(
   // device is set) and never into a deafened call. And once for all
   // windows of the account: one in front and one in the background may
   // both want the cue of one message (`turn`).
-  const cue = () => {
-    const device = deps.device();
+  const cue = (dm: boolean) => {
+    const device = deps.device(dm);
     if (device.mobile || device.deafened || !deps.holds()) return;
-    if (memory.sound.take("", deps.now())) deps.turn(deps.sound);
+    if (memory.sound.take("", deps.now()))
+      deps.turn(() => deps.sound(dm ? "dm" : "server"));
   };
   return (event, named) => {
     if (!deps.holds() || !event.c) return;
@@ -451,7 +452,7 @@ export function createMessageNotices(
     if (!announced) return;
     const { message } = announced;
     if (!memory.first(event.c, announced.key)) return;
-    const device = deps.device();
+    const device = deps.device(dm);
     const own = message.author.id === userId;
     // Someone blocked raises nothing, not even a mention (#565).
     if (!own && blocksAuthor(client, userId, generation, message.author.id))
@@ -484,8 +485,7 @@ export function createMessageNotices(
     // leaves out whom the message answers, but says that it is personal.
     const mentioned =
       !own &&
-      ((named !== undefined &&
-        (named.personal ?? message.mentions.includes(userId))) ||
+      (named?.personal ||
         countsAsMention(
           message,
           userId,
@@ -542,7 +542,7 @@ export function createMessageNotices(
       announcedElsewhere: elsewhere !== null,
     });
     if (!decision.toast && !decision.desktop && !sound) return;
-    if (sound) cue();
+    if (sound) cue(dm);
     if (!decision.toast && !decision.desktop) return;
     // Two servers may each have an #allgemein: the popup and the
     // notification say which one, in the same order (GEL-201, GEL-514).
@@ -653,7 +653,7 @@ export function createMessageNotices(
         // A phone's notification sounds as the device is set. On a
         // desktop it is silent; this window showed it, so it plays the
         // cue.
-        if (shown === "worker" || shown === "page") cue();
+        if (shown === "worker" || shown === "page") cue(dm);
       });
   };
 }
@@ -717,13 +717,13 @@ export function useMessageToastsBridge(): void {
         holds: () => stampHolds(stamp),
         now: Date.now,
         serverNow,
-        device: () => {
+        device: (dm) => {
           const settings = useMediaSettings.getState();
           return {
             toasts: settings.messageToasts,
             voiceChatPreview: settings.voiceChatPreview,
             voiceChatPage: useVoiceChatState.getState().page,
-            desktop: settings.desktopNotify,
+            desktop: announces(dm ? "dm" : "server"),
             openConversationSound: settings.openConversationSound,
             hidden: typeof document !== "undefined" && document.hidden,
             focused: typeof document === "undefined" || document.hasFocus(),

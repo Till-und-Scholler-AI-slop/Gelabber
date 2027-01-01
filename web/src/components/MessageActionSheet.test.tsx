@@ -6,9 +6,11 @@ import { MessageActionItems } from "./MessageActionSheet.tsx";
 
 const noop = () => {};
 const labels = (html: string) =>
-  [...html.matchAll(/role="menuitem"[^>]*>(?:<svg.*?<\/svg>)?([^<]+)</g)].map(
-    (match) => match[1],
-  );
+  [
+    ...html.matchAll(
+      /role="menuitem"[^>]*>(?:<svg.*?<\/svg>)?<span class="shell-menu-label"[^>]*>([^<]+)</g,
+    ),
+  ].map((match) => match[1]);
 
 describe("message action sheet", () => {
   it("offers quick reactions, then reply, edit, copy and delete last", () => {
@@ -37,7 +39,7 @@ describe("message action sheet", () => {
     expect(html).toContain('title="Löschen (Umschalt: ohne Nachfrage)"');
   });
 
-  it("puts Nachricht melden after the link, before delete", () => {
+  it("puts Nachricht melden after copying, before delete", () => {
     const html = renderToStaticMarkup(
       <MessageActionItems
         actions={{ copy: noop, report: noop, remove: noop }}
@@ -49,21 +51,23 @@ describe("message action sheet", () => {
       "Nachricht melden",
       "Löschen",
     ]);
-    expect(html.indexOf("<hr")).toBeLessThan(html.indexOf("Nachricht melden"));
+    expect(html.indexOf("Nachricht melden")).toBeLessThan(html.indexOf("<hr"));
   });
 
-  it("puts An Moderation melden before Nachricht melden (GEL-136)", () => {
+  it("keeps what is wanted less often behind Mehr, above delete", () => {
     const html = renderToStaticMarkup(
       <MessageActionItems
-        actions={{ copy: noop, flag: noop, report: noop }}
+        actions={{
+          copy: noop,
+          copyLink: noop,
+          markUnread: noop,
+          report: noop,
+          remove: noop,
+        }}
         onDone={noop}
       />,
     );
-    expect(labels(html)).toEqual([
-      "Text kopieren",
-      "An Moderation melden",
-      "Nachricht melden",
-    ]);
+    expect(labels(html)).toEqual(["Text kopieren", "Mehr", "Löschen"]);
   });
 
   it("leaves out what the viewer may not do", () => {
@@ -75,7 +79,7 @@ describe("message action sheet", () => {
     expect(html).not.toContain("<hr");
   });
 
-  it("offers Reaktionen ansehen before copying where someone reacted (GEL-100)", () => {
+  it("offers Reaktionen ansehen where someone reacted (GEL-100)", () => {
     const html = renderToStaticMarkup(
       <MessageActionItems
         actions={{ reply: noop, viewReactions: noop, copy: noop }}
@@ -84,8 +88,8 @@ describe("message action sheet", () => {
     );
     expect(labels(html)).toEqual([
       "Antworten",
-      "Reaktionen ansehen",
       "Text kopieren",
+      "Reaktionen ansehen",
     ]);
   });
 
@@ -133,9 +137,9 @@ describe("message action sheet", () => {
   it("puts a held picture's entries before those of the link it stands for", () => {
     const html = sheet({ held: true, link, image: picture });
     expect(html.indexOf("Bild speichern")).toBeLessThan(
-      html.indexOf("Teilen…"),
+      html.indexOf("Teilen …"),
     );
-    expect(html.indexOf("Teilen…")).toBeLessThan(html.indexOf(link));
+    expect(html.indexOf("Teilen …")).toBeLessThan(html.indexOf(link));
     expect(html.indexOf(link)).toBeLessThan(html.indexOf("Link öffnen"));
   });
 
@@ -150,6 +154,6 @@ describe("message action sheet", () => {
     expect(html.indexOf("Mit 👍 reagieren")).toBeLessThan(
       html.indexOf("Bild speichern"),
     );
-    expect(html).not.toContain("Teilen…");
+    expect(html).not.toContain("Teilen …");
   });
 });

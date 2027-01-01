@@ -180,7 +180,7 @@ without notifications; the settings page then shows the browser texts.
   pages of `links::IN_APP` that `Route::parse` reads, as for links in
   messages): on the current instance at once; for another host the app
   asks "Zu <host> wechseln?" and then checks `https://<host>` like an address
-  entered in the setup ("Instanz wechseln …"), with the way back. Other links
+  entered in the setup ("Adresse wechseln …"), with the way back. Other links
   change nothing and say "Diesen Link kann Gelabber nicht öffnen." A link
   only opens a page: an invite still waits for "Beitreten". A start by a link
   reads no `--server`, since the link is someone else's text.
@@ -249,25 +249,23 @@ replaces it) is read. A release becomes the latest only once
 desktop-release.yml has attached the apps (desktop/README.md, "Updates").
 A failed check says so at the end of the status line and claims no latest
 version.
-A newer version shows the notice of the Tauri app's `BANNER`
-(`desktop/parity/reference/update-banner.js`: same texts, in the theme's
-colours, top centre below the 52px header; while the update is at work its
-buttons are dimmed and a thin bar shows the download); what it offers
-depends on the install:
+The Windows setup loads a newer version without a word while `autoCheck`
+holds; then a row over the account says "Neu starten für x.y.z", as does the
+first entry of the account's menu. What there is depends on the install:
 
-| Install | Detected by | Notice |
+| Install | Detected by | At the account |
 |---|---|---|
-| Windows setup | `uninstall.exe` next to the binary, and a `windows-x86_64` entry | "Gelabber x.y.z ist da. Zum Installieren startet die App neu." with "Update installieren" and "Später" |
-| pacman package | binary under `/opt/gelabber` (PKGBUILD) | "Gelabber x.y.z ist da. Updates kommen über pacman (Paket gelabber-desktop)." with "Später" |
-| anything else (tarball) | | "Gelabber x.y.z ist da." with "Update herunterladen" (that version's release page) and "Später" |
+| Windows setup | `uninstall.exe` next to the binary, and a `windows-x86_64` entry | "Neu starten für x.y.z", once it is loaded |
+| pacman package | binary under `/opt/gelabber` (PKGBUILD) | nothing; Settings › App says that pacman updates it |
+| anything else (tarball) | | "Version x.y.z laden", that version's release page |
 
-"Update installieren" downloads the installer the manifest names (no time limit as
-a whole, 30 s to connect, 60 s per read), shows "Update wird geladen … N %",
-and keeps it only when `verify` passes: minisign by `desktop/packaging/updater.pub`
+The app downloads the installer the manifest names (no time limit as
+a whole, 30 s to connect, 60 s per read) and keeps it only when `verify` passes: minisign by `desktop/packaging/updater.pub`
 (or `GELABBER_UPDATER_PUBKEY` at build time), the trusted comment naming the
-announced version (`requireSignedVersion`). A failure stands in the notice
+announced version (`requireSignedVersion`). A failure stands in Settings › App
 as a sentence (refused, too large, signature, not stored), with the status
-or error behind Details in Settings › App, and the buttons work again. Then the window closes and, after
+or error behind Details; the next check tries again. "Neu starten" closes
+the window and, after
 `run_native` returned (state written, single instance released), `main.rs`
 starts the setup with ShellExecuteW as the updater plugin does:
 `/P /UPDATE /R /ARGS <the app's arguments> /D=<its folder>`, so it installs
@@ -276,17 +274,15 @@ AppUserModelID and starts the new version with the same arguments.
 
 A call does not hold the update (GEL-290; the Tauri app's call lock is
 gone): the restart keeps the call intent, and the new version joins the
-call again. "Später" hides the notice for the version until the next start; the update stays in reach: a dot on the
-avatar and "Update installieren (x.y.z)" or "Update herunterladen (x.y.z)"
-in the user menu, above "Instanz wechseln …" (not for pacman's update).
+call again.
 
 Settings › App holds the switch for the automatic check, "Nach Updates
 suchen" and the state ("Installiert: x. Verfügbar: y."), for every install,
 with what the update found offers ("Update installieren" in the Windows
-setup, "Update herunterladen", or pacman's line). The setup screen shows the state
-and "Update installieren" only where the app installs itself; installing
+setup, "Update herunterladen", or pacman's line). The setup screen shows them
+only where the app installs itself, and only once an update is ready or a
+connection failed, which an old app may be the reason for; installing
 from there needs no server (the download runs on a thread of its own).
-There the card shows the install, so the notice does not.
 
 ## Call intent (GEL-290)
 
@@ -326,9 +322,9 @@ saver, neither) against fakes on a private
 wrong key, wrong or missing version, tampered file), the manifest, the
 update check and the installer download against a local
 HTTP server, the setup's command line, the notice's texts and buttons,
-and a pass of `Platform` without a desktop. The parity scenes
-`update-notice` and `update-downloading` compare the notice with the
-Tauri app's BANNER, kept in `desktop/parity/reference/` (shots.mjs answers
+and a pass of `Platform` without a desktop. The parity scene
+`update-notice` sets the row over the account beside the Tauri app's
+BANNER, kept in `desktop/parity/reference/` (shots.mjs answers
 `update_state` from the scene). `GELABBER_TEST_SERVER=http://127.0.0.1:5180 cargo test -p
 gelabber-ui signed_in_after_a_restart -- --ignored` signs in against the
 seeded stack, restarts the client from the stored cookie and signs out.

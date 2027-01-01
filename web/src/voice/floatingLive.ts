@@ -10,6 +10,7 @@
 
 import { create } from "zustand";
 
+import { readStored, writeStored } from "../lib/storage.ts";
 import type { VoiceState } from "./voiceStore.ts";
 
 export type FloatCorner =
@@ -22,9 +23,17 @@ export const FLOAT_CORNERS: readonly FloatCorner[] = [
   "bottom-right",
 ];
 
-/** Small: a third of the window up to 360px; large: up to 640px. Either is
- * capped by the room the view has. */
-export type FloatSize = "small" | "large";
+/** How wide the viewer may drag the view; the room it has caps it too. */
+export const FLOAT_WIDTH = { min: 240, max: 640 } as const;
+
+/** The corner one step from `corner` in the direction of an arrow key. */
+export function cornerTowards(corner: FloatCorner, key: string): FloatCorner {
+  const [vertical, horizontal] = corner.split("-") as [
+    "top" | "bottom",
+    "left" | "right",
+  ];
+  return `${key === "ArrowUp" ? "top" : key === "ArrowDown" ? "bottom" : vertical}-${key === "ArrowLeft" ? "left" : key === "ArrowRight" ? "right" : horizontal}`;
+}
 
 export type FloatingLive = {
   /** Whose Live it is. */
@@ -98,7 +107,7 @@ export function nearestCorner(
 }
 
 const CORNER_KEY = "gelabber.liveFloat.corner";
-const SIZE_KEY = "gelabber.liveFloat.size";
+const WIDTH_KEY = "gelabber.liveFloat.width";
 /** Top right: over older messages, beside the header's Live pill. */
 export const DEFAULT_CORNER: FloatCorner = "top-right";
 
@@ -107,27 +116,23 @@ function load<T extends string>(
   values: readonly T[],
   fallback: T,
 ): T {
-  try {
-    const value = localStorage.getItem(key);
-    return values.find((candidate) => candidate === value) ?? fallback;
-  } catch {
-    return fallback;
-  }
+  const value = readStored(key);
+  return values.find((candidate) => candidate === value) ?? fallback;
 }
 
-function keep(key: string, value: string): void {
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-    /* Storage can be blocked; the view still changes for this tab. */
-  }
+const clampWidth = (width: number) =>
+  Math.round(Math.min(FLOAT_WIDTH.max, Math.max(FLOAT_WIDTH.min, width)));
+
+function loadWidth(): number | null {
+  const width = Number(readStored(WIDTH_KEY) ?? NaN);
+  return Number.isFinite(width) ? clampWidth(width) : null;
 }
 
 type FloatState = {
   /** Remembered per browser. */
   corner: FloatCorner;
-  /** Remembered per browser. */
-  size: FloatSize;
+  /** Remembered per browser; null is the default (floating.css). */
+  width: number | null;
   /** Whose Live the viewer hid the view on, or null. */
   hidden: string | null;
   /** The Live the viewer stepped to in the view, or null. */
@@ -136,7 +141,7 @@ type FloatState = {
 
 export const useFloatingLive = create<FloatState>(() => ({
   corner: load(CORNER_KEY, FLOAT_CORNERS, DEFAULT_CORNER),
-  size: load(SIZE_KEY, ["small", "large"] as const, "small"),
+  width: loadWidth(),
   hidden: null,
   chosen: null,
 }));
@@ -144,13 +149,14 @@ export const useFloatingLive = create<FloatState>(() => ({
 export function moveFloatingLive(corner: FloatCorner): void {
   if (useFloatingLive.getState().corner === corner) return;
   useFloatingLive.setState({ corner });
-  keep(CORNER_KEY, corner);
+  writeStored(CORNER_KEY, corner);
 }
 
-export function resizeFloatingLive(size: FloatSize): void {
-  if (useFloatingLive.getState().size === size) return;
-  useFloatingLive.setState({ size });
-  keep(SIZE_KEY, size);
+export function resizeFloatingLive(width: number): void {
+  const next = clampWidth(width);
+  if (useFloatingLive.getState().width === next) return;
+  useFloatingLive.setState({ width: next });
+  writeStored(WIDTH_KEY, String(next));
 }
 
 /** "Ausblenden": the picture goes for this Live, the watch stays. */

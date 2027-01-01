@@ -1,0 +1,46 @@
+/* One volume in one line, on a person's card, in their menu and in the
+   mixer behind the headset. */
+.volume-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+}
+.volume-line__lead {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--lr-text);
+  font: var(--lr-type-ui);
+}
+.volume-line__lead > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.volume-line__lead .gel-avatar {
+  --avatar-size: 22px;
+  flex: none;
+  font-size: 10px;
+}
+.volume-line > .lr-range {
+  flex: 1 1 0;
+  min-width: 60px;
+}
+.volume-line > output {
+  flex: none;
+  min-width: 5ch;
+  color: var(--lr-muted);
+  font: var(--lr-type-meta);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.volume-line > .lr-range:disabled + output {
+  color: var(--lr-subtle);
+}
+.volume-line__spare {
+  flex: none;
+  width: var(--lr-control-xs);
+}

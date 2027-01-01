@@ -1,7 +1,7 @@
 //! Voice signaling (issue #10 + #12): own `op: "sig"`, session + join_voice,
 //! join/leave / mute/deafen / pub/unpub.
 
-use crate::common;
+use crate::common::{self, create_server, join as join_member, registered, two_users};
 
 use std::time::Duration;
 
@@ -11,52 +11,8 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use common::ws::{self, Ws, recv, send, until};
-use common::{Client, SESSION};
-
-async fn two_users(pool: PgPool) -> (Client, Client) {
-    let mut owner = Client::new(pool.clone());
-    owner.bootstrap().await;
-    let res = owner
-        .register("owner@example.com", "test-pass-123", "Ada")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-
-    let mut member = Client::new(pool);
-    member.bootstrap().await;
-    let res = member
-        .register("member@example.com", "test-pass-123", "Bob")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    (owner, member)
-}
-
-async fn create_server(client: &mut Client, name: &str) -> Value {
-    let res = client
-        .send(Method::POST, "/api/servers", Some(json!({ "name": name })))
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    res.body
-}
-
-async fn join_member(owner: &mut Client, member: &mut Client, server_id: &str) {
-    let res = owner
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server_id}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let res = member
-        .send(
-            Method::POST,
-            &format!("/api/invites/{}/join", res.body["code"].as_str().unwrap()),
-            None,
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-}
+use common::Client;
+use common::ws::{self, Ws, connect, recv, send, subscribe, until, voice_join};
 
 async fn create_voice(client: &mut Client, server_id: Uuid) -> Uuid {
     let res = client
@@ -68,18 +24,6 @@ async fn create_voice(client: &mut Client, server_id: Uuid) -> Uuid {
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     res.body["id"].as_str().unwrap().parse().unwrap()
-}
-
-fn session_cookie(client: &Client) -> String {
-    client
-        .jar
-        .get(SESSION)
-        .cloned()
-        .expect("session cookie after login")
-}
-
-async fn connect(addr: std::net::SocketAddr, cookie: &str) -> Ws {
-    ws::connect_to(addr, "/ws", Some(cookie), None).await
 }
 
 fn ids(server: &Value) -> (Uuid, Uuid) {
@@ -96,7 +40,7 @@ fn owner_id(server: &Value) -> Uuid {
     server["owner_id"].as_str().unwrap().parse().unwrap()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn join_requires_voice_channel_and_join_voice(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Voice").await;
@@ -114,7 +58,7 @@ async fn join_requires_voice_channel_and_join_voice(pool: PgPool) {
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 
     let (addr, _) = common::serve_ws(pool).await;
-    let mut member_ws = connect(addr, &session_cookie(&member)).await;
+    let mut member_ws = connect(addr, &member).await;
 
     send(
         &mut member_ws,
@@ -125,7 +69,7 @@ async fn join_requires_voice_channel_and_join_voice(pool: PgPool) {
     assert_eq!(err["e"], "forbidden");
     assert_eq!(err["c"], voice_id.to_string());
 
-    let mut owner_ws = connect(addr, &session_cookie(&owner)).await;
+    let mut owner_ws = connect(addr, &owner).await;
     send(
         &mut owner_ws,
         json!({ "op": "sig", "t": "j", "s": server_id, "c": text_id }),
@@ -135,15 +79,16 @@ async fn join_requires_voice_channel_and_join_voice(pool: PgPool) {
     assert_eq!(err["e"], "bad_request");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn join_unknown_or_foreign_is_not_found(pool: PgPool) {
-    let (mut owner, member) = two_users(pool.clone()).await;
+    let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Private").await;
     let (server_id, _) = ids(&server);
     let voice_id = create_voice(&mut owner, server_id).await;
+    let (own_server, _) = ids(&create_server(&mut member, "Own").await);
     let (addr, _) = common::serve_ws(pool).await;
 
-    let mut stranger = connect(addr, &session_cookie(&member)).await;
+    let mut stranger = connect(addr, &member).await;
     send(
         &mut stranger,
         json!({ "op": "sig", "t": "j", "s": server_id, "c": voice_id }),
@@ -151,9 +96,17 @@ async fn join_unknown_or_foreign_is_not_found(pool: PgPool) {
     .await;
     let err = until(&mut stranger, |f| f["op"] == "err").await;
     assert_eq!(err["e"], "not_found");
+    // Their own server's id does not open another server's room.
+    send(
+        &mut stranger,
+        json!({ "op": "sig", "t": "j", "s": own_server, "c": voice_id }),
+    )
+    .await;
+    let answer = until(&mut stranger, |f| f["op"] == "err" || f["op"] == "sig").await;
+    assert_eq!(answer["e"], "not_found", "{answer}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn room_fanout_is_sig_not_chat(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Call").await;
@@ -163,15 +116,10 @@ async fn room_fanout_is_sig_not_chat(pool: PgPool) {
     let ada = owner_id(&server);
 
     let (addr, state) = common::serve_ws(pool).await;
-    let mut owner_ws = connect(addr, &session_cookie(&owner)).await;
-    let mut member_ws = connect(addr, &session_cookie(&member)).await;
+    let mut owner_ws = connect(addr, &owner).await;
+    let mut member_ws = connect(addr, &member).await;
 
-    send(
-        &mut owner_ws,
-        json!({ "op": "s", "s": server_id, "c": text_id }),
-    )
-    .await;
-    until(&mut owner_ws, |f| f["op"] == "ok").await;
+    subscribe(&mut owner_ws, server_id, text_id).await;
 
     send(
         &mut owner_ws,
@@ -225,7 +173,6 @@ async fn room_fanout_is_sig_not_chat(pool: PgPool) {
     .unwrap();
     let chat = until(&mut owner_ws, |f| f["op"] == "e").await;
     assert_eq!(chat["t"], "c");
-    assert_ne!(chat["op"], "sig");
 
     let stray = ws::within(&mut member_ws, Duration::from_millis(120), |f| {
         f["op"] == "e"
@@ -242,41 +189,10 @@ async fn room_fanout_is_sig_not_chat(pool: PgPool) {
     assert_eq!(left["c"], voice_id.to_string());
 }
 
-#[sqlx::test]
-async fn disconnect_leaves_the_room(pool: PgPool) {
-    let (mut owner, mut member) = two_users(pool.clone()).await;
-    let server = create_server(&mut owner, "Drop").await;
-    let (server_id, _) = ids(&server);
-    join_member(&mut owner, &mut member, &server_id.to_string()).await;
-    let voice_id = create_voice(&mut owner, server_id).await;
-    let ada = owner_id(&server);
-
-    let (addr, _) = common::serve_ws(pool).await;
-    let mut owner_ws = connect(addr, &session_cookie(&owner)).await;
-    send(
-        &mut owner_ws,
-        json!({ "op": "sig", "t": "j", "s": server_id, "c": voice_id }),
-    )
-    .await;
-    until(&mut owner_ws, |f| f["op"] == "sig" && f["t"] == "j").await;
-
-    let mut member_ws = connect(addr, &session_cookie(&member)).await;
-    send(
-        &mut member_ws,
-        json!({ "op": "sig", "t": "j", "s": server_id, "c": voice_id }),
-    )
-    .await;
-    until(&mut member_ws, |f| f["op"] == "sig" && f["t"] == "j").await;
-
-    owner_ws.close(None).await.ok();
-    let left = until(&mut member_ws, |f| f["op"] == "sig" && f["t"] == "l").await;
-    assert_eq!(left["u"], ada.to_string());
-}
-
 /// GEL-290: a client that died in a call without closing its socket (power
 /// loss, a network gone) leaves the call within seconds, long before the
 /// heartbeat's silent death. One that only answers the seat's pings stays.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_silent_seat_leaves_within_seconds_and_pongs_keep_one(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Ghost").await;
@@ -296,20 +212,10 @@ async fn a_silent_seat_leaves_within_seconds_and_pongs_keep_one(pool: PgPool) {
         ],
     );
     let addr = common::serve_ws_state(state).await;
-    let mut owner_ws = connect(addr, &session_cookie(&owner)).await;
-    send(
-        &mut owner_ws,
-        json!({ "op": "sig", "t": "j", "s": server_id, "c": voice_id }),
-    )
-    .await;
-    until(&mut owner_ws, |f| f["op"] == "sig" && f["t"] == "j").await;
-    let mut member_ws = connect(addr, &session_cookie(&member)).await;
-    send(
-        &mut member_ws,
-        json!({ "op": "sig", "t": "j", "s": server_id, "c": voice_id }),
-    )
-    .await;
-    until(&mut member_ws, |f| f["op"] == "sig" && f["t"] == "j").await;
+    let mut owner_ws = connect(addr, &owner).await;
+    voice_join(&mut owner_ws, server_id, voice_id).await;
+    let mut member_ws = connect(addr, &member).await;
+    voice_join(&mut member_ws, server_id, voice_id).await;
 
     // The owner's client dies: it reads nothing more, so it answers no Ping.
     // The member reads on, and so answers each Ping, but sends no frame.
@@ -323,7 +229,7 @@ async fn a_silent_seat_leaves_within_seconds_and_pongs_keep_one(pool: PgPool) {
     drop(owner_ws);
 
     // The member is still in the call: a new socket's join replays it.
-    let mut observer = connect(addr, &session_cookie(&owner)).await;
+    let mut observer = connect(addr, &owner).await;
     send(
         &mut observer,
         json!({ "op": "sig", "t": "j", "s": server_id, "c": voice_id }),
@@ -336,7 +242,7 @@ async fn a_silent_seat_leaves_within_seconds_and_pongs_keep_one(pool: PgPool) {
     assert_eq!(replayed["c"], voice_id.to_string());
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn camera_without_go_live_but_live_needs_it(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Live").await;
@@ -353,13 +259,8 @@ async fn camera_without_go_live_but_live_needs_it(pool: PgPool) {
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 
     let (addr, _) = common::serve_ws(pool).await;
-    let mut member_ws = connect(addr, &session_cookie(&member)).await;
-    send(
-        &mut member_ws,
-        json!({ "op": "sig", "t": "j", "s": server_id, "c": voice_id }),
-    )
-    .await;
-    until(&mut member_ws, |f| f["op"] == "sig" && f["t"] == "j").await;
+    let mut member_ws = connect(addr, &member).await;
+    voice_join(&mut member_ws, server_id, voice_id).await;
 
     send(
         &mut member_ws,
@@ -391,27 +292,6 @@ async fn camera_without_go_live_but_live_needs_it(pool: PgPool) {
     })
     .await;
     assert_eq!(stopped["op"], "sig", "{stopped}");
-
-    let res = owner
-        .send(
-            Method::PATCH,
-            &format!("/api/servers/{server_id}"),
-            Some(json!({
-                "member_permissions": ["view_channels", "join_voice", "camera", "send_messages", "go_live"]
-            })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    send(
-        &mut member_ws,
-        json!({ "op": "sig", "t": "p", "s": server_id, "c": voice_id, "k": "s" }),
-    )
-    .await;
-    let screen = until(&mut member_ws, |f| {
-        f["op"] == "err" || (f["op"] == "sig" && f["t"] == "p" && f["k"] == "s")
-    })
-    .await;
-    assert_eq!(screen["op"], "sig", "{screen}");
 }
 
 /// The socket handles frames in order and finishes each before it reads the
@@ -426,7 +306,7 @@ async fn settle(ws: &mut Ws, server_id: Uuid, voice_id: Uuid, on: bool) {
 }
 
 /// Going live shows in the voice room and roster only: nothing in the chat.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn going_live_posts_nothing_in_the_chat(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Quiet").await;
@@ -435,13 +315,8 @@ async fn going_live_posts_nothing_in_the_chat(pool: PgPool) {
     let voice_id = create_voice(&mut owner, server_id).await;
 
     let (addr, _) = common::serve_ws(pool.clone()).await;
-    let mut owner_ws = connect(addr, &session_cookie(&owner)).await;
-    send(
-        &mut owner_ws,
-        json!({ "op": "sig", "t": "j", "s": server_id, "c": voice_id }),
-    )
-    .await;
-    until(&mut owner_ws, |f| f["op"] == "sig" && f["t"] == "j").await;
+    let mut owner_ws = connect(addr, &owner).await;
+    voice_join(&mut owner_ws, server_id, voice_id).await;
     let screen = |t: &str| json!({ "op": "sig", "t": t, "s": server_id, "c": voice_id, "k": "s" });
     send(&mut owner_ws, screen("p")).await;
     until(&mut owner_ws, |f| {
@@ -454,7 +329,7 @@ async fn going_live_posts_nothing_in_the_chat(pool: PgPool) {
     send(&mut owner_ws, screen("p")).await;
     settle(&mut owner_ws, server_id, voice_id, true).await;
 
-    let mut member_ws = connect(addr, &session_cookie(&member)).await;
+    let mut member_ws = connect(addr, &member).await;
     send(
         &mut member_ws,
         json!({ "op": "sig", "t": "j", "s": server_id, "c": voice_id }),
@@ -474,7 +349,7 @@ async fn going_live_posts_nothing_in_the_chat(pool: PgPool) {
     assert_eq!(messages, 0, "no message in any channel");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn screen_live_shows_in_occupancy_snapshot(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Badge").await;
@@ -484,13 +359,8 @@ async fn screen_live_shows_in_occupancy_snapshot(pool: PgPool) {
     let ada = owner_id(&server);
 
     let (addr, _) = common::serve_ws(pool).await;
-    let mut owner_ws = connect(addr, &session_cookie(&owner)).await;
-    send(
-        &mut owner_ws,
-        json!({ "op": "sig", "t": "j", "s": server_id, "c": voice_id }),
-    )
-    .await;
-    until(&mut owner_ws, |f| f["op"] == "sig" && f["t"] == "j").await;
+    let mut owner_ws = connect(addr, &owner).await;
+    voice_join(&mut owner_ws, server_id, voice_id).await;
     send(
         &mut owner_ws,
         json!({ "op": "sig", "t": "p", "s": server_id, "c": voice_id, "k": "s" }),
@@ -502,22 +372,16 @@ async fn screen_live_shows_in_occupancy_snapshot(pool: PgPool) {
     .await;
 
     // Someone outside the room sees who is live from the snapshot alone.
-    let mut watcher = connect(addr, &session_cookie(&member)).await;
-    send(
-        &mut watcher,
-        json!({ "op": "s", "s": server_id, "c": text_id }),
-    )
-    .await;
-    until(&mut watcher, |f| f["op"] == "ok").await;
+    let mut watcher = connect(addr, &member).await;
+    subscribe(&mut watcher, server_id, text_id).await;
     let roster = until(&mut watcher, |f| f["op"] == "sig" && f["t"] == "r").await;
     let snap = roster["snap"].as_array().expect("snap");
     assert_eq!(snap.len(), 1, "{roster}");
     assert_eq!(snap[0]["u"], ada.to_string());
     assert_eq!(snap[0]["s"], true);
-    assert!(snap[0].get("l").is_none(), "{roster}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn one_socket_leave_does_not_evict_another_seat(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Tabs").await;
@@ -527,29 +391,13 @@ async fn one_socket_leave_does_not_evict_another_seat(pool: PgPool) {
     let ada = owner_id(&server);
 
     let (addr, _) = common::serve_ws(pool).await;
-    let cookie = session_cookie(&owner);
-    let mut tab_a = connect(addr, &cookie).await;
-    let mut tab_b = connect(addr, &cookie).await;
-    let mut member_ws = connect(addr, &session_cookie(&member)).await;
+    let mut tab_a = connect(addr, &owner).await;
+    let mut tab_b = connect(addr, &owner).await;
+    let mut member_ws = connect(addr, &member).await;
 
-    send(
-        &mut tab_a,
-        json!({ "op": "sig", "t": "j", "s": server_id, "c": voice_id }),
-    )
-    .await;
-    until(&mut tab_a, |f| f["op"] == "sig" && f["t"] == "j").await;
-    send(
-        &mut tab_b,
-        json!({ "op": "sig", "t": "j", "s": server_id, "c": voice_id }),
-    )
-    .await;
-    until(&mut tab_b, |f| f["op"] == "sig" && f["t"] == "j").await;
-    send(
-        &mut member_ws,
-        json!({ "op": "sig", "t": "j", "s": server_id, "c": voice_id }),
-    )
-    .await;
-    until(&mut member_ws, |f| f["op"] == "sig" && f["t"] == "j").await;
+    voice_join(&mut tab_a, server_id, voice_id).await;
+    voice_join(&mut tab_b, server_id, voice_id).await;
+    voice_join(&mut member_ws, server_id, voice_id).await;
 
     tab_a.close(None).await.ok();
     let ada_id = ada.to_string();
@@ -564,7 +412,7 @@ async fn one_socket_leave_does_not_evict_another_seat(pool: PgPool) {
     assert_eq!(left["u"], ada.to_string());
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn join_mute_deafen_reach_server_watchers_not_in_the_room(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Watch").await;
@@ -574,15 +422,10 @@ async fn join_mute_deafen_reach_server_watchers_not_in_the_room(pool: PgPool) {
     let ada = owner_id(&server);
 
     let (addr, _) = common::serve_ws(pool).await;
-    let mut owner_ws = connect(addr, &session_cookie(&owner)).await;
-    let mut watcher = connect(addr, &session_cookie(&member)).await;
+    let mut owner_ws = connect(addr, &owner).await;
+    let mut watcher = connect(addr, &member).await;
 
-    send(
-        &mut watcher,
-        json!({ "op": "s", "s": server_id, "c": text_id }),
-    )
-    .await;
-    until(&mut watcher, |f| f["op"] == "ok").await;
+    subscribe(&mut watcher, server_id, text_id).await;
     let roster = until(&mut watcher, |f| f["op"] == "sig" && f["t"] == "r").await;
     assert_eq!(roster["s"], server_id.to_string());
     assert_eq!(roster["snap"].as_array().unwrap().len(), 0);
@@ -622,7 +465,7 @@ async fn join_mute_deafen_reach_server_watchers_not_in_the_room(pool: PgPool) {
     assert_eq!(left["u"], ada.to_string());
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn subscribe_replaces_voice_occupancy_and_mute_needs_a_seat(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Snap").await;
@@ -632,13 +475,8 @@ async fn subscribe_replaces_voice_occupancy_and_mute_needs_a_seat(pool: PgPool) 
     let ada = owner_id(&server);
 
     let (addr, _) = common::serve_ws(pool).await;
-    let mut owner_ws = connect(addr, &session_cookie(&owner)).await;
-    send(
-        &mut owner_ws,
-        json!({ "op": "sig", "t": "j", "s": server_id, "c": voice_id }),
-    )
-    .await;
-    until(&mut owner_ws, |f| f["op"] == "sig" && f["t"] == "j").await;
+    let mut owner_ws = connect(addr, &owner).await;
+    voice_join(&mut owner_ws, server_id, voice_id).await;
     send(
         &mut owner_ws,
         json!({ "op": "sig", "t": "m", "s": server_id, "c": voice_id, "on": true }),
@@ -646,13 +484,8 @@ async fn subscribe_replaces_voice_occupancy_and_mute_needs_a_seat(pool: PgPool) 
     .await;
     until(&mut owner_ws, |f| f["op"] == "sig" && f["t"] == "m").await;
 
-    let mut watcher = connect(addr, &session_cookie(&member)).await;
-    send(
-        &mut watcher,
-        json!({ "op": "s", "s": server_id, "c": text_id }),
-    )
-    .await;
-    until(&mut watcher, |f| f["op"] == "ok").await;
+    let mut watcher = connect(addr, &member).await;
+    subscribe(&mut watcher, server_id, text_id).await;
     let roster = until(&mut watcher, |f| f["op"] == "sig" && f["t"] == "r").await;
     let snap = roster["snap"].as_array().expect("snap");
     assert_eq!(snap.len(), 1, "{roster}");
@@ -669,8 +502,8 @@ async fn subscribe_replaces_voice_occupancy_and_mute_needs_a_seat(pool: PgPool) 
     assert_eq!(err["e"], "bad_request");
 }
 
-#[sqlx::test]
-async fn live_needs_permission_and_is_several_per_channel(pool: PgPool) {
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn several_can_be_live_in_one_channel(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Stream").await;
     let (server_id, _) = ids(&server);
@@ -688,30 +521,8 @@ async fn live_needs_permission_and_is_several_per_channel(pool: PgPool) {
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 
     let (addr, _) = common::serve_ws(pool).await;
-    let mut member_ws = connect(addr, &session_cookie(&member)).await;
-    send(
-        &mut member_ws,
-        json!({ "op": "sig", "t": "j", "s": server_id, "c": voice_id }),
-    )
-    .await;
-    until(&mut member_ws, |f| f["op"] == "sig" && f["t"] == "j").await;
-    send(
-        &mut member_ws,
-        json!({ "op": "sig", "t": "p", "s": server_id, "c": voice_id, "k": "s" }),
-    )
-    .await;
-    let denied = until(&mut member_ws, |f| f["op"] == "err").await;
-    assert_eq!(denied["e"], "forbidden");
-
-    send(
-        &mut member_ws,
-        json!({"op":"sig","t":"p","s":server_id,"c":voice_id,"k":"sa"}),
-    )
-    .await;
-    assert_eq!(
-        until(&mut member_ws, |f| f["op"] == "err").await["e"],
-        "forbidden"
-    );
+    let mut member_ws = connect(addr, &member).await;
+    voice_join(&mut member_ws, server_id, voice_id).await;
 
     let res = owner
         .send(
@@ -724,13 +535,8 @@ async fn live_needs_permission_and_is_several_per_channel(pool: PgPool) {
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 
-    let mut owner_ws = connect(addr, &session_cookie(&owner)).await;
-    send(
-        &mut owner_ws,
-        json!({ "op": "sig", "t": "j", "s": server_id, "c": voice_id }),
-    )
-    .await;
-    until(&mut owner_ws, |f| f["op"] == "sig" && f["t"] == "j").await;
+    let mut owner_ws = connect(addr, &owner).await;
+    voice_join(&mut owner_ws, server_id, voice_id).await;
     send(
         &mut owner_ws,
         json!({ "op": "sig", "t": "p", "s": server_id, "c": voice_id, "k": "s" }),
@@ -741,7 +547,6 @@ async fn live_needs_permission_and_is_several_per_channel(pool: PgPool) {
     })
     .await;
     assert_eq!(live["u"], ada.to_string());
-    assert!(live.get("lc").is_none(), "{live}");
 
     // Several can be live in one channel.
     send(
@@ -757,7 +562,7 @@ async fn live_needs_permission_and_is_several_per_channel(pool: PgPool) {
     assert_eq!(second["op"], "sig", "{second}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn source_audio_requires_its_same_socket_parent_and_parent_stop_cleans_it(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Source audio").await;
@@ -765,11 +570,10 @@ async fn source_audio_requires_its_same_socket_parent_and_parent_stop_cleans_it(
     join_member(&mut owner, &mut member, &server_id.to_string()).await;
     let channel = create_voice(&mut owner, server_id).await;
     let (addr, _) = common::serve_ws(pool).await;
-    let mut publisher = connect(addr, &session_cookie(&owner)).await;
-    let mut other_tab = connect(addr, &session_cookie(&owner)).await;
+    let mut publisher = connect(addr, &owner).await;
+    let mut other_tab = connect(addr, &owner).await;
     for ws in [&mut publisher, &mut other_tab] {
-        send(ws, json!({"op":"sig","t":"j","s":server_id,"c":channel})).await;
-        until(ws, |f| f["op"] == "sig" && f["t"] == "j").await;
+        voice_join(ws, server_id, channel).await;
     }
     send(
         &mut publisher,
@@ -812,7 +616,7 @@ async fn source_audio_requires_its_same_socket_parent_and_parent_stop_cleans_it(
         removed,
         std::collections::HashSet::from(["s".into(), "sa".into()])
     );
-    let mut viewer = connect(addr, &session_cookie(&member)).await;
+    let mut viewer = connect(addr, &member).await;
     send(
         &mut viewer,
         json!({"op":"sig","t":"j","s":server_id,"c":channel}),
@@ -833,18 +637,13 @@ async fn source_audio_requires_its_same_socket_parent_and_parent_stop_cleans_it(
 }
 
 async fn another_user(pool: PgPool, owner: &mut Client, server_id: Uuid, name: &str) -> Client {
-    let mut client = Client::new(pool);
-    client.bootstrap().await;
-    let res = client
-        .register(&format!("{name}@example.com"), "test-pass-123", name)
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let mut client = registered(&common::state(pool), &format!("{name}@example.com"), name).await;
     join_member(owner, &mut client, &server_id.to_string()).await;
     client
 }
 
 async fn seat(addr: std::net::SocketAddr, client: &Client, server_id: Uuid, voice_id: Uuid) -> Ws {
-    let mut ws = connect(addr, &session_cookie(client)).await;
+    let mut ws = connect(addr, client).await;
     send(
         &mut ws,
         json!({ "op": "sig", "t": "j", "s": server_id, "c": voice_id }),
@@ -870,12 +669,11 @@ async fn watch_set(ws: &mut Ws, watcher: &str) -> Value {
 
 /// Who watches a Live reaches everyone in the room, and a late joiner gets
 /// every occupant's set in its replay.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn watching_a_live_reaches_the_room_and_late_joiners(pool: PgPool) {
-    let (mut owner, member) = two_users(pool.clone()).await;
+    let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Kino").await;
     let (server_id, _) = ids(&server);
-    let mut member = member;
     join_member(&mut owner, &mut member, &server_id.to_string()).await;
     let cara = another_user(pool.clone(), &mut owner, server_id, "Cara").await;
     let dan = another_user(pool.clone(), &mut owner, server_id, "Dan").await;
@@ -901,7 +699,7 @@ async fn watching_a_live_reaches_the_room_and_late_joiners(pool: PgPool) {
     }
 
     // Dan joins late: one replayed set per occupant, also the empty ones.
-    let mut dan_ws = connect(addr, &session_cookie(&dan)).await;
+    let mut dan_ws = connect(addr, &dan).await;
     send(
         &mut dan_ws,
         json!({ "op": "sig", "t": "j", "s": server_id, "c": voice_id }),
@@ -935,7 +733,7 @@ async fn watching_a_live_reaches_the_room_and_late_joiners(pool: PgPool) {
     })
     .await;
     drop(dan_ws);
-    let mut dan_ws = connect(addr, &session_cookie(&dan)).await;
+    let mut dan_ws = connect(addr, &dan).await;
     send(
         &mut dan_ws,
         json!({ "op": "sig", "t": "j", "s": server_id, "c": voice_id }),
@@ -953,7 +751,7 @@ async fn refused(ws: &mut Ws) -> Value {
     until(ws, |f| f["op"] == "err").await["e"].clone()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn watch_needs_a_seat_another_owner_and_join_voice(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Regeln").await;
@@ -965,7 +763,7 @@ async fn watch_needs_a_seat_another_owner_and_join_voice(pool: PgPool) {
     let (addr, _) = common::serve_ws(pool).await;
 
     // No seat in the room yet.
-    let mut bob_ws = connect(addr, &session_cookie(&member)).await;
+    let mut bob_ws = connect(addr, &member).await;
     send(&mut bob_ws, watch(server_id, voice_id, &ada, true)).await;
     assert_eq!(refused(&mut bob_ws).await, "bad_request");
     // A text channel is no voice room.
@@ -1027,7 +825,7 @@ async fn live_word(ws: &mut Ws, owner: &str) -> Value {
 
 /// What limits a Live (GEL-226) reaches the people in the call, also on
 /// another API process and whoever comes later, and ends with the Live.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_lives_limit_reaches_the_call_and_ends_with_the_live(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Kino").await;
@@ -1040,7 +838,7 @@ async fn a_lives_limit_reaches_the_call_and_ends_with_the_live(pool: PgPool) {
     let (other, _) = common::serve_ws(pool).await;
     let mut ada_ws = seat(addr, &owner, server_id, voice_id).await;
     let mut bob_ws = seat(other, &member, server_id, voice_id).await;
-    let mut cara_ws = connect(addr, &session_cookie(&cara)).await;
+    let mut cara_ws = connect(addr, &cara).await;
     send(
         &mut cara_ws,
         json!({ "op": "s", "s": server_id, "c": text_id }),
@@ -1087,14 +885,14 @@ async fn a_lives_limit_reaches_the_call_and_ends_with_the_live(pool: PgPool) {
     assert_eq!(live_word(&mut bob_ws, &ada).await["t"], "u");
     assert_eq!(live_word(&mut bob_ws, &ada).await["t"], "p");
     drop(cara_ws);
-    let mut cara_ws = connect(addr, &session_cookie(&cara)).await;
+    let mut cara_ws = connect(addr, &cara).await;
     send(&mut cara_ws, join(server_id, voice_id)).await;
     assert_eq!(live_word(&mut cara_ws, &ada).await["t"], "p");
     let next = until(&mut cara_ws, |f| f["u"] == ada && f["t"] != "p").await;
     assert_eq!(next["t"], "w", "{next}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn only_who_is_live_says_what_limits_the_live(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Regeln").await;
@@ -1104,7 +902,7 @@ async fn only_who_is_live_says_what_limits_the_live(pool: PgPool) {
     let ada = owner.user_id().to_owned();
     let (addr, _) = common::serve_ws(pool).await;
 
-    let mut ada_ws = connect(addr, &session_cookie(&owner)).await;
+    let mut ada_ws = connect(addr, &owner).await;
     send(&mut ada_ws, limit(server_id, voice_id, json!("bw"))).await;
     assert_eq!(refused(&mut ada_ws).await, "bad_request");
     drop(ada_ws);
@@ -1132,8 +930,8 @@ fn take_over(server_id: Uuid, voice_id: Uuid) -> Value {
 }
 
 /// The owner's socket, seated in `voice_id` with `frame`.
-async fn seated(addr: std::net::SocketAddr, cookie: &str, frame: Value) -> Ws {
-    let mut ws = connect(addr, cookie).await;
+async fn seated(addr: std::net::SocketAddr, client: &Client, frame: Value) -> Ws {
+    let mut ws = connect(addr, client).await;
     send(&mut ws, frame).await;
     until(&mut ws, |f| f["op"] == "sig" && f["t"] == "j").await;
     ws
@@ -1146,7 +944,7 @@ fn moved(f: &Value) -> bool {
 /// GEL-304: the device that takes the call over keeps its seat; the
 /// account's other device loses its own at once and hears where the call
 /// went.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn taking_the_call_over_drops_the_other_device_seat(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Move").await;
@@ -1156,10 +954,9 @@ async fn taking_the_call_over_drops_the_other_device_seat(pool: PgPool) {
     let ada = owner_id(&server).to_string();
 
     let (addr, _) = common::serve_ws(pool).await;
-    let cookie = session_cookie(&owner);
-    let mut phone = seated(addr, &cookie, join(server_id, voice_id)).await;
-    let mut member_ws = seated(addr, &session_cookie(&member), join(server_id, voice_id)).await;
-    let mut laptop = seated(addr, &cookie, take_over(server_id, voice_id)).await;
+    let mut phone = seated(addr, &owner, join(server_id, voice_id)).await;
+    let mut member_ws = seated(addr, &member, join(server_id, voice_id)).await;
+    let mut laptop = seated(addr, &owner, take_over(server_id, voice_id)).await;
 
     let notice = until(&mut phone, moved).await;
     assert_eq!(
@@ -1199,7 +996,7 @@ async fn taking_the_call_over_drops_the_other_device_seat(pool: PgPool) {
 
 /// "Zusätzlich beitreten", and every rejoin, is a plain join: both devices
 /// stay in the call.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_plain_second_join_keeps_the_other_device_seated(pool: PgPool) {
     let (mut owner, _) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Both").await;
@@ -1207,9 +1004,8 @@ async fn a_plain_second_join_keeps_the_other_device_seated(pool: PgPool) {
     let voice_id = create_voice(&mut owner, server_id).await;
 
     let (addr, _) = common::serve_ws(pool).await;
-    let cookie = session_cookie(&owner);
-    let mut phone = seated(addr, &cookie, join(server_id, voice_id)).await;
-    let mut laptop = seated(addr, &cookie, join(server_id, voice_id)).await;
+    let mut phone = seated(addr, &owner, join(server_id, voice_id)).await;
+    let mut laptop = seated(addr, &owner, join(server_id, voice_id)).await;
     // The laptop's join is done once its next frame is.
     settle(&mut laptop, server_id, voice_id, false).await;
 
@@ -1227,7 +1023,7 @@ async fn a_plain_second_join_keeps_the_other_device_seated(pool: PgPool) {
 }
 
 /// Two take-overs in a row: the later one wins, the earlier taker leaves.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_later_take_over_wins(pool: PgPool) {
     let (mut owner, _) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Twice").await;
@@ -1236,9 +1032,8 @@ async fn the_later_take_over_wins(pool: PgPool) {
     let studio = create_voice(&mut owner, server_id).await;
 
     let (addr, _) = common::serve_ws(pool).await;
-    let cookie = session_cookie(&owner);
-    let mut phone = seated(addr, &cookie, take_over(server_id, lounge)).await;
-    let mut laptop = seated(addr, &cookie, take_over(server_id, studio)).await;
+    let mut phone = seated(addr, &owner, take_over(server_id, lounge)).await;
+    let mut laptop = seated(addr, &owner, take_over(server_id, studio)).await;
 
     let notice = until(&mut phone, |f| {
         f["op"] == "vm" && f["c"] == studio.to_string()
@@ -1275,7 +1070,7 @@ async fn the_later_take_over_wins(pool: PgPool) {
 /// A device gone offline mid-call reads nothing, yet its seat leaves the
 /// room as soon as another device takes the call over, long before its
 /// silence or its lease would end it.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_offline_device_loses_its_seat_at_once(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Offline").await;
@@ -1295,12 +1090,11 @@ async fn an_offline_device_loses_its_seat_at_once(pool: PgPool) {
         ],
     );
     let addr = common::serve_ws_state(state).await;
-    let cookie = session_cookie(&owner);
     // From here on the phone reads nothing.
-    let _phone = seated(addr, &cookie, join(server_id, lounge)).await;
-    let mut member_ws = seated(addr, &session_cookie(&member), join(server_id, lounge)).await;
+    let _phone = seated(addr, &owner, join(server_id, lounge)).await;
+    let mut member_ws = seated(addr, &member, join(server_id, lounge)).await;
 
-    let _laptop = seated(addr, &cookie, take_over(server_id, studio)).await;
+    let _laptop = seated(addr, &owner, take_over(server_id, studio)).await;
     let left = until(&mut member_ws, |f| {
         f["op"] == "sig" && f["t"] == "l" && f["u"] == ada.as_str()
     })

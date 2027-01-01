@@ -14,7 +14,6 @@ import { backdropClicks, focusLeftWith, outsideBox } from "../modalClose.ts";
 import { useMediaQuery } from "../useMediaQuery.ts";
 import {
   POPOVER_SHEET_QUERY,
-  popoverOrigin,
   popoverPosition,
   type PopoverPlacement,
 } from "./popoverPosition.ts";
@@ -66,9 +65,9 @@ type SurfaceProps = PopoverProps & {
 /**
  * A small panel attached to the control that opened it. Esc, a press
  * outside and tabbing away close it; focus starts inside and returns to the
- * opener. Under 640px or on a touch screen it is a bottom sheet, unless
- * `sheet` is false, which also closes when it is dragged down by its handle
- * or title. Closed, it stays a moment for its exit, inert and showing what
+ * opener. Under 640px or on a touch screen it is a bottom sheet, which also
+ * closes when it is dragged down by its handle or title, unless `sheet` is
+ * false. Closed, it stays a moment for its exit, inert and showing what
  * it showed.
  */
 export function Popover(props: PopoverProps) {
@@ -163,7 +162,6 @@ function AnchoredPopover({
       );
       element.style.top = `${position.top}px`;
       element.style.left = `${position.left}px`;
-      element.style.transformOrigin = popoverOrigin(box, position, size, zoom);
     };
     place();
     focusInside(element);
@@ -219,6 +217,7 @@ function AnchoredPopover({
               aria-label={label}
               tabIndex={-1}
               data-state={state}
+              data-placement={placement}
               inert={!open}
               className={["ui-popover", className].filter(Boolean).join(" ")}
             >

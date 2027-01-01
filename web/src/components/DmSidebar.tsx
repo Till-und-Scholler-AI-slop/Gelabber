@@ -51,13 +51,12 @@ import {
 import { formatFull } from "./messageTime.ts";
 import { useMediaQuery } from "./useMediaQuery.ts";
 import { useTypists } from "./useTypists.ts";
-import { Button } from "./ui/Button.tsx";
 import { IconButton } from "./ui/IconButton.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { dms as dmsCatalog } from "../i18n/catalogs/dms.ts";
 import { friends as friendsCatalog } from "../i18n/catalogs/friends.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
-import { usePendingRequests } from "../friends/queries.ts";
+import { usePendingRequestCount } from "../friends/queries.ts";
 import { OperatorConversationEntry } from "../operatorMessages/OperatorConversation.tsx";
 import "../friends/friends.css";
 import { nameStyle } from "../people/nameStyle.ts";
@@ -87,7 +86,7 @@ export function DmSidebar({
       className="channel-sidebar dm-sidebar"
     >
       <header className="dm-sidebar-heading">
-        {/* The way to the overview (`/d`), with Freunde, while the rail's
+        {/* The way to the overview (`/d`), with "Leute", while the rail's
             tile opens the last conversation (GEL-265). */}
         <h2>
           <Link
@@ -114,62 +113,37 @@ export function DmSidebar({
       </header>
       <FriendNav />
       <OperatorConversationEntry />
-      {dms.length === 0 ? (
-        <div className="sidebar-empty sidebar-empty-action">
-          <p>{t("sidebar.empty")}</p>
-          <Button size="sm" icon={<PlusIcon size={16} />} onClick={startNew}>
-            {t("newMessage")}
-          </Button>
-        </div>
-      ) : (
+      {dms.length === 0 ? null : (
         <DmList dms={dms} activeChannelId={activeChannelId} />
       )}
       <UserPanel contextId={activeChannelId} />
-      {typeof document === "undefined"
-        ? null
-        : createPortal(
-            <NewMessageDialog
-              open={writing}
-              onClose={() => setWriting(false)}
-            />,
-            document.body,
-          )}
+      {createPortal(
+        <NewMessageDialog open={writing} onClose={() => setWriting(false)} />,
+        document.body,
+      )}
     </aside>
   );
 }
 
-/** "Freunde" and "Anfragen" above the conversations (#563), with counts. */
+/** "Leute" above the conversations (#563), with how many requests wait. */
 export function FriendNav() {
   const t = useT(friendsCatalog);
-  const { friends: pendingFriends, messages: pendingMessages } =
-    usePendingRequests();
+  const pending = usePendingRequestCount();
   return (
-    <nav aria-label={t("nav.label")} className="dm-nav">
+    <div className="dm-nav">
       <Link
         to="/d/friends"
         className="dm-row"
         activeProps={{ className: "dm-row is-active", "aria-current": "page" }}
       >
-        <span className="dm-row-name">{t("nav.friends")}</span>
-        {pendingFriends > 0 ? (
+        <span className="dm-row-name">{t("page.title")}</span>
+        {pending > 0 ? (
           <Pill tone="count" className="unread-count">
-            {pendingFriends > 99 ? "99+" : pendingFriends}
+            {pending > 99 ? "99+" : pending}
           </Pill>
         ) : null}
       </Link>
-      <Link
-        to="/d/requests"
-        className="dm-row"
-        activeProps={{ className: "dm-row is-active", "aria-current": "page" }}
-      >
-        <span className="dm-row-name">{t("nav.requests")}</span>
-        {pendingMessages > 0 ? (
-          <Pill tone="count" className="unread-count">
-            {pendingMessages > 99 ? "99+" : pendingMessages}
-          </Pill>
-        ) : null}
-      </Link>
-    </nav>
+    </div>
   );
 }
 

@@ -103,7 +103,10 @@ try {
   await note.waitFor({ state: "attached" });
   console.log("the board is kept");
 
-  await ada.page.getByRole("button", { name: "Leeren", exact: true }).click();
+  await ada.page
+    .getByRole("button", { name: "Weitere Aktionen", exact: true })
+    .click();
+  await ada.page.getByRole("menuitem", { name: "Leeren", exact: true }).click();
   await ada.page
     .getByRole("alertdialog")
     .getByRole("button", { name: "Leeren", exact: true })

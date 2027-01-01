@@ -15,6 +15,7 @@ media = ["dep:gelabber-media-core"]
 testing = []
 
 [dependencies]
+chrono = { version = "0.4.45", default-features = false, features = ["std"] }
 gelabber-client = { path = "../client" }
 gelabber-i18n = { path = "../i18n" }
 gelabber-media-core = { path = "../core", optional = true }
@@ -37,4 +38,5 @@ windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Media_
 
 [dev-dependencies]
 gelabber-i18n = { path = "../i18n", features = ["testing"] }
+gelabber-testing = { path = "../testing" }
 tokio = { version = "1.53.2", features = ["test-util"] }

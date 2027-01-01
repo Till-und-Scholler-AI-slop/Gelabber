@@ -4,7 +4,7 @@
 
 use egui::{Color32, CornerRadius, Id, Painter, Pos2, Rect, Response, Sense, Ui, Vec2, pos2};
 use gelabber_client::ChannelKind;
-use gelabber_i18n::{chat, shell};
+use gelabber_i18n::chat;
 use uuid::Uuid;
 
 use crate::icons::{self, Icon};
@@ -154,15 +154,6 @@ impl Roved {
     }
 }
 
-/// The hints the web reads once per list (sr-only).
-pub fn list_hint_text() -> &'static str {
-    shell::channels_key_hint()
-}
-
-pub fn row_hint_text() -> &'static str {
-    shell::channels_key_hint_actions()
-}
-
 /// A whole list is one Tab stop: ↑/↓ move between its rows, ←/→/Pos1/Ende
 /// within a row (`moveWithinList`, `moveWithinRow`, `listStop`). The stop
 /// is the row focused last, else `preferred` (the open conversation),
@@ -270,6 +261,18 @@ pub fn edge_bar(painter: &Painter, theme: &Theme, x: f32, center_y: f32) {
     );
 }
 
+/// The LIVE chip, its left end and middle at `at`; returns where it is.
+pub fn live_chip(ui: &Ui, at: egui::Pos2) -> Rect {
+    let theme = Theme::of(ui.ctx());
+    let block = Block::single(ui, "LIVE", crate::text::CAPS, theme.c.on_live);
+    let size = Vec2::new(block.width() + 10.0, 18.0);
+    let chip = Rect::from_min_size(egui::pos2(at.x, at.y - size.y / 2.0), size);
+    let round = crate::theme::corner(theme.radius.sm);
+    ui.painter().rect_filled(chip, round, theme.c.live);
+    paint_mid(ui.painter(), &block, chip.left() + 5.0, at.y);
+    chip
+}
+
 /// An avatar circle: the picture, or the initials (600, `font` px) on the
 /// person's tint. `opacity` fades it over `under` (offline members).
 #[allow(clippy::too_many_arguments)]
@@ -313,7 +316,7 @@ pub fn avatar(
         radius,
         fade(theme.tile(person_tone(id, name))),
     );
-    let style = TextStyle::new(font, 600.0, 1.5);
+    let style = crate::text::glyph(font);
     let block = Block::single(ui, &initials(name), style, fade(theme.c.text));
     block.paint(
         painter,
@@ -344,13 +347,11 @@ pub fn server_icon(
             _ => None,
         });
     if let Some(texture) = texture {
-        let uv = crate::images::cover_uv(texture.resolution_vec2(), rect.size());
-        let face = egui::epaint::RectShape::filled(rect, corner(theme.radius.sm), Color32::WHITE);
-        painter.add(face.with_texture(texture.id(), uv));
+        crate::images::paint_cover(painter, rect, corner(theme.radius.sm), &texture);
         return;
     }
     fill(painter, rect, theme.radius.sm, tint);
-    let block = Block::single(ui, initials, TextStyle::new(font, 600.0, 1.0), theme.c.text);
+    let block = Block::single(ui, initials, crate::text::glyph(font), theme.c.text);
     block.paint(painter, rect.center() - block.size() / 2.0);
 }
 
@@ -393,20 +394,36 @@ pub fn fill(painter: &Painter, rect: Rect, radius: f32, color: Color32) {
     painter.rect_filled(rect, crate::theme::corner(radius), color);
 }
 
-/// `.role-name__dot` (roleDot.css): 8px in the role's colour after a name
-/// the theme cannot colour (GEL-321), with the 1px inset ring in `border`;
-/// nothing for a role without a colour.
-pub fn role_name_dot(
-    painter: &Painter,
+const KBD: TextStyle = crate::text::TIME.weight(500.0);
+
+/// How wide [`kbd`] draws `keys`.
+pub fn kbd_width(ui: &Ui, keys: &str) -> f32 {
+    Block::single(ui, keys, KBD, Color32::PLACEHOLDER).width() + 12.0
+}
+
+/// The keys that do it, in a quiet frame, its right edge at `right`.
+pub fn kbd(
+    ui: &Ui,
+    painter: &egui::Painter,
+    keys: &str,
+    right: f32,
+    cy: f32,
     theme: &Theme,
-    center: Pos2,
-    color: gelabber_client::RoleColor,
-) {
-    let Some(fill) = theme.role_color(color) else {
-        return;
-    };
-    painter.circle_filled(center, 4.0, fill);
-    painter.circle_stroke(center, 3.5, egui::Stroke::new(1.0, theme.c.border));
+) -> Rect {
+    let c = theme.c;
+    let block = Block::single(ui, keys, KBD, c.muted);
+    let r = Rect::from_min_max(
+        pos2(right - block.width() - 12.0, cy - 9.5),
+        pos2(right, cy + 9.5),
+    );
+    painter.rect_stroke(
+        r,
+        corner(theme.radius.sm),
+        egui::Stroke::new(1.0, c.border_strong),
+        egui::StrokeKind::Inside,
+    );
+    paint_mid(painter, &block, r.left() + 6.0, cy);
+    r
 }
 
 #[cfg(test)]
@@ -425,7 +442,7 @@ mod tests {
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
         wait_for_label(&mut harness, "musik");
         let mut order = Vec::new();
-        for _ in 0..11 {
+        for _ in 0..9 {
             harness.key_press(egui::Key::Tab);
             harness.run_steps(2);
             order.push(focused_label(&harness).unwrap_or_default());
@@ -439,8 +456,6 @@ mod tests {
                 "Wohnzimmer",
                 "Server hinzufügen",
                 "Wohnzimmer",
-                "Springen zu …",
-                "Leute einladen",
                 "Übersicht",
                 "allgemein",
                 "Lena"
@@ -503,7 +518,7 @@ mod tests {
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
         wait_for_label(&mut harness, "musik");
         // Through the skip link, the rail's three stops and the sidebar's.
-        for _ in 0..10 {
+        for _ in 0..8 {
             harness.key_press(egui::Key::Tab);
             harness.run_steps(2);
         }
@@ -540,14 +555,21 @@ mod tests {
         );
         harness.key_press(egui::Key::Enter);
         harness.run_steps(2);
-        harness.key_press(egui::Key::Tab);
-        harness.run_steps(2);
-        // The channel header's details button, the page's first control.
-        assert_eq!(focused_label(&harness).as_deref(), Some("Details"));
+        // The channel header from left to right: its name comes first.
+        for there in ["allgemein", "Suche"] {
+            harness.key_press(egui::Key::Tab);
+            harness.run_steps(2);
+            assert_eq!(focused_label(&harness).as_deref(), Some(there));
+        }
         // Back: the channel list's button at the page's start, its edge,
         // then the user panel's last control, the gear, which ends the
         // navigation (GEL-34).
-        for back in ["Kanalliste", "Breite der Kanalliste", "Einstellungen"] {
+        for back in [
+            "allgemein",
+            "Kanalliste",
+            "Breite der Kanalliste",
+            "Einstellungen",
+        ] {
             harness.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Tab);
             harness.run_steps(2);
             assert_eq!(focused_label(&harness).as_deref(), Some(back));
@@ -577,5 +599,15 @@ mod tests {
             with_unread("musik", badge(120, true)),
             "musik, Mehr als 99 ungelesene Benachrichtigungen"
         );
+    }
+
+    #[test]
+    fn a_servers_small_icon_is_its_picture() {
+        let icon = egui::Rect::from_min_size(egui::pos2(20.0, 30.0), egui::Vec2::splat(24.0));
+        let url = "/api/server-icons/x/1.png";
+        let at = crate::images::tests::drawn_picture(url, |ui, images| {
+            super::server_icon(ui, images, icon, Some(url), "W", egui::Color32::RED, 12.0);
+        });
+        assert_eq!(at, icon);
     }
 }

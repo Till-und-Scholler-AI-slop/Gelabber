@@ -5,14 +5,13 @@
 use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
-use egui::{Color32, Id, Mesh, Rect, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
-use gelabber_client::{Permission, ServerDetail, Welcome};
+use egui::{Color32, Id, Mesh, Rect, StrokeKind, Ui, UiBuilder, pos2, vec2};
+use gelabber_client::{ServerDetail, Welcome};
 use gelabber_i18n::servers;
 
 use super::common::{click, focus_visible, line, paint_mid, server_icon};
 use super::state;
 use crate::app::AppCtx;
-use crate::icons::Icon;
 use crate::initials::{tile_initials, tile_tone};
 use crate::screens::chat::content::{self, ContentAction, Laid, Mentions};
 use crate::screens::chat::own_emoji::OwnEmoji;
@@ -33,7 +32,7 @@ const PICTURE: f32 = 32.0;
 /// A longer text is cut off here, so that the calls stay on the page.
 const MAX_HEIGHT: f32 = 320.0;
 const FADE: f32 = 48.0;
-const MORE: TextStyle = TextStyle::new(13.0, 500.0, 1.4);
+const MORE: TextStyle = crate::text::UI;
 
 /// How the reader sees one server's text while the app runs.
 #[derive(Default)]
@@ -103,31 +102,13 @@ pub fn show(
     ui: &mut Ui,
     app: &mut AppCtx,
     detail: &ServerDetail,
-    offered: bool,
     (left, y, width): (f32, f32, f32),
     gap: f32,
 ) -> f32 {
     match &detail.welcome {
         Some(welcome) => block(ui, app, detail, welcome, (left, y + gap, width)),
-        None if !offered && detail.server.can(Permission::ManageServer) => {
-            let label = servers::welcome_text_add();
-            let button = || Button::new(label).small().ghost().icon(Icon::Pencil);
-            let size = vec2(button().natural_width(ui), 32.0);
-            let rect = Rect::from_min_size(pos2(left, y + gap), size);
-            if ui.put(rect, button()).clicked() {
-                open_settings(app, detail);
-            }
-            rect.bottom()
-        }
-        _ => y,
+        None => y,
     }
-}
-
-/// Where the text is written.
-pub fn open_settings(app: &mut AppCtx, detail: &ServerDetail) {
-    let server = detail.server.id;
-    app.nav
-        .navigate(&format!("/s/{server}/settings#server-settings-allgemein"));
 }
 
 fn block(
@@ -178,7 +159,7 @@ fn block(
         Rect::from_min_max(pos2(left, top), pos2(left + width, bottom)),
         corner(theme.radius.lg),
         c.surface,
-        Stroke::new(1.0, c.border),
+        crate::widgets::line(ui.ctx(), c.border),
         StrokeKind::Inside,
     );
 
@@ -250,7 +231,7 @@ fn header(ui: &mut Ui, app: &AppCtx, detail: &ServerDetail, head: Rect, collapse
     let name = line(
         ui,
         &server.name,
-        TextStyle::new(14.0, 600.0, 1.3),
+        crate::text::BODY.weight(600.0),
         theme.c.text,
         room,
     );
@@ -278,7 +259,7 @@ fn more_button(ui: &Ui, label: &Block, at: egui::Pos2, whole: bool) -> bool {
     announce(&response, egui::Role::Button, &label.visible_text());
     ui.ctx()
         .accesskit_node_builder(response.id, |node| node.set_expanded(whole));
-    let color = response.hovered().then_some(theme.c.accent_text);
+    let color = response.hovered().then_some(theme.c.text);
     label.paint_tinted(ui.painter(), at, color);
     focus_visible(ui, &response, rect, theme.radius.sm);
     response.clicked()

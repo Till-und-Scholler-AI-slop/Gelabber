@@ -1,32 +1,27 @@
 import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
-import {
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useMemo, useState, type KeyboardEvent } from "react";
 import {
   searchMessages,
   TOTAL_MAX,
   type SearchOrder,
   type SearchScope,
 } from "./search.ts";
-import { SearchFilterRow } from "./SearchFilterRow.tsx";
-import { looksFor, readSearch } from "./searchFilters.ts";
+import {
+  dropFilters,
+  FILTER_KEYS,
+  filtersIn,
+  looksFor,
+  readSearch,
+} from "./searchFilters.ts";
 import { searchKey } from "./sideViews.ts";
 import { scopeGeneration, useUserId } from "../auth/scope.ts";
 import { messagePreview } from "./notify.ts";
 import { asGif, type Message } from "./types.ts";
 import { MessageContent } from "./MessageContent.tsx";
-import { MessageContextView } from "./MessageContext.tsx";
-import type { Anchor } from "./messageJump.ts";
 import { useKnownChannels } from "../servers/knownChannels.ts";
 import { readableMentions, type MentionMember } from "./mentions.ts";
 import { plainText } from "./markdown.ts";
 import { plainLine } from "./system.ts";
-import { BotLabel } from "../components/BotLabel.tsx";
-import { formatWhen } from "../components/messageTime.ts";
 import {
   mentionRenderer,
   messagePing,
@@ -35,7 +30,9 @@ import { useMentions } from "../components/mentionContext.ts";
 import { useServerEmoji } from "../components/serverEmojiContext.ts";
 import { BlockedFold } from "../blocks/BlockedFold.tsx";
 import { useBlockedRuns } from "../blocks/useBlockedRuns.ts";
-import { ChipGroup } from "../components/ui/ChipGroup.tsx";
+import { SmallRow } from "../components/SmallRow.tsx";
+import { Button } from "../components/ui/Button.tsx";
+import { SkeletonRows } from "../components/ui/Skeleton.tsx";
 import { SmallAttachments } from "../components/Attachments.tsx";
 import { GifMessageButton } from "../components/GifPicker.tsx";
 import { useT } from "../i18n/catalog.ts";
@@ -78,27 +75,22 @@ export function MessageSearch({
   channelId,
   forum = false,
   text,
-  typed,
   onText,
   people,
   wide,
   elsewhere = wide,
   searchesWide,
   onScope,
+  order,
   fold,
+  onJump,
   onClose,
-  closeLabel,
-  renderMessage,
-  listed,
-  onJoin,
 }: {
   channelId: string;
   /** It is a forum: the hits are in its posts. */
   forum?: boolean;
   /** What is searched for: the field's text once typing paused. */
   text: string;
-  /** The field's text as it is. */
-  typed: string;
   onText: (text: string) => void;
   /** Whom a filter can name. */
   people: readonly MentionMember[];
@@ -108,15 +100,13 @@ export function MessageSearch({
   /** The search covers `wide`, not this conversation alone. */
   searchesWide: boolean;
   onScope: (wide: boolean) => void;
+  order: SearchOrder;
   /** Fold the hits of people the user blocks, as the list does (#565). */
   fold: boolean;
+  /** To a hit of the open conversation. */
+  onJump: (id: string) => void;
+  /** Shows the open conversation: a found post is the open one. */
   onClose: () => void;
-  /** Where that leads, when not back to a chat. */
-  closeLabel?: string;
-  renderMessage: (message: Message) => ReactNode;
-  /** A hit's context hands over to the live list (MessageContextView). */
-  listed?: (id: string) => boolean;
-  onJoin?: (anchor: Anchor) => void;
 }) {
   const t = useT(chat);
   const ts = useT(servers);
@@ -127,18 +117,7 @@ export function MessageSearch({
   const channels = useKnownChannels();
   const serverEmoji = useServerEmoji();
   const generation = scopeGeneration();
-  // The hit opened in its context, until the query changes underneath it.
-  const [opened, setOpened] = useState<{ in: string; id: string } | null>(null);
-  const selected = opened?.in === text ? opened.id : null;
-  const [order, setOrder] = useState<SearchOrder>("newest");
   const search = readSearch(text, people);
-  const resultButtons = useRef(new Map<string, HTMLButtonElement>());
-  const lastSelected = useRef<string | null>(null);
-  useLayoutEffect(() => {
-    if (!selected && lastSelected.current)
-      resultButtons.current.get(lastSelected.current)?.focus();
-    lastSelected.current = selected;
-  }, [selected]);
   const scope: SearchScope =
     searchesWide && wide
       ? wide.scope
@@ -188,79 +167,26 @@ export function MessageSearch({
     () => Object.assign({}, ...(pages?.map((page) => page.places) ?? [])),
     [pages],
   ) as Record<string, PostPlace>;
-  if (selected)
-    return (
-      <MessageContextView
-        key={selected}
-        channelId={channelId}
-        messageId={selected}
-        onBack={() => setOpened(null)}
-        onClose={onClose}
-        renderMessage={renderMessage}
-        listed={listed}
-        onJoin={onJoin}
-      />
-    );
   return (
-    <section className="lr-search" aria-label={t("search.label")}>
-      <div className="lr-search-summary">
-        {wide ? (
-          <ChipGroup
-            label={t("search.scope")}
-            options={[
-              {
-                value: "wide",
-                label: t(
-                  wide.scope.in === "dms"
-                    ? "search.allDms"
-                    : "search.thisServer",
-                ),
-              },
-              {
-                value: "conversation",
-                label:
-                  wide.here ??
-                  t(
-                    wide.scope.in === "dms"
-                      ? "search.thisConversation"
-                      : "search.thisChannel",
-                  ),
-              },
-            ]}
-            value={searchesWide ? "wide" : "conversation"}
-            onChange={(value) => onScope(value === "wide")}
-          />
-        ) : null}
-        <button type="button" onClick={onClose} className="lr-search-close">
-          {closeLabel ?? t("pane.backToChat")}
-        </button>
-      </div>
-      <SearchFilterRow text={typed} onText={onText} people={people} />
-      <div className="lr-search-summary">
-        <span role="status">
-          {total === undefined
-            ? null
-            : t("search.results", {
-                count: total,
-                n: total > TOTAL_MAX ? `${TOTAL_MAX}+` : String(total),
-              })}
-        </span>
-        <ChipGroup
-          label={t("search.order")}
-          options={[
-            { value: "newest", label: t("search.newest") },
-            { value: "oldest", label: t("search.oldest") },
-          ]}
-          value={order}
-          onChange={setOrder}
-        />
-      </div>
+    <section
+      className="lr-search"
+      aria-label={t("search.label")}
+      onKeyDown={moveBetweenHits}
+    >
+      <p role="status" className="lr-search-count">
+        {total === undefined || total === 0
+          ? null
+          : t("search.results", {
+              count: total,
+              n: total > TOTAL_MAX ? `${TOTAL_MAX}+` : String(total),
+            })}
+      </p>
       <div
         className="lr-search-results"
         aria-live="polite"
         aria-busy={query.isFetching || undefined}
       >
-        {query.isPending ? <p>{t("search.running")}</p> : null}
+        {query.isPending ? <SkeletonRows count={4} avatars /> : null}
         {query.error ? (
           <div role="alert">
             <p>{t("search.failed")}</p>
@@ -286,7 +212,25 @@ export function MessageSearch({
           }
         />
         {query.isSuccess && rows.length === 0 && posts.length === 0 ? (
-          <p>{t("search.none")}</p>
+          <div className="lr-search-none">
+            <p>{t("search.none")}</p>
+            {wide && !searchesWide ? (
+              <Button size="sm" onClick={() => onScope(true)}>
+                {t(
+                  wide.scope.in === "dms"
+                    ? "search.everywhereDms"
+                    : "search.everywhere",
+                )}
+              </Button>
+            ) : filtersIn(text, people).length > 0 ? (
+              <Button
+                size="sm"
+                onClick={() => onText(dropFilters(text, FILTER_KEYS))}
+              >
+                {t("search.noFilters")}
+              </Button>
+            ) : null}
+          </div>
         ) : null}
         {rows.map((message, index) => {
           const start = runs?.start[index] ?? -1;
@@ -303,21 +247,20 @@ export function MessageSearch({
           const place = elsewhere?.place(message, places[message.channel_id]);
           if (wide?.hidden?.(message, places[message.channel_id]))
             return (
-              <article key={message.id}>
-                <button
-                  type="button"
-                  className="lr-search-hit"
-                  onClick={() => wide.open(message)}
-                >
-                  <p>
-                    <strong>{place}</strong>
-                    <time dateTime={message.created_at}>
-                      {formatWhen(message.created_at)}
-                    </time>
-                  </p>
-                  <p>{ts("contentNotice.hidden")}</p>
-                </button>
-              </article>
+              <SmallRow
+                key={message.id}
+                author={message.author}
+                at={message.created_at}
+                place={place}
+                label={t("search.hitLabelIn", {
+                  name: personName(message.author),
+                  place: place ?? "",
+                  text: ts("contentNotice.hidden"),
+                })}
+                onOpen={() => wide.open(message)}
+              >
+                {ts("contentNotice.hidden")}
+              </SmallRow>
             );
           const name = personName(message.author);
           const gif = asGif(message.gif);
@@ -332,62 +275,45 @@ export function MessageSearch({
             ) ||
               messagePreview(message, ""));
           return (
-            <article key={message.id}>
-              <button
-                type="button"
-                ref={(node) => {
-                  if (node) resultButtons.current.set(message.id, node);
-                  else resultButtons.current.delete(message.id);
-                }}
-                onClick={() => {
-                  if (elsewhere && message.channel_id !== channelId)
-                    elsewhere.open(message);
-                  else setOpened({ in: text, id: message.id });
-                }}
-                aria-label={
-                  place
-                    ? t("search.hitLabelIn", { name, place, text: line })
-                    : t("search.hitLabel", { name, text: line })
-                }
-                className="lr-search-hit"
-              >
-                <p>
-                  <strong>
-                    {name}
-                    <BotLabel of={message.author} />
-                  </strong>
-                  {place ? (
-                    <span className="lr-search-place">{place}</span>
-                  ) : null}
-                  <time dateTime={message.created_at}>
-                    {formatWhen(message.created_at)}
-                  </time>
-                </p>
-                <p>
-                  {plainLine(message) ?? (
-                    <MessageContent
-                      content={message.content}
-                      renderMention={mentionRenderer(
-                        members,
-                        roles,
-                        me,
-                        message.content,
-                        messagePing(message),
-                      )}
-                      interactive={false}
-                      highlight={matched}
-                    />
+            <SmallRow
+              key={message.id}
+              author={message.author}
+              at={message.created_at}
+              place={place}
+              label={
+                place
+                  ? t("search.hitLabelIn", { name, place, text: line })
+                  : t("search.hitLabel", { name, text: line })
+              }
+              onOpen={() => {
+                if (elsewhere && message.channel_id !== channelId)
+                  elsewhere.open(message);
+                else onJump(message.id);
+              }}
+              files={
+                message.attachments.length > 0 || gif ? (
+                  <div className="lr-search-files">
+                    <SmallAttachments attachments={message.attachments} />
+                    {gif ? <GifMessageButton gif={gif} /> : null}
+                  </div>
+                ) : null
+              }
+            >
+              {plainLine(message) ?? (
+                <MessageContent
+                  content={message.content}
+                  renderMention={mentionRenderer(
+                    members,
+                    roles,
+                    me,
+                    message.content,
+                    messagePing(message),
                   )}
-                </p>
-                <span>{t("search.openInContext")}</span>
-              </button>
-              {message.attachments.length > 0 || gif ? (
-                <div className="lr-search-files">
-                  <SmallAttachments attachments={message.attachments} />
-                  {gif ? <GifMessageButton gif={gif} /> : null}
-                </div>
-              ) : null}
-            </article>
+                  interactive={false}
+                  highlight={matched}
+                />
+              )}
+            </SmallRow>
           );
         })}
         {query.hasNextPage ? (
@@ -409,4 +335,17 @@ export function MessageSearch({
       </div>
     </section>
   );
+}
+
+/** ↑ and ↓ go from hit to hit. */
+function moveBetweenHits(event: KeyboardEvent<HTMLElement>) {
+  if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+  const hits = [
+    ...event.currentTarget.querySelectorAll<HTMLElement>(".lr-small-row__open"),
+  ];
+  const at = hits.findIndex((hit) => hit === document.activeElement);
+  const next = hits[at + (event.key === "ArrowDown" ? 1 : -1)];
+  if (at === -1 || !next) return;
+  event.preventDefault();
+  next.focus();
 }

@@ -35,7 +35,8 @@ export type Gradient = {
   angle: (typeof GRADIENT_ANGLES)[number];
 };
 export type Gradients = { [key in GradientKey]?: Gradient };
-export type ThemeStyle = "clear" | "soft" | "terminal";
+export const THEME_STYLES = ["clear", "soft", "terminal"] as const;
+export type ThemeStyle = (typeof THEME_STYLES)[number];
 export type ThemeMode = "light" | "dark";
 export type ThemeDefinition = {
   /** 2 with sidebar colours or gradients, which version 1 does not know. */
@@ -111,8 +112,7 @@ export function isTheme(v: unknown): v is ThemeDefinition {
         (c.charCodeAt(0) >= 127 && c.charCodeAt(0) <= 159),
     ) &&
     (v.mode === "dark" || v.mode === "light") &&
-    typeof v.style === "string" &&
-    ["clear", "soft", "terminal"].includes(v.style) &&
+    (THEME_STYLES as readonly unknown[]).includes(v.style) &&
     object(v.colors) &&
     keysAre(v.colors, colorKeys) &&
     colorKeys.every((k) => isColor((v.colors as Record<string, unknown>)[k]))
@@ -188,9 +188,15 @@ export function importTheme(text: string): ThemeDefinition {
     throw new Error(translate(themes, "error.invalidFormat"));
   return { ...parsed, id: `custom-${randomUuid()}` };
 }
+/** Red, green and blue of `#rrggbb`, each 0 to 255. */
+const channels = (hex: string): number[] =>
+  [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+/** `#rrggbb` of those three, rounded. */
+const toHex = (rgb: number[]): string =>
+  "#" + rgb.map((n) => Math.round(n).toString(16).padStart(2, "0")).join("");
 export function luminance(hex: string): number {
-  const rgb = [1, 3, 5]
-    .map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+  const rgb = channels(hex)
+    .map((n) => n / 255)
     .map((n) => (n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4));
   return rgb[0] * 0.2126 + rgb[1] * 0.7152 + rgb[2] * 0.0722;
 }
@@ -206,19 +212,8 @@ export function readableInk(...backgrounds: string[]): string {
   return worst("#ffffff") > worst("#111111") ? "#ffffff" : "#111111";
 }
 export function mix(a: string, b: string, amount: number): string {
-  return (
-    "#" +
-    [1, 3, 5]
-      .map((i) =>
-        Math.round(
-          parseInt(a.slice(i, i + 2), 16) * (1 - amount) +
-            parseInt(b.slice(i, i + 2), 16) * amount,
-        )
-          .toString(16)
-          .padStart(2, "0"),
-      )
-      .join("")
-  );
+  const to = channels(b);
+  return toHex(channels(a).map((n, i) => n * (1 - amount) + to[i] * amount));
 }
 export function ensureContrast(
   foreground: string,
@@ -254,18 +249,9 @@ export function fade(hex: string, saturation: Saturation): string {
   const factor =
     SATURATIONS.find((step) => step.key === saturation)?.factor ?? 1;
   if (factor === 1) return hex;
-  const rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  const rgb = channels(hex);
   const grey = (Math.max(...rgb) + Math.min(...rgb)) / 2;
-  return (
-    "#" +
-    rgb
-      .map((n) =>
-        Math.round(grey + (n - grey) * factor)
-          .toString(16)
-          .padStart(2, "0"),
-      )
-      .join("")
-  );
+  return toHex(rgb.map((n) => grey + (n - grey) * factor));
 }
 /** A colour on the HSL wheel, as `#rrggbb`. */
 export function hsl(
@@ -275,24 +261,16 @@ export function hsl(
 ): string {
   const k = (n: number) => (n + hue / 30) % 12;
   const a = saturation * Math.min(lightness, 1 - lightness);
-  return (
-    "#" +
-    [0, 8, 4]
-      .map((n) =>
-        Math.round(
-          (lightness - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1))) * 255,
-        )
-          .toString(16)
-          .padStart(2, "0"),
-      )
-      .join("")
+  return toHex(
+    [0, 8, 4].map(
+      (n) =>
+        (lightness - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1))) * 255,
+    ),
   );
 }
 /** Hue (degrees), saturation and lightness of `#rrggbb`. */
 export function toHsl(hex: string): { h: number; s: number; l: number } {
-  const [r, g, b] = [1, 3, 5].map(
-    (i) => parseInt(hex.slice(i, i + 2), 16) / 255,
-  );
+  const [r, g, b] = channels(hex).map((n) => n / 255);
   const max = Math.max(r, g, b),
     min = Math.min(r, g, b),
     l = (max + min) / 2,
@@ -323,12 +301,6 @@ const ON_DANGER = "#ffffff";
 // Server tiles without artwork: muted hues that sit quietly next to the
 // accent. Dark themes use deep tints, light themes pale ones.
 const TILE_HUES = [18, 42, 88, 145, 188, 214, 258, 322];
-/**
- * Every colour the interface derives from a theme's eight editable ones.
- * The accent stays a fill (buttons, switches, markers); text and icons in
- * the accent colour use `accentText`, which is darkened or lightened until
- * it reads on every surface.
- */
 /** The twelve role colours (index.css `--lr-role-*`), the same in every
  * theme at full saturation. A role without a colour ("none") has no entry. */
 export const ROLE_HEX: Readonly<Record<PaletteColor, string>> = {
@@ -513,7 +485,13 @@ function readableFill(fill: string, ratio: number): string {
   }
   return away;
 }
-/** `given` is what `fadeTheme` made of the theme at the same `saturation`. */
+/**
+ * Every colour the interface derives from a theme's eight editable ones.
+ * The accent stays a fill (buttons, switches, markers); text and icons in
+ * the accent colour use `accentText`, which is darkened or lightened until
+ * it reads on every surface. `given` is what `fadeTheme` made of the theme at
+ * the same `saturation`.
+ */
 export function derivedColors(
   given: ThemeDefinition,
   saturation: Saturation = "100",
@@ -528,7 +506,9 @@ export function derivedColors(
   const elevated = dark
     ? mix(c.panel, c.text, 0.04)
     : mix(c.background, "#ffffff", 0.6);
-  const selected = mix(c.panel, c.accent, 0.18);
+  // A choice is a band of its own, never the accent: that is for what waits
+  // for someone and for the one main action.
+  const selected = mix(c.panel, c.text, 0.13);
   const hover = mix(c.panel, c.text, 0.08);
   const online = ensureContrast(
     own(dark ? "#85d69b" : "#287a45"),
@@ -542,7 +522,7 @@ export function derivedColors(
   );
   const muted = ensureContrast(
     c.muted,
-    [...panel, c.surface, hover],
+    [...panel, c.surface, hover, selected],
     floor.text,
   );
   // On air: a warm coral, apart from the danger red and the accent. The
@@ -622,6 +602,48 @@ export function derivedColors(
       }
       return c.background;
     }),
+  };
+}
+/**
+ * The colours of what floats over the page: menus, popovers, dialogs, lists,
+ * toasts and tooltips. As dark as the sidebars, or as light as the page can
+ * be, with one band for a row under the pointer or chosen, and an edge
+ * clearly brighter than the lines inside. The desktop app draws the same
+ * (desktop/ui/src/theme.rs `Layer::Raised`).
+ */
+function floatColors(theme: ThemeDefinition, saturation: Saturation) {
+  const c = theme.colors,
+    dark = theme.mode === "dark",
+    floor = contrastFloors(theme);
+  const d = derivedColors(theme, saturation);
+  const surface = dark ? c.panel : d.elevated;
+  const steps = (from: number, to: number) =>
+    Array.from({ length: to - from + 1 }, (_, i) => (from + i) / 100);
+  // Where the theme's own surface lies too close, a little more of the text.
+  const band =
+    [c.surface, ...steps(4, 20).map((step) => mix(surface, c.text, step))].find(
+      (color) => contrast(color, surface) >= 1.12,
+    ) ?? c.surface;
+  const edge =
+    floor === HIGH
+      ? d.borderStrong
+      : (steps(14, 60)
+          .map((step) => mix(c.border, c.text, step))
+          .find((color) => contrast(color, surface) >= (dark ? 2.1 : 1.7)) ??
+        d.borderStrong);
+  const read = (color: string) =>
+    ensureContrast(color, [surface, band], floor.text);
+  const muted = read(c.muted);
+  return {
+    surface,
+    band,
+    edge,
+    muted,
+    subtle: read(mix(muted, c.background, 0.25)),
+    accentText: read(c.accent),
+    danger: read(d.danger),
+    onlineText: read(d.onlineText),
+    warning: read(d.warning),
   };
 }
 /** Where a theme's text sits: `text` on the chat's areas, and on the
@@ -868,6 +890,12 @@ export function withSidebarColors(
     theme.gradients ?? {},
   );
 }
+/** Radius of what floats, and of the fields and buttons in it. */
+const FLOAT_RADII: Record<ThemeStyle, [number, number]> = {
+  clear: [6, 4],
+  soft: [10, 8],
+  terminal: [0, 0],
+};
 const RADII: Record<ThemeStyle, number[]> = {
   clear: [3, 5, 7, 10, 14],
   soft: [6, 8, 12, 16, 20],
@@ -883,14 +911,11 @@ export function themeVariables(
   const theme = chatPalette(given);
   const c = theme.colors,
     d = derivedColors(theme, saturation),
+    float = floatColors(theme, saturation),
     dark = theme.mode === "dark";
   /** `hex` faded, as `rgb(r g b / alpha)`. */
-  const veil = (hex: string, alpha: number) => {
-    const rgb = [1, 3, 5].map((i) =>
-      parseInt(fade(hex, saturation).slice(i, i + 2), 16),
-    );
-    return `rgb(${rgb.join(" ")} / ${alpha})`;
-  };
+  const veil = (hex: string, alpha: number) =>
+    `rgb(${channels(fade(hex, saturation)).join(" ")} / ${alpha})`;
   // `initial` leaves the flat colour a surface names as its fallback, also
   // inside a page with a gradient of its own.
   const shown = gradientsShown(theme);
@@ -901,42 +926,9 @@ export function themeVariables(
       ? `linear-gradient(${gradient.angle}deg, ${from}, ${gradient.to}) border-box`
       : "initial";
   };
-  const neutral =
-    theme.mode === "dark"
-      ? [
-          c.text,
-          c.text,
-          c.text,
-          c.text,
-          c.muted,
-          c.muted,
-          c.muted,
-          c.border,
-          c.surface,
-          c.panel,
-          c.background,
-        ]
-      : [
-          c.background,
-          c.panel,
-          c.surface,
-          c.border,
-          c.muted,
-          c.muted,
-          c.muted,
-          c.text,
-          c.text,
-          c.text,
-          c.text,
-        ];
+  const [floatRadius, floatControl] = FLOAT_RADII[theme.style];
   const [xs, sm, md, lg, xl] = RADII[theme.style].map((r) => `${r}px`);
   return {
-    ...Object.fromEntries(
-      [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950].map((shade, i) => [
-        `--color-neutral-${shade}`,
-        neutral[i],
-      ]),
-    ),
     ...Object.fromEntries(
       d.tiles.map((tile, i) => [`--lr-tile-${i + 1}`, tile]),
     ),
@@ -998,7 +990,7 @@ export function themeVariables(
     "--lr-live": d.live,
     "--lr-on-live": d.onLive,
     "--lr-live-text": d.liveText,
-    "--lr-backdrop": dark ? veil("#090c0d", 0.72) : veil("#252829", 0.45),
+    "--lr-backdrop": veil("#0b0d0e", dark ? 0.55 : 0.4),
     "--lr-font":
       theme.style === "terminal"
         ? 'ui-monospace, "Cascadia Code", monospace'
@@ -1012,11 +1004,27 @@ export function themeVariables(
     "--lr-radius": md,
     "--lr-radius-small": sm,
     // Every text field (#561, ui.css .ui-field/.ui-field-shell): the panel
-    // colour, the 3:1 border, the focus colour, the medium radius.
+    // colour, the 3:1 border, brighter while someone writes (the accent is
+    // the keyboard's), the medium radius.
     "--lr-field-bg": c.panel,
     "--lr-field-border": d.borderStrong,
-    "--lr-field-border-focus": d.accentText,
+    "--lr-field-border-focus": mix(d.borderStrong, c.text, 0.5),
     "--lr-field-radius": md,
+    // What floats takes these in place of the page's own (ui.css).
+    "--lr-float": float.surface,
+    "--lr-float-band": float.band,
+    "--lr-float-edge": float.edge,
+    "--lr-float-muted": float.muted,
+    "--lr-float-subtle": float.subtle,
+    "--lr-float-accent-text": float.accentText,
+    "--lr-float-danger": float.danger,
+    "--lr-float-online-text": float.onlineText,
+    "--lr-float-warning": float.warning,
+    "--lr-float-radius": `${floatRadius}px`,
+    "--lr-float-control-radius": `${floatControl}px`,
+    "--lr-float-shadow": dark
+      ? "0 8px 24px rgb(0 0 0 / 0.4)"
+      : `0 8px 24px ${veil("#3c2d14", 0.18)}`,
     "--lr-shadow-1": dark
       ? "0 8px 24px rgb(0 0 0 / 0.32)"
       : `0 8px 24px ${veil("#3c2d14", 0.12)}`,

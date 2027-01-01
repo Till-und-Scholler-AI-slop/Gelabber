@@ -3,7 +3,9 @@
 //! and whom to ask, in their client and in a mail, and a measure with an
 //! end date ends on its own.
 
-use crate::common;
+use crate::common::{
+    self, PASSWORD, create_server, join_by_code as join, mails, moved, registered,
+};
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -11,7 +13,7 @@ use std::sync::Arc;
 use axum::http::{Method, StatusCode};
 use gelabber_api::AppState;
 use gelabber_api::config::OperatorContact;
-use gelabber_api::mail::{Mailer, Sent};
+use gelabber_api::mail::Mailer;
 use gelabber_api::operator::measure;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -19,7 +21,6 @@ use uuid::Uuid;
 
 use common::Client;
 
-const PASSWORD: &str = "correct horse";
 const LENA: &str = "lena@example.test";
 const TOM: &str = "tom@example.test";
 const BEN: &str = "ben@example.test";
@@ -35,30 +36,10 @@ fn measure_state(pool: PgPool) -> AppState {
     state
 }
 
-async fn registered(state: &AppState, email: &str, name: &str) -> Client {
-    let mut client = Client::from_state(state.clone());
-    client.bootstrap().await;
-    let res = client.register(email, PASSWORD, name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
-
-/// The same browser (cookies, CSRF token) against another state.
-fn moved(client: &Client, state: &AppState) -> Client {
-    let mut moved = Client::from_state(state.clone());
-    moved.jar = client.jar.clone();
-    moved.csrf = client.csrf.clone();
-    moved.user_id = client.user_id.clone();
-    moved
-}
-
 /// A server of `owner` and an invite code to it.
 async fn server_of(owner: &mut Client, name: &str) -> (String, String) {
-    let res = owner
-        .send(Method::POST, "/api/servers", Some(json!({ "name": name })))
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let id = res.body["id"].as_str().unwrap().to_owned();
+    let res = create_server(owner, name).await;
+    let id = res["id"].as_str().unwrap().to_owned();
     let invite = owner
         .send(
             Method::POST,
@@ -68,13 +49,6 @@ async fn server_of(owner: &mut Client, name: &str) -> (String, String) {
         .await;
     assert_eq!(invite.status, StatusCode::CREATED, "{}", invite.body);
     (id, invite.body["code"].as_str().unwrap().to_owned())
-}
-
-async fn join(client: &mut Client, code: &str) {
-    let res = client
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
 
 /// `POST /api/operator/servers/{id}/{action}` or `.../accounts/{id}/{action}`.
@@ -123,13 +97,7 @@ async fn audit(pool: &PgPool) -> Vec<(Option<Uuid>, String, String, Value)> {
     .unwrap()
 }
 
-async fn mails(mailer: &Mailer, count: usize) -> Vec<Sent> {
-    let sent = common::settled_mails(mailer).await;
-    assert_eq!(sent.len(), count, "{sent:#?}");
-    sent
-}
-
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_measure_needs_a_reason_and_an_end_after_now(pool: PgPool) {
     let state = measure_state(pool.clone());
     let mut lena = registered(&state, LENA, "Lena").await;
@@ -194,7 +162,7 @@ async fn a_measure_needs_a_reason_and_an_end_after_now(pool: PgPool) {
     assert!(!changed);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_measure_mails_whom_it_affects_and_replies_reach_the_operators(pool: PgPool) {
     let plain = measure_state(pool.clone());
     let lena = registered(&plain, LENA, "Lena").await;
@@ -338,7 +306,7 @@ async fn a_measure_mails_whom_it_affects_and_replies_reach_the_operators(pool: P
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_end_date_lifts_the_measure_on_its_own(pool: PgPool) {
     let mut state = measure_state(pool.clone());
     state.workers.measure_expiry = None;
@@ -437,7 +405,7 @@ async fn an_end_date_lifts_the_measure_on_its_own(pool: PgPool) {
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn members_read_the_block_and_managers_the_delisting(pool: PgPool) {
     let mut state = measure_state(pool.clone());
     state.directory = true;
@@ -530,7 +498,7 @@ async fn members_read_the_block_and_managers_the_delisting(pool: PgPool) {
     assert!(listing(&mut tom, &kino).await["delisting"].is_null());
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_disabled_account_learns_why_only_with_its_password(pool: PgPool) {
     let state = measure_state(pool.clone());
     let mut lena = registered(&state, LENA, "Lena").await;

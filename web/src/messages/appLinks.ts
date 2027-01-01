@@ -2,6 +2,7 @@
 // which links lead back into the app (GEL-310). The desktop app builds and
 // reads the same shapes.
 
+import { isUuid } from "../lib/uuid.ts";
 import { parseInvite } from "../servers/inviteCode.ts";
 import { inlineRuns, parseMessage, type Inline } from "./markdown.ts";
 
@@ -30,8 +31,6 @@ export function ownOrigin(): string | null {
   return globalThis.location?.origin ?? null;
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 /** `?m=` of a conversation's address: the message to open it at. */
 export type ConversationSearch = { m?: string | undefined };
 
@@ -41,7 +40,7 @@ export function validateConversationSearch(
   // Set even when unknown: the router keeps the raw value otherwise.
   return {
     m:
-      typeof search.m === "string" && UUID.test(search.m)
+      typeof search.m === "string" && isUuid(search.m)
         ? search.m.toLowerCase()
         : undefined,
   };

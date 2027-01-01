@@ -2,7 +2,8 @@
 //! decoration, name style and an uploaded banner on `PATCH /api/me`, and who
 //! may read someone else's card on `GET /api/users/{id}`.
 
-use crate::common;
+use crate::common::pictures::PNG;
+use crate::common::{self, create_server, join, registered as signed_in};
 
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
@@ -10,26 +11,15 @@ use sqlx::PgPool;
 
 use common::Client;
 use common::ws::{self, Ws};
-use gelabber_api::AppState;
 
-/// A 64×64 PNG header (signature + IHDR): enough for the API's size check.
-const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x40\0\0\0\x40\x08\x06\0\0\0\0\0\0\0";
 /// A 64×64 lossy WebP header (`VP8 ` key frame).
 const WEBP: &[u8] = b"RIFF\x16\0\0\0WEBPVP8 \x0a\0\0\0\x10\x02\x00\x9d\x01\x2a\x40\x00\x40\x00";
-
-async fn signed_in(state: &AppState, email: &str, name: &str) -> Client {
-    let mut client = Client::from_state(state.clone());
-    client.bootstrap().await;
-    let res = client.register(email, "test-pass-123", name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
 
 async fn patch_me(client: &mut Client, body: Value) -> common::Response {
     client.send(Method::PATCH, "/api/me", Some(body)).await
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn card_fields_are_saved_normalised_and_cleared(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = signed_in(&state, "ada@example.com", "Ada").await;
@@ -92,7 +82,7 @@ async fn card_fields_are_saved_normalised_and_cleared(pool: PgPool) {
 }
 
 /// GEL-87: "Über mich" holds 300 characters, its formatting marks counted.
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_bio_holds_300_characters(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = signed_in(&state, "ada@example.com", "Ada").await;
@@ -108,7 +98,7 @@ async fn a_bio_holds_300_characters(pool: PgPool) {
     assert_eq!(res.body["fields"]["bio"], "too_long");
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn invalid_card_fields_are_rejected_as_a_whole(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = signed_in(&state, "ada@example.com", "Ada").await;
@@ -145,7 +135,7 @@ async fn invalid_card_fields_are_rejected_as_a_whole(pool: PgPool) {
     assert_eq!(me.body["name"], "Ada", "nothing of a rejected patch lands");
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn banner_upload_replace_and_remove(pool: PgPool) {
     let state = common::state(pool.clone());
     let mut ada = signed_in(&state, "ada@example.com", "Ada").await;
@@ -209,7 +199,7 @@ async fn banner_upload_replace_and_remove(pool: PgPool) {
     assert_eq!(pending, 0, "nothing left for the cleanup worker");
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn banner_upload_refuses_non_images_and_oversize(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = signed_in(&state, "ada@example.com", "Ada").await;
@@ -248,7 +238,7 @@ async fn banner_upload_refuses_non_images_and_oversize(pool: PgPool) {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn cards_are_visible_to_server_members_and_dm_peers_only(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = signed_in(&state, "ada@example.com", "Ada").await;
@@ -293,18 +283,7 @@ async fn cards_are_visible_to_server_members_and_dm_peers_only(pool: PgPool) {
         )
         .await;
     let server_id = server.body["id"].as_str().unwrap().to_owned();
-    let invite = ada
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server_id}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    let code = invite.body["code"].as_str().unwrap();
-    let res = bob
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    join(&mut ada, &mut bob, &server_id).await;
 
     let card = bob.send(Method::GET, &ada_card, None).await;
     assert_eq!(card.status, StatusCode::OK, "{}", card.body);
@@ -332,7 +311,7 @@ async fn cards_are_visible_to_server_members_and_dm_peers_only(pool: PgPool) {
     assert!(row.get("bio").is_none(), "the bio loads with the card only");
 
     // Cara has no server with Ada; a DM with Bob does not reveal Ada.
-    cara.befriend(&bob_id.to_string()).await;
+    cara.befriend(&bob_id).await;
     let res = cara
         .send(Method::POST, "/api/dms", Some(json!({ "user_id": bob_id })))
         .await;
@@ -360,7 +339,7 @@ async fn cards_are_visible_to_server_members_and_dm_peers_only(pool: PgPool) {
 /// Decompression bombs: a file under the byte limit may declare a huge
 /// canvas. The API refuses anything beyond what the web client produces,
 /// and does not serve such an object even if it is already stored.
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn uploads_beyond_the_client_pixel_size_are_refused(pool: PgPool) {
     use gelabber_api::image_size::fixtures;
 
@@ -417,7 +396,7 @@ async fn uploads_beyond_the_client_pixel_size_are_refused(pool: PgPool) {
 
 /// A banner appears only on the profile card, so its bytes follow the
 /// card's visibility; avatars stay readable for every signed-in account.
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn banner_downloads_follow_card_visibility(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = signed_in(&state, "ada@example.com", "Ada").await;
@@ -453,7 +432,7 @@ async fn banner_downloads_follow_card_visibility(pool: PgPool) {
 }
 
 /// One `PATCH /api/me` clearing both uploads deletes both objects.
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn clearing_avatar_and_banner_together_deletes_both(pool: PgPool) {
     let state = common::state(pool.clone());
     let mut ada = signed_in(&state, "ada@example.com", "Ada").await;
@@ -482,27 +461,9 @@ async fn clearing_avatar_and_banner_together_deletes_both(pool: PgPool) {
 }
 
 async fn server_with(owner: &mut Client, member: &mut Client) -> String {
-    let res = owner
-        .send(
-            Method::POST,
-            "/api/servers",
-            Some(json!({ "name": "Team" })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let server = res.body["id"].as_str().unwrap().to_owned();
-    let invite = owner
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    let code = invite.body["code"].as_str().unwrap();
-    let res = member
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let res = create_server(owner, "Team").await;
+    let server = res["id"].as_str().unwrap().to_owned();
+    join(owner, member, &server).await;
     server
 }
 
@@ -516,7 +477,7 @@ async fn watch(addr: std::net::SocketAddr, client: &Client, server: &str) -> Ws 
 /// A profile change (GEL-278) reaches every server the person is in as one
 /// `{"k": "m", "profile": …, "nickname": …, "server_avatar_url": …}`, with
 /// their nickname (GEL-91) and picture (GEL-94) in that server, and every DM peer as `pf`; a stranger hears neither.
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn profile_changes_reach_servers_and_dm_peers(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool).await;
     let mut ada = signed_in(&state, "ada@example.com", "Ada").await;
@@ -628,7 +589,7 @@ async fn profile_changes_reach_servers_and_dm_peers(pool: PgPool) {
 
 /// GEL-82: a font and a colour from fixed lists for one's name, set and
 /// cleared on `PATCH /api/me`.
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_name_style_is_set_and_cleared(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = signed_in(&state, "ada@example.com", "Ada").await;
@@ -679,7 +640,7 @@ async fn a_name_style_is_set_and_cleared(pool: PgPool) {
 
 /// GEL-335: an effect, a frame and the tint of one's card, from fixed lists
 /// and each on its own.
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_card_effect_frame_and_tint_are_set_and_cleared(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = signed_in(&state, "ada@example.com", "Ada").await;
@@ -742,7 +703,7 @@ async fn a_card_effect_frame_and_tint_are_set_and_cleared(pool: PgPool) {
 /// GEL-335: the avatar frame and its colour ride wherever the clients draw
 /// it: the friends list, the DM list and a group's members, where someone
 /// who may not read the whole card gets the frame without its colour.
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn others_see_the_avatar_frame_wherever_it_is_drawn(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = signed_in(&state, "ada@example.com", "Ada").await;
@@ -819,7 +780,7 @@ async fn others_see_the_avatar_frame_wherever_it_is_drawn(pool: PgPool) {
 /// GEL-82: the name style rides wherever others read the name it styles:
 /// the card, the member list, the friends list, the DM list and a group's
 /// members.
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn others_see_the_name_style_wherever_the_name_is_styled(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = signed_in(&state, "ada@example.com", "Ada").await;

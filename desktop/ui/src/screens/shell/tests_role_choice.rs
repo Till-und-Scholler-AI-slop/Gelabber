@@ -10,8 +10,9 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 use crate::app::testkit::{
-    FakeApi, HOME, LENA, MODERATION, Reply, STAMMGAESTE, click, click_last, click_role, launcher,
-    lena, member_workspace, wait_for, wait_for_label, wait_until_idle, workspace,
+    FakeApi, HOME, LENA, MODERATION, Reply, STAMMGAESTE, account, choose, click, click_last,
+    click_role, launcher, lena, member_workspace, wait_for, wait_for_label, wait_until_idle,
+    workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 
@@ -19,10 +20,10 @@ type Harness = egui_kittest::Harness<'static, crate::Launcher>;
 type Detail = Arc<Mutex<Value>>;
 
 const TITLE: &str = "Rollen wählen";
-const SKIP: &str = "Überspringen";
-const OPTION: &str = "Mitglieder können diese Rolle selbst wählen";
-const LOCKED: &str =
-    "Mitglieder können diese Rolle selbst wählen. Schalte das zuerst aus, um ihr Rechte zu geben.";
+/// The same choice as the step after joining.
+const STEP: &str = "Was interessiert dich?";
+const OPTION: &str = "Mitglieder können sie selbst wählen";
+const LOCKED: &str = "Selbst wählbare Rollen haben keine Rechte.";
 const ONLY_WITHOUT: &str = "Nur für Rollen ohne Rechte";
 const EVERY_MEMBER: &str = "Jedes Mitglied kann diese Rolle selbst wählen.";
 
@@ -68,10 +69,7 @@ fn api(user: Value, detail: Value) -> (FakeApi, Detail) {
             return Some(Reply::json(role.clone()));
         }
         match (method, path) {
-            ("GET", "/auth/session") => Some(Reply::json(json!({
-                "user": user, "csrf_token": "csrf", "operator": false,
-                "server_version": env!("CARGO_PKG_VERSION"),
-            }))),
+            ("GET", "/auth/session") => account(&user, method, path),
             ("GET", "/servers") => Some(Reply::json(json!([*detail]))),
             ("GET", at) if at == format!("/servers/{HOME}") => {
                 let mut shown = detail.clone();
@@ -104,18 +102,12 @@ fn switch(h: &Harness, label: &str) -> (bool, bool) {
     (node.toggled() == Some(Toggled::True), node.is_disabled())
 }
 
-fn menu(h: &mut Harness) {
-    click_role(h, Role::DisclosureTriangle, "Wohnzimmer");
-    wait_for_label(h, "Mitglieder");
-}
-
 #[test]
 fn a_new_member_picks_roles_once() {
     let _config = TempConfig::new("role-choice-join");
     let (api, _) = api(lena(), joined());
     let mut h = open(&api);
-    wait_for_label(&mut h, TITLE);
-    wait_for_label(&mut h, SKIP);
+    wait_for_label(&mut h, STEP);
     assert_eq!(switch(&h, "Stammgäste"), (false, false));
     assert_eq!(
         said(&h, "Stammgäste").as_deref(),
@@ -127,26 +119,25 @@ fn a_new_member_picks_roles_once() {
     click_role(&mut h, Role::Switch, "Stammgäste");
     wait_for_label(&mut h, "spiele");
     assert_eq!(switch(&h, "Stammgäste"), (true, false));
-    assert!(h.query_by_label(SKIP).is_none());
     click(&mut h, "Fertig");
     let closed = format!("DELETE /servers/{HOME}/members/me/role-choice");
     wait_for(&mut h, "the step closed", |_| api.saw(&closed));
     wait_until_idle(&mut h);
-    assert!(h.query_by_label(TITLE).is_none());
+    assert!(h.query_by_label(STEP).is_none());
 
     let mut again = open(&api);
     wait_until_idle(&mut again);
-    assert!(again.query_by_label(TITLE).is_none());
+    assert!(again.query_by_label(STEP).is_none());
 }
 
 #[test]
-fn the_step_can_be_skipped() {
+fn the_step_closes_without_a_choice() {
     let _config = TempConfig::new("role-choice-skip");
     let (api, detail) = api(lena(), joined());
     let mut h = open(&api);
-    click(&mut h, SKIP);
+    click(&mut h, "Fertig");
     wait_until_idle(&mut h);
-    assert!(h.query_by_label(TITLE).is_none());
+    assert!(h.query_by_label(STEP).is_none());
     let detail = detail.lock();
     assert_eq!(detail["role_choice"], false);
     assert_eq!(detail["members"][0]["role_ids"], json!([]));
@@ -162,7 +153,7 @@ fn the_step_waits_for_the_username() {
     let mut h = open(&api);
     wait_for_label(&mut h, "Wähle deinen Benutzernamen");
     wait_until_idle(&mut h);
-    assert!(h.query_by_label(TITLE).is_none());
+    assert!(h.query_by_label(STEP).is_none());
 }
 
 #[test]
@@ -174,9 +165,9 @@ fn the_server_menu_opens_the_choice() {
     let (api, detail) = api(lena(), member);
     let mut h = open(&api);
     wait_for_label(&mut h, "spiele");
-    assert!(h.query_by_label(TITLE).is_none(), "no step");
-    menu(&mut h);
-    click(&mut h, TITLE);
+    assert!(h.query_by_label(STEP).is_none(), "no step");
+    click_role(&mut h, Role::DisclosureTriangle, "Wohnzimmer");
+    choose(&mut h, &["Mehr", TITLE]);
     wait_for_label(&mut h, "Fertig");
     assert_eq!(switch(&h, "Stammgäste"), (true, false));
     click_role(&mut h, Role::Switch, "Stammgäste");
@@ -197,7 +188,7 @@ fn a_timeout_holds_the_choice() {
     member["timeout_until"] = json!(chrono::Utc::now() + chrono::TimeDelta::hours(1));
     let (api, _) = api(lena(), member);
     let mut h = open(&api);
-    wait_for_label(&mut h, TITLE);
+    wait_for_label(&mut h, STEP);
     assert_eq!(switch(&h, "Stammgäste"), (false, true));
 }
 
@@ -210,7 +201,7 @@ fn the_menu_has_no_choice_without_such_roles_or_for_the_owner() {
         let (api, _) = api(lena(), detail);
         let mut h = open(&api);
         wait_until_idle(&mut h);
-        assert!(h.query_by_label(TITLE).is_none(), "no step");
+        assert!(h.query_by_label(STEP).is_none(), "no step");
         click_role(&mut h, Role::DisclosureTriangle, "Wohnzimmer");
         wait_for_label(&mut h, "Serverprofil bearbeiten");
         assert!(h.query_by_label(TITLE).is_none());
@@ -223,10 +214,8 @@ fn workspace_detail() -> Value {
 
 /// Lena's role editor on `role`.
 fn editor(api: &FakeApi, role: &str) -> Harness {
-    let mut h = launcher(api, &format!("/s/{HOME}/settings"));
-    h.set_size(egui::vec2(1280.0, 2400.0));
+    let mut h = launcher(api, &format!("/s/{HOME}/settings#server-settings-rollen"));
     wait_for_label(&mut h, "Neue Rolle");
-    click_role(&mut h, Role::Link, "Rollen");
     click_role(&mut h, Role::Button, role);
     wait_until_idle(&mut h);
     h
@@ -237,24 +226,48 @@ fn the_editor_lets_members_pick_a_role_without_permissions() {
     let _config = TempConfig::new("role-choice-editor");
     let (api, detail) = api(lena(), workspace_detail());
     let mut h = editor(&api, "Moderation");
+    let note = |h: &Harness| {
+        let node = h.query_all_by_label(OPTION).next().expect(OPTION);
+        node.accesskit_node().description()
+    };
+    let tab = |h: &mut Harness, name: &str| {
+        click_role(h, Role::Tab, name);
+        wait_until_idle(h);
+    };
+    let show = |h: &mut Harness| {
+        h.query_all_by_label(OPTION)
+            .last()
+            .expect(OPTION)
+            .scroll_to_me();
+        h.run_steps(4);
+    };
+    tab(&mut h, "Aussehen");
     assert_eq!(switch(&h, OPTION), (false, true), "it has permissions");
-    wait_for_label(&mut h, ONLY_WITHOUT);
+    assert_eq!(note(&h).as_deref(), Some(ONLY_WITHOUT));
 
     click_role(&mut h, Role::Button, "Stammgäste");
     wait_until_idle(&mut h);
-    assert!(h.query_by_label(ONLY_WITHOUT).is_none());
+    assert_ne!(note(&h).as_deref(), Some(ONLY_WITHOUT));
+    assert!(
+        h.query_by_role_and_label(Role::TextInput, "Beschreibung")
+            .is_none()
+    );
+    tab(&mut h, "Rechte");
     assert_eq!(switch(&h, "Kanäle verwalten"), (false, false));
+    tab(&mut h, "Aussehen");
+    show(&mut h);
     click_last(&mut h, Role::Switch, OPTION);
+    wait_until_idle(&mut h);
+    tab(&mut h, "Rechte");
     wait_for_label(&mut h, LOCKED);
     assert_eq!(switch(&h, "Kanäle verwalten"), (false, true));
     wait_until_idle(&mut h);
     assert_eq!(detail.lock()["roles"][1]["self_assignable"], true);
 
-    let field = |h: &Harness| {
-        h.query_by_role_and_label(Role::TextInput, "Beschreibung")
-            .is_some()
-    };
-    assert!(field(&h));
+    tab(&mut h, "Aussehen");
+    h.get_by_role_and_label(Role::TextInput, "Beschreibung")
+        .scroll_to_me();
+    h.run_steps(4);
     click_role(&mut h, Role::TextInput, "Beschreibung");
     h.query_by_role_and_label(Role::TextInput, "Beschreibung")
         .unwrap()
@@ -279,9 +292,10 @@ fn a_channels_access_says_that_every_member_can_pick_the_role() {
     let (api, _) = api(lena(), pickable(workspace));
     let mut h = open(&api);
     super::dialogs::open_channel(&h.ctx.clone(), HOME.parse().unwrap(), None, None);
-    click_role(&mut h, Role::Button, "Zugriff");
+    click_last(&mut h, Role::Switch, "Privat");
+    click_role(&mut h, Role::CheckBox, "Stammgäste: sieht");
     wait_for(&mut h, "the note", |h| {
-        said(h, "Stammgäste").as_deref() == Some(EVERY_MEMBER)
+        said(h, "Stammgäste: sieht").as_deref() == Some(EVERY_MEMBER)
     });
-    assert_eq!(said(&h, "Moderation"), None);
+    assert_eq!(said(&h, "Moderation: sieht"), None);
 }

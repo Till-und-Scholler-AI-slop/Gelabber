@@ -6,6 +6,14 @@
 # bucket metrics. Grafana: http://127.0.0.1:3000/d/gelabber/gelabber
 # (admin / GRAFANA_ADMIN_PASSWORD, anonymous Viewer).
 
+# The same as in compose.yaml; YAML anchors do not cross files.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "10"
+    compress: "true"
+
 services:
   prometheus:
     image: prom/prometheus:v3.17.0
@@ -23,6 +31,7 @@ services:
       - api
       - media
     restart: unless-stopped
+    logging: *logging
 
   grafana:
     image: grafana/grafana:13.4.0
@@ -41,6 +50,7 @@ services:
     depends_on:
       - prometheus
     restart: unless-stopped
+    logging: *logging
 
   # Host CPU, memory and free disk. Reads the host's root read-only. The
   # host's /proc under it lists the host's mounts, not this container's, so
@@ -54,6 +64,7 @@ services:
     volumes:
       - /:/host:ro,rslave
     restart: unless-stopped
+    logging: *logging
 
   # Creates the role postgres-exporter logs in with, then exits.
   postgres-monitor-init:
@@ -71,6 +82,7 @@ services:
       postgres:
         condition: service_healthy
     restart: "no"
+    logging: *logging
 
   postgres-exporter:
     image: prometheuscommunity/postgres-exporter:v0.21.1
@@ -82,6 +94,7 @@ services:
       postgres-monitor-init:
         condition: service_completed_successfully
     restart: unless-stopped
+    logging: *logging
 
   # Writes the token Prometheus sends to MinIO's metrics endpoint, then exits.
   minio-metrics-init:
@@ -98,6 +111,7 @@ services:
       minio:
         condition: service_healthy
     restart: "no"
+    logging: *logging
 
 volumes:
   prometheus_data:

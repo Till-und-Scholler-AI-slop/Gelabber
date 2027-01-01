@@ -7,10 +7,12 @@ import { settings } from "../i18n/catalogs/settings.ts";
 import type { DeviceSession } from "./devices.ts";
 import { isOidcError, type OidcError } from "./rules.ts";
 import { signInMethods } from "./session.ts";
-import type { AuthProvider, Passkey, SignInMethods } from "./types.ts";
+import type { AuthProvider, SignInMethods } from "./types.ts";
 
 /** Where a provider flow started from Sicherheit comes back to. */
 export const SECURITY_PATH = "/settings/security";
+/** The devices, on a page of their own behind Sicherheit. */
+export const DEVICES_PATH = "/settings/devices";
 
 /** The query key of an account's sign-in methods (`GET /api/auth/methods`). */
 export function signInMethodsKey(userId: string) {
@@ -190,11 +192,6 @@ export function twoFactorOn(methods: SignInMethods): boolean {
   return methods.two_factor.since !== null;
 }
 
-/** The account's passkeys (GEL-262), oldest first. */
-export function registeredPasskeys(methods: SignInMethods): Passkey[] {
-  return methods.passkeys.registered;
-}
-
 /** A way to sign in that "Trennen" or "Entfernen" would take away. */
 export type SignInWay = { provider: string } | { passkey: string };
 
@@ -211,7 +208,7 @@ export function keepsASignIn(
   const provider = methods.providers.some(
     (p) => p.connected && !("provider" in removed && removed.provider === p.id),
   );
-  const passkey = registeredPasskeys(methods).some(
+  const passkey = methods.passkeys.registered.some(
     (p) => !("passkey" in removed && removed.passkey === p.id),
   );
   return provider || passkey;
@@ -253,7 +250,7 @@ export function disconnectConfirm(providerName: string): ConfirmRequest {
  */
 export function signOutReturn(target: "others" | { id: string }): string {
   const marker = target === "others" ? "others" : target.id;
-  return `${SECURITY_PATH}?sign_out=${encodeURIComponent(marker)}`;
+  return `${DEVICES_PATH}?sign_out=${encodeURIComponent(marker)}`;
 }
 
 const DEVICE_ID =

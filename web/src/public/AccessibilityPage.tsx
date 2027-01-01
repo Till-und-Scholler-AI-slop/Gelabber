@@ -6,10 +6,10 @@
 import { translateIn } from "../i18n/catalog.ts";
 import { public as publicPages } from "../i18n/catalogs/public.ts";
 import type { Locale } from "../i18n/locale.ts";
-import { Linked } from "./FeedbackPage.tsx";
 import { type Section, Sections } from "./HelpPage.tsx";
 import { KEY } from "./keys.ts";
 import { LegalNav, LegalTop } from "./LegalPage.tsx";
+import { Linked } from "./Linked.tsx";
 import { type PageAssets, PublicFrame } from "./PublicFrame.tsx";
 import { If } from "./Template.tsx";
 import { textsIn } from "./text.ts";
@@ -100,8 +100,7 @@ export function AccessibilityPage({
                 <h2>{text("accessibility.report.title")}</h2>
                 <p>
                   <Linked
-                    locale={locale}
-                    k="accessibility.report.body"
+                    text={text("accessibility.report.body")}
                     href={feedbackUrl(locale)}
                   />
                 </p>

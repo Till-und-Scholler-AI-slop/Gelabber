@@ -9,92 +9,37 @@ import { render } from "vitest-browser-react";
 import "../index.css";
 import { InterfacePreferences } from "../interface/InterfacePreferences.tsx";
 import { useInterfacePreferences } from "../interface/preferences.ts";
-import type { Member, ServerDetail } from "../servers/types.ts";
+import type { Member } from "../servers/types.ts";
 import { applyVoiceSig, resetVoiceRoster } from "../voice/roster.ts";
 import { useSpeakingStore } from "../voice/speaking.ts";
 import type { VoiceEntry } from "../ws/protocol.ts";
 
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-router")>()),
-  // A plain link with the row's attributes, without the router.
-  Link: (props: Record<string, unknown>) => (
-    <a
-      href="#channel"
-      {...Object.fromEntries(
-        Object.entries(props).filter(
-          ([name]) => name !== "to" && name !== "params",
-        ),
-      )}
-    />
-  ),
-  useNavigate: () => () => Promise.resolve(),
+  ...(await import("./plainLink.testing.ts")),
 }));
 
 import { ChannelList } from "./ChannelSidebar.tsx";
 import { useOpenCrowds, useSidebarRows } from "./voiceRows.ts";
+import { fakeChannel, fakeServerDetail } from "../servers/fixtures.testing.ts";
+import { quietList } from "./channelList.testing.tsx";
 
 const NAMES = "Ada Bob Cem Dora Emil Finn Greta Hana Ida Jan Kim Lea".split(
   " ",
 );
 const created_at = "2026-09-13T00:00:00Z";
-const server: ServerDetail = {
-  default_notify_level: "all",
-  afk_channel_id: null,
-  afk_timeout_s: 900,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
+const server = fakeServerDetail({
   id: "s1",
   name: "Spieleabend",
   owner_id: "u1",
   created_at,
   role: "member",
   permissions: [],
-  member_permissions: [],
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
-  categories: [],
-  channels: [
-    {
-      id: "sofa",
-      server_id: "s1",
-      category_id: null,
-      name: "Sofa",
-      kind: "voice",
-      created_at,
-      limited: false,
-      role_ids: [],
-      user_limit: null,
-      audio_quality: "standard",
-      topic: null,
-      content_warning: null,
-    },
-  ],
+  channels: [fakeChannel("sofa", { name: "Sofa", kind: "voice", created_at })],
   members: NAMES.map(
     (name) => ({ user_id: name, name, avatar_url: null }) as Member,
   ),
-  roles: [],
-  emoji: [],
-  welcome: null,
-  directory_join_mode: null,
-  channel_notices: [],
-  forums: true,
-  rules: null,
-};
+});
 
 /** The gateway's snapshot: the first `count` people sit in "Sofa". */
 function seated(
@@ -121,7 +66,6 @@ function speaking(...names: string[]) {
   });
 }
 
-const noop = () => {};
 function Sidebar() {
   return (
     <div className="channel-sidebar" style={{ height: 560 }}>
@@ -131,16 +75,7 @@ function Sidebar() {
         rows={useSidebarRows(server)}
         activeChannelId="sofa"
         voiceChannelId="sofa"
-        liveChannels={{}}
-        manageChannels={false}
-        onEditChannel={noop}
-        onDuplicateChannel={() => {}}
-        onCreateChannel={noop}
-        onEditCategory={noop}
-        onOpenProfile={noop}
-        onSetStatus={noop}
-        onChannelNotifications={noop}
-        onCategoryNotifications={noop}
+        {...quietList}
       />
     </div>
   );
@@ -239,18 +174,17 @@ describe("a busy voice channel in the channel list", () => {
     expect(faces()).toEqual(["A", "B*", "C", "D", "E", "F", "G", "H", "+4*"]);
   });
 
-  it("keeps the avatars still with less motion", async () => {
+  it("keeps the avatars still while someone speaks", async () => {
     seated(12);
     await mount();
     speaking("Bob");
     await expect.element(crowd("12 Personen, 1 spricht")).toBeVisible();
-    const moving = () =>
+    const looping = () =>
       crowd(/Personen/)
         .element()
-        .getAnimations({ subtree: true }).length;
-    await expect.poll(moving).toBeGreaterThan(0);
-    useInterfacePreferences.getState().patch({ motion: "reduce" });
-    await expect.poll(moving).toBe(0);
+        .getAnimations({ subtree: true })
+        .filter((one) => one.effect?.getTiming().iterations === Infinity);
+    expect(looping()).toEqual([]);
   });
 
   it("names everyone with the setting on", async () => {

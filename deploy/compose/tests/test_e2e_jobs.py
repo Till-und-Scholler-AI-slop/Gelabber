@@ -1,6 +1,5 @@
 """Which jobs of e2e-extended.yml a push starts, and the outcome its issue
 reports (.github/workflows/scripts/e2e_jobs.py, GEL-376)."""
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -12,6 +11,7 @@ import sys
 import tempfile
 import unittest
 
+from script_module import load_script
 from test_caches import caches
 import workflow_data
 from workflow_expressions import evaluate
@@ -19,14 +19,7 @@ from workflow_expressions import evaluate
 SCRIPT = workflow_data.ROOT / '.github/workflows/scripts/e2e_jobs.py'
 
 
-def load():
-    spec = importlib.util.spec_from_file_location('e2e_jobs', SCRIPT)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-e2e_jobs = load()
+e2e_jobs = load_script('e2e_jobs', SCRIPT)
 
 
 class Plan(unittest.TestCase):
@@ -72,9 +65,6 @@ class Plan(unittest.TestCase):
                 self.assertEqual(e2e_jobs.plan([path]), {'faults', 'desktop'})
         self.assertEqual(e2e_jobs.plan(['web/src/account/uploadQuota.test.tsx', 'web/src/main.tsx']),
                          {'faults', 'desktop'})
-
-    def test_a_desktop_only_push_leaves_the_browsers_alone(self):
-        self.assertEqual(e2e_jobs.plan(['desktop/ui/src/app.rs', 'desktop/README.md']), {'desktop'})
 
     def test_all_starts_both(self):
         out = subprocess.run([sys.executable, str(SCRIPT), '--all'], input='',

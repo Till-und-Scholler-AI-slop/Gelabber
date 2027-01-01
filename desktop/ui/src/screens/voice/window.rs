@@ -13,11 +13,6 @@ use super::picture_stats;
 use super::video::{self, Fit};
 use super::zoom::{self, Zoom};
 
-/// What the tile says when its window did not open.
-pub fn failed_text() -> &'static str {
-    gelabber_i18n::voice::window_failed()
-}
-
 #[derive(Clone, Default)]
 struct Windows {
     /// Open windows by video, with their title.
@@ -74,10 +69,7 @@ pub fn toggle(ctx: &egui::Context, key: VideoKey, label: &str) {
 pub fn retitle(ctx: &egui::Context, key: VideoKey, label: &str) {
     with(ctx, |w| {
         if let Some(open) = w.open.get_mut(&key) {
-            let now = title(label);
-            if *open != now {
-                *open = now;
-            }
+            *open = title(label);
         }
     });
 }
@@ -278,7 +270,7 @@ mod tests {
             ctx.set_embed_viewports(false);
             show(ctx, &call);
         });
-        toggle(&harness.ctx, key, "Jonas — Live");
+        toggle(&harness.ctx, key, "Live von Jonas");
         harness.step();
         let viewports = &harness.output().viewport_output;
         let output = viewports
@@ -286,23 +278,20 @@ mod tests {
             .expect("a viewport for the window");
         assert_eq!(
             output.builder.title.as_deref(),
-            Some("Jonas — Live – Gelabber")
+            Some("Live von Jonas – Gelabber")
         );
         assert!(is_open(&harness.ctx, key));
         // The tile's label in another language retitles the open window.
-        retitle(&harness.ctx, key, "Jonas — Live (English)");
+        retitle(&harness.ctx, key, "Jonas’s Live");
         harness.step();
         let title_now = harness
             .output()
             .viewport_output
             .get(&viewport_id(key))
             .and_then(|o| o.builder.title.clone());
-        assert_eq!(
-            title_now.as_deref(),
-            Some("Jonas — Live (English) – Gelabber")
-        );
+        assert_eq!(title_now.as_deref(), Some("Jonas’s Live – Gelabber"));
         // "Fenster schließen" takes it away again.
-        toggle(&harness.ctx, key, "Jonas — Live");
+        toggle(&harness.ctx, key, "Live von Jonas");
         harness.step();
         assert!(
             !harness
@@ -456,8 +445,8 @@ mod tests {
         assert!(failed(&harness.ctx, key));
         assert!(!is_open(&harness.ctx, key));
         assert_eq!(
-            failed_text(),
-            "Das Videofenster konnte nicht geöffnet werden."
+            gelabber_i18n::voice::window_failed(),
+            "Videofenster nicht geöffnet."
         );
     }
 
@@ -543,8 +532,5 @@ mod tests {
             _ => None,
         };
         assert_eq!(due(&w, serial), vec![b], "a drew it, c has none yet");
-        // No window open: nothing to wake, and no call kept for it.
-        let ctx = egui::Context::default();
-        wake(&ctx);
     }
 }

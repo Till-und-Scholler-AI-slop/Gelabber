@@ -7,8 +7,6 @@ impl Sfu {
         let c = &self.counters;
         let mut text = String::new();
         for (name, value) in [
-            ("gelabber_sfu_rooms", self.room_count()),
-            ("gelabber_sfu_peers", c.peers.load(Ordering::Relaxed)),
             ("gelabber_media_rooms", self.room_count()),
             ("gelabber_media_peers", c.peers.load(Ordering::Relaxed)),
             (
@@ -32,7 +30,7 @@ impl Sfu {
         }
         if c.stats_available.load(Ordering::Relaxed) || c.transports.load(Ordering::Relaxed) == 0 {
             // Actual delta sum from native RTP counters, including retired transports.
-            text.push_str(&format!("# HELP gelabber_media_forwarded_bytes_total Measured native RTP byte deltas including RTP headers; failed final samples may omit bytes.\n# TYPE gelabber_media_forwarded_bytes_total counter\ngelabber_media_forwarded_bytes_total {value}\n# TYPE gelabber_sfu_forwarded_bytes_total counter\ngelabber_sfu_forwarded_bytes_total {value}\n",value=c.rtp_sent.load(Ordering::Relaxed)));
+            text.push_str(&format!("# HELP gelabber_media_forwarded_bytes_total Measured native RTP byte deltas including RTP headers; failed final samples may omit bytes.\n# TYPE gelabber_media_forwarded_bytes_total counter\ngelabber_media_forwarded_bytes_total {value}\n",value=c.rtp_sent.load(Ordering::Relaxed)));
         }
         text.push_str(&format!("# TYPE gelabber_mediasoup_ice_disconnects_total counter\ngelabber_mediasoup_ice_disconnects_total {}\n",c.ice_disconnects.load(Ordering::Relaxed)));
         text.push_str(&format!("# TYPE gelabber_media_outbound_overflows_total counter\ngelabber_media_outbound_overflows_total {}\n", c.outbound_overflows.load(Ordering::Relaxed)));
@@ -66,7 +64,7 @@ impl Sfu {
                 engine.peers.load(Ordering::Relaxed)
             ));
         }
-        text.push_str("# HELP gelabber_media_rtp_packets_total Measured native source packet deltas; failed final samples may omit packets; absent when current input stats are unavailable.\n# TYPE gelabber_media_rtp_packets_total counter\n# HELP gelabber_media_rtp_jitter_ms Maximum current native source jitter converted from RTP clock ticks; absent when unavailable.\n# TYPE gelabber_media_rtp_jitter_ms gauge\n# HELP gelabber_media_rtp_lost_total Unavailable: native signed loss gauges do not preserve the previous reorder-aware monotonic counter.\n");
+        text.push_str("# HELP gelabber_media_rtp_packets_total Measured native source packet deltas; failed final samples may omit packets; absent when current input stats are unavailable.\n# TYPE gelabber_media_rtp_packets_total counter\n# HELP gelabber_media_rtp_jitter_ms Maximum current native source jitter converted from RTP clock ticks; absent when unavailable.\n# TYPE gelabber_media_rtp_jitter_ms gauge\n");
         if c.input_available.load(Ordering::Relaxed) || c.producers.load(Ordering::Relaxed) == 0 {
             text.push_str(&format!(
                 "gelabber_media_rtp_packets_total {}\n",

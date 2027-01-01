@@ -6,17 +6,16 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use gelabber_client::{
     ApiError, AudioQuality, Channel, ChannelKind, ContentWarning, Invite, Message, SharedFile,
-    StarterLayout,
 };
 use parking_lot::Mutex;
 use uuid::Uuid;
 
-use crate::screens::settings::controls::ImageFlow;
-use crate::task::Pending;
+use crate::task::{Pending, poll};
 
 /// `Place` of lastPlace.ts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,14 +57,6 @@ impl Memory {
     }
 }
 
-/// The step of the "Server hinzufügen" dialog.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AddStep {
-    Choose,
-    Create,
-    Join,
-}
-
 /// How long an invite link works, how often and which roles it gives
 /// (servers/inviteTerms.ts).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,7 +71,7 @@ pub struct Terms {
 
 impl Default for Terms {
     fn default() -> Self {
-        // "7 Tage", "Unbegrenzt".
+        // "1 Woche", "Unbegrenzt".
         Self {
             expiry: 2,
             uses: 3,
@@ -115,8 +106,6 @@ pub struct InviteState {
     pub opened_at: f64,
     /// The friends the link goes to with one click.
     pub friends: super::invite_friends::InviteFriends,
-    /// "Rollen vergeben" (GEL-127).
-    pub roles: super::invite_roles::InviteRoles,
 }
 
 impl InviteState {
@@ -137,7 +126,6 @@ impl InviteState {
             made: false,
             opened_at: chrono::Utc::now().timestamp_millis() as f64,
             friends: Default::default(),
-            roles: Default::default(),
         }
     }
 
@@ -152,148 +140,19 @@ impl InviteState {
     }
 }
 
-/// The picture chosen for a server that does not exist yet (GEL-115).
-#[derive(Default)]
-pub struct NewPicture {
-    /// From the file chooser through the crop dialog.
-    pub flow: Option<ImageFlow>,
-    pub picked: Option<PickedPicture>,
-    pub error: Option<String>,
-}
-
-/// The cropped picture as it is uploaded, and as it shows.
-pub struct PickedPicture {
-    pub data: Vec<u8>,
-    pub kind: &'static str,
-    pub shown: egui::TextureHandle,
-}
-
-/// What a new server starts with (GEL-142).
-pub enum Structure {
-    /// One of the layouts the server offers. While `layouts` is empty
-    /// (loading, failed) it gets the usual channels.
-    Starter {
-        layouts: Vec<StarterLayout>,
-        load: Option<Pending<Vec<StarterLayout>>>,
-        asked: bool,
-        /// The chosen one's id.
-        chosen: String,
-    },
-    /// What the template link with this code holds.
-    Link(String),
-}
-
-/// The layout every server had before there were others; it is chosen at
-/// first.
-const EMPTY_LAYOUT: &str = "empty";
-
-impl Default for Structure {
-    fn default() -> Self {
-        Self::Starter {
-            layouts: Vec::new(),
-            load: None,
-            asked: false,
-            chosen: EMPTY_LAYOUT.to_owned(),
-        }
-    }
-}
-
-impl Structure {
-    /// Asks once for the layouts and takes them.
-    pub fn load(&mut self, app: &crate::app::AppCtx) {
-        let Self::Starter {
-            layouts,
-            load,
-            asked,
-            ..
-        } = self
-        else {
-            return;
-        };
-        if !*asked {
-            *asked = true;
-            let http = app.client.http().clone();
-            *load = Some(Pending::spawn(app.client, async move {
-                http.starter_layouts().await.unwrap_or_default()
-            }));
-        }
-        if let Some(found) = crate::task::poll(load) {
-            *layouts = found;
-        }
-    }
-
-    /// Whether the server gets the usual channels without the user having
-    /// seen a choice.
-    pub fn usual(&self) -> bool {
-        matches!(self, Self::Starter { layouts, .. } if layouts.is_empty())
-    }
-
-    /// The user chose another layout.
-    pub fn changed(&self) -> bool {
-        matches!(self, Self::Starter { chosen, .. } if chosen != EMPTY_LAYOUT)
-    }
-
-    /// The new server's `template`.
-    pub fn template(&self) -> Option<&str> {
-        match self {
-            Self::Link(code) => Some(code),
-            Self::Starter { chosen, .. } => (!self.usual()).then_some(chosen),
-        }
-    }
-}
-
 pub enum Dialog {
-    Add {
-        step: AddStep,
-        name: String,
-        structure: Structure,
-        picture: NewPicture,
-        code: String,
-        error: Option<String>,
-        /// "create_server" was sent; the answer opens the server.
-        sent: bool,
-    },
+    /// "Server hinzufügen".
+    Add,
+    /// "Server erstellen".
+    Create(super::new_server::Form),
+    /// "Server beitreten".
+    Join(Box<super::join::Form>),
     Invite(Box<InviteState>),
-    Channel {
-        server: Uuid,
-        /// The channel being edited; `None` creates one.
-        editing: Option<Uuid>,
-        kind: ChannelKind,
-        name: String,
-        category: Option<Uuid>,
-        error: Option<String>,
-        /// The name it opened with, for the dirty check.
-        initial_name: String,
-        access: Box<ChannelAccess>,
-        /// An edited voice channel's settings (GEL-158).
-        voice_edit: Option<Box<VoiceEdit>>,
-        topic: Box<TopicEdit>,
-        warning: WarningEdit,
-        tags: Box<super::forum_tags::TagsEdit>,
-        /// An edited text channel's (GEL-337); they save by themselves.
-        webhooks: Option<Box<crate::screens::server_settings::webhooks::Webhooks>>,
-        /// A new channel's lists show the chosen category's until the
-        /// user edits one of them (GEL-95).
-        follow: bool,
-    },
-    Category {
-        server: Uuid,
-        editing: Option<Uuid>,
-        name: String,
-        error: Option<String>,
-        /// "Zugriff" and "Schreiben und Sprechen" (GEL-95), as on a
-        /// channel, and what they and the name opened with.
-        access: super::access::Selection,
-        talk: super::access::Selection,
-        initial_name: String,
-        initial_access: super::access::Selection,
-        initial_talk: super::access::Selection,
-        /// "Auch auf {n} Kanäle übertragen" is checked.
-        apply: bool,
-    },
+    Channel(Box<super::channel_dialog::ChannelForm>),
+    Category(Box<super::channel_dialog::CategoryForm>),
     /// The status of a voice channel's call (GEL-162).
     CallStatus(super::call_status::Edit),
-    /// The account's nickname in one server (GEL-91).
+    /// What the account shows in one server (GEL-91, GEL-94).
     ServerProfile(Box<super::server_profile::Edit>),
     /// "Rollen wählen" (GEL-163).
     RoleChoice(super::role_choice::Edit),
@@ -306,6 +165,10 @@ pub enum Dialog {
     /// A group's name, members and leaving (GEL-311).
     Group(Box<super::groups::GroupDialog>),
     NewMessage(NewMessage),
+    /// "Freund hinzufügen".
+    AddFriend(super::add_friend::Form),
+    /// "Gesendete Anfragen".
+    SentRequests,
     /// "Neuer Beitrag" (GEL-272).
     NewPost(Box<crate::screens::chat::forum::new_post::Draft>),
     /// A post's title or tags.
@@ -405,24 +268,58 @@ pub struct TopicEdit {
     pub saved: String,
 }
 
-/// A channel's newest messages for the overview's "Verpasst" card.
-pub struct Missed {
-    /// The `latest_order` they were fetched for.
-    pub order: Option<i64>,
-    pub shown: Option<Vec<Message>>,
-    pub pending: Option<Pending<Option<Vec<Message>>>>,
+/// After a failed fetch of a [`Refetched`].
+const RETRY_AFTER: Duration = Duration::from_secs(10);
+
+/// What the overview fetched for one of its cards: `shown` stays while it
+/// is fetched again.
+pub struct Refetched<T> {
+    /// The `latest_order` it was fetched for.
+    key: Option<i64>,
+    shown: Option<T>,
+    pending: Option<Pending<Option<T>>>,
     /// After a failed fetch: when to ask again.
-    pub retry_at: Option<std::time::Instant>,
+    retry_at: Option<Instant>,
 }
 
-/// A server's newest shared files for the overview's "Geteilt".
-pub struct SharedFiles {
-    /// The newest `latest_order` of its channels when they were fetched.
-    pub key: Option<i64>,
-    pub shown: Vec<SharedFile>,
-    pub pending: Option<Pending<Option<Vec<SharedFile>>>>,
-    /// After a failed fetch: when to ask again.
-    pub retry_at: Option<std::time::Instant>,
+impl<T: Clone + Send + 'static> Refetched<T> {
+    pub fn new(key: Option<i64>, pending: Pending<Option<T>>) -> Self {
+        Self {
+            key,
+            shown: None,
+            pending: Some(pending),
+            retry_at: None,
+        }
+    }
+
+    /// What there is now; asks again once `key` is another one. A failed
+    /// fetch keeps what was there and asks again later.
+    pub fn follow(
+        &mut self,
+        ctx: &egui::Context,
+        key: Option<i64>,
+        fetch: impl FnOnce() -> Pending<Option<T>>,
+    ) -> Option<T> {
+        if let Some(fetched) = poll(&mut self.pending) {
+            if fetched.is_some() {
+                self.shown = fetched;
+                self.retry_at = None;
+            } else {
+                self.retry_at = Some(Instant::now() + RETRY_AFTER);
+            }
+        }
+        let left = (self.retry_at).map(|at| at.saturating_duration_since(Instant::now()));
+        let retry = left.is_some_and(|left| left.is_zero());
+        if let Some(left) = left {
+            ctx.request_repaint_after(left);
+        }
+        if (self.key != key || retry) && self.pending.is_none() {
+            self.key = key;
+            self.retry_at = None;
+            self.pending = Some(fetch());
+        }
+        self.shown.clone()
+    }
 }
 
 #[derive(Default)]
@@ -431,27 +328,22 @@ pub struct ShellState {
     pub account: Option<Uuid>,
     pub memory: HashMap<Uuid, Memory>,
     pub dialog: Option<Dialog>,
-    pub server_menu: bool,
     /// channel → the overview card's messages.
-    pub missed: HashMap<Uuid, Missed>,
+    pub missed: HashMap<Uuid, Refetched<Vec<Message>>>,
     /// server → the overview's shared files.
-    pub shared: HashMap<Uuid, SharedFiles>,
+    pub shared: HashMap<Uuid, Refetched<Vec<SharedFile>>>,
     /// server → how its welcome text shows.
     pub welcome: HashMap<Uuid, super::welcome::View>,
-    /// channel → the text in the overview's reply field.
-    pub replies: HashMap<Uuid, String>,
-    /// A picture of the overview's cards shown large.
-    pub lightbox: Option<crate::screens::chat::attachments::Lightbox>,
-    /// A text file of the overview's cards opened large.
-    pub text_view: Option<crate::screens::chat::text_file::TextView>,
     /// The channel asked for last (GEL-178), until the server has it.
     pub creating_channel: Option<super::new_channel::Creating>,
     /// The new voice channel whose row is still to be shown.
     pub new_in_list: Option<super::new_channel::NewInList>,
     /// The location the route effects ran for last.
     pub effects_for: Option<String>,
-    /// A server just created: its overview opens the invite dialog.
-    pub invite_prompt: Option<(Uuid, String)>,
+    /// The first server, while its owner names it.
+    pub first_server: Option<super::new_server::Form>,
+    /// server → the invite link its first steps show.
+    pub first_links: HashMap<Uuid, InviteState>,
     /// The menu of a channel, category, server or conversation row.
     pub row_menu: Option<super::row_menu::Open>,
     /// The full voice channels whose people the user unfolded to names.
@@ -504,5 +396,36 @@ pub fn memory(ctx: &egui::Context, user: Option<Uuid>) -> Memory {
 pub fn remember(ctx: &egui::Context, user: Option<Uuid>, f: impl FnOnce(&mut Memory)) {
     if let Some(user) = user {
         with(ctx, |s| f(s.memory.entry(user).or_default()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The window sleeps until a failed fetch is tried again: each frame asks
+    /// to be woken for it, not only the one that saw it fail.
+    #[test]
+    fn a_failed_fetch_wakes_the_window_to_try_again() {
+        let ctx = egui::Context::default();
+        let failed = || Pending::<Option<u8>>::thread(&ctx, || None, || None);
+        let mut card = Refetched::new(None, failed());
+        let mut frame = || {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                card.follow(ui.ctx(), None, failed);
+            });
+            out.textures_delta.clear();
+            let wake = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+            (card.retry_at.is_some(), wake)
+        };
+        while !frame().0 {
+            std::thread::yield_now();
+        }
+        // The answer itself asks for the next frames.
+        for _ in 0..5 {
+            frame();
+        }
+        let (waits, wake) = frame();
+        assert!(waits && wake <= RETRY_AFTER, "{wake:?}");
     }
 }

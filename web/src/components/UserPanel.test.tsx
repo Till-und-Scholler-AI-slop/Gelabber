@@ -102,7 +102,6 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
 
 import { useSession as useAccount } from "../auth/store.ts";
 import type { User } from "../auth/types.ts";
-import { setLocale } from "../i18n/locale.ts";
 import { bindDraftAccount, saveDraft } from "../messages/drafts.ts";
 import {
   resetPendingMessages,
@@ -112,9 +111,8 @@ import {
 import { useConfirm } from "./confirm.ts";
 import { resetEditDrafts, setEditDraft } from "./editDrafts.ts";
 import { logOut, switchTo } from "./logout.tsx";
-import { accountStep } from "./accountKeys.ts";
 import { mayReload } from "./reload.ts";
-import { AccountMenu, UserPanel } from "./UserPanel.tsx";
+import { UserPanel } from "./UserPanel.tsx";
 import { ownPresence, panelSubtitle, presenceLine } from "./userPresence.ts";
 
 const lena = {
@@ -162,18 +160,8 @@ describe("logging out", () => {
     controller: new AbortController(),
   });
 
-  it("asks with nothing to lose too", async () => {
-    const pending = await asked();
-    expect(pending?.title).toBe("Von Gelabber abmelden?");
-    expect(pending?.message).toBeUndefined();
-    expect(renderToStaticMarkup(pending?.details)).toContain(
-      "Auf diesem Gerät nicht mehr fragen",
-    );
-    expect(fixture.logout).not.toHaveBeenCalled();
-  });
-
   it("names a message that is not sent yet", async () => {
-    const unsent = "Noch nicht gesendete Nachrichten gehen verloren.";
+    const unsent = "Ungesendete Nachrichten gehen verloren.";
     saveAttempt(queued());
     const pending = await asked();
     expect(pending?.message).toBe(unsent);
@@ -224,7 +212,7 @@ describe("user panel subtitle", () => {
     expect(panelSubtitle(presenceLine("o", auto), null)).toBe("Online");
     expect(panelSubtitle(presenceLine("i", auto), "")).toBe("Abwesend");
     expect(panelSubtitle(presenceLine("o", auto), "Zocke gerade")).toBe(
-      "Online · Zocke gerade",
+      "Online, Zocke gerade",
     );
   });
 
@@ -234,7 +222,7 @@ describe("user panel subtitle", () => {
     const dnd = { mode: "dnd" as const, until: "2026-11-15T17:30:00Z" };
     expect(presenceLine("d", dnd, now)).toMatch(/^Nicht stören bis \d\d:\d\d$/);
     expect(panelSubtitle(presenceLine("d", dnd, now), "Zocke")).toMatch(
-      /^Nicht stören bis \d\d:\d\d · Zocke$/,
+      /^Nicht stören bis \d\d:\d\d, Zocke$/,
     );
     const later = { mode: "dnd" as const, until: "2026-11-18T17:30:00Z" };
     expect(presenceLine("d", later, now)).toMatch(
@@ -256,39 +244,7 @@ describe("user panel subtitle", () => {
   });
 });
 
-/** The account menu's entries (the popover's lower part), as rendered. */
-const menuMarkup = (
-  feedback = false,
-  unread = false,
-  waiting = 0,
-  schedules = false,
-) =>
-  renderToStaticMarkup(
-    <AccountMenu
-      feedback={feedback}
-      unread={unread}
-      waiting={waiting}
-      schedules={schedules}
-      onDone={() => undefined}
-      onDialog={() => undefined}
-    />,
-  );
-const menuLabels = (markup: string) =>
-  [...markup.matchAll(/<(?:a|button)[^>]*role="menuitem"[^>]*>([^<]+)</g)].map(
-    ([, label]) => label,
-  );
-
 describe("switching accounts (GEL-281)", () => {
-  const account = (id: string, name: string, current = false) => ({
-    id,
-    name,
-    username: name.toLowerCase(),
-    avatar_url: null,
-    avatar_decoration: null,
-    accent_color: null,
-    current,
-    push: current,
-  });
   beforeEach(() => {
     fixture.voice = { status: "idle" };
     fixture.leaveVoice.mockReset();
@@ -302,52 +258,6 @@ describe("switching accounts (GEL-281)", () => {
     fixture.accounts = undefined;
     fixture.session = { user: null, operator: false };
     useAccount.setState({ user: null });
-  });
-
-  it("lists the accounts signed in here, the one in use checked, then Konto hinzufügen", () => {
-    fixture.accounts = {
-      accounts: [account("u1", "Lena", true), account("u2", "Verein")],
-      max: 5,
-    };
-    const markup = menuMarkup();
-    expect(markup).toContain(">Konto wechseln</div>");
-    const rows = [
-      ...markup.matchAll(
-        /role="menuitemradio" aria-checked="(true|false)" class="shell-menu-item account-switch">.*?<span class="shell-menu-label">(.*?)<\/span>/g,
-      ),
-    ].map(([, checked, label]) => [
-      checked,
-      label!.replace(/<small>/g, " | ").replace(/<\/small>/g, ""),
-    ]);
-    expect(rows).toEqual([
-      ["true", "Lena | @lena | Benachrichtigungen auf diesem Gerät"],
-      ["false", "Verein | @verein"],
-    ]);
-    expect(markup).toMatch(
-      /role="menuitem" class="shell-menu-item"><span class="shell-menu-label">Konto hinzufügen<\/span>/,
-    );
-    expect(menuLabels(markup)).toEqual([
-      "Profil bearbeiten",
-      "Tastenkürzel",
-      "Hilfe",
-      "Abmelden",
-      "Von allen Konten abmelden",
-    ]);
-  });
-
-  it("offers no second sign-out with one account, and no sixth account", () => {
-    fixture.accounts = { accounts: [account("u1", "Lena", true)], max: 5 };
-    expect(menuLabels(menuMarkup())).not.toContain("Von allen Konten abmelden");
-
-    fixture.accounts = {
-      accounts: ["Lena", "A", "B", "C", "D"].map((name, i) =>
-        account(`u${i + 1}`, name, i === 0),
-      ),
-      max: 5,
-    };
-    expect(menuMarkup()).toMatch(
-      /<button type="button" role="menuitem" class="shell-menu-item" disabled="">.*?Konto hinzufügen<small>Höchstens 5 Konten<\/small>/,
-    );
   });
 
   it("switches without a question when nothing would end", async () => {
@@ -383,166 +293,6 @@ describe("switching accounts (GEL-281)", () => {
   });
 });
 
-describe("account menu", () => {
-  afterEach(() => {
-    fixture.session = { user: null, operator: false };
-  });
-
-  it("is a menu of the account's entries, without Einstellungen", () => {
-    fixture.session = { user: lena, operator: false };
-    const markup = menuMarkup();
-    expect(markup).toMatch(/^<div role="menu" aria-label="Benutzermenü"/);
-    expect(menuLabels(markup)).toEqual([
-      "Profil bearbeiten",
-      "Tastenkürzel",
-      "Hilfe",
-      "Abmelden",
-    ]);
-    expect(markup).toMatch(/is-danger"[^>]*>Abmelden</);
-    // A line under the status card, one before the accounts and one before
-    // signing out.
-    expect(markup.match(/<hr class="shell-menu-separator"\/>/g)).toHaveLength(
-      3,
-    );
-    expect(markup).toContain('href="/settings/profile"');
-  });
-
-  // GEL-206.
-  it("opens the help pages in a new tab, in the interface language", () => {
-    fixture.session = { user: lena, operator: false };
-    expect(menuMarkup()).toContain(
-      '<a href="/de/hilfe" target="_blank" rel="noopener" role="menuitem" class="shell-menu-item">Hilfe</a>',
-    );
-    setLocale("en", { persist: false });
-    const english = menuMarkup();
-    expect(menuLabels(english)).toEqual([
-      "Edit profile",
-      "Keyboard shortcuts",
-      "Help",
-      "Sign out",
-    ]);
-    expect(english).toContain('href="/en/help"');
-    setLocale("de", { persist: false });
-  });
-
-  it("offers Betrieb to an operator, before Abmelden", () => {
-    fixture.session = { user: lena, operator: true };
-    const markup = menuMarkup();
-    expect(menuLabels(markup)).toEqual([
-      "Profil bearbeiten",
-      "Tastenkürzel",
-      "Hilfe",
-      "Betrieb",
-      "Abmelden",
-    ]);
-    expect(markup).toContain('href="/operator/servers"');
-  });
-
-  it("says how much is open in Betrieb, with a dot", () => {
-    fixture.session = { user: lena, operator: true };
-    expect(menuLabels(menuMarkup(false, false, 3))).toEqual([
-      "Profil bearbeiten",
-      "Tastenkürzel",
-      "Hilfe",
-      "Betrieb (3 offen)",
-      "Abmelden",
-    ]);
-    expect(menuMarkup(false, false, 3)).toContain(
-      'Betrieb (3 offen)<span class="unread-dot" aria-hidden="true"></span></a>',
-    );
-    expect(menuMarkup()).not.toContain("unread-dot");
-    setLocale("en", { persist: false });
-    expect(menuLabels(menuMarkup(false, false, 3))).toContain(
-      "Operations (3 open)",
-    );
-    setLocale("de", { persist: false });
-  });
-
-  it("puts Feedback geben after the profile while feedback is on", () => {
-    fixture.session = { user: lena, operator: true };
-    expect(menuLabels(menuMarkup(true))).toEqual([
-      "Profil bearbeiten",
-      "Feedback geben",
-      "Tastenkürzel",
-      "Hilfe",
-      "Betrieb",
-      "Abmelden",
-    ]);
-    expect(menuMarkup(true)).not.toContain("unread-dot");
-    expect(menuMarkup(true, true)).toContain(
-      'Feedback geben<span class="sr-only">, neue Antwort auf dein Feedback</span><span class="unread-dot" aria-hidden="true"></span></button>',
-    );
-  });
-
-  it("leads to the scheduled messages where the server has them (GEL-96)", () => {
-    fixture.session = { user: lena, operator: false };
-    expect(menuLabels(menuMarkup(true, false, 0, true))).toEqual([
-      "Profil bearbeiten",
-      "Geplante Nachrichten",
-      "Feedback geben",
-      "Tastenkürzel",
-      "Hilfe",
-      "Abmelden",
-    ]);
-  });
-
-  it("opens Settings › App for the desktop app on Windows and Linux (GEL-274)", () => {
-    fixture.session = { user: lena, operator: true };
-    fixture.install = { standalone: false, desktop: "linux" };
-    const markup = menuMarkup(true);
-    expect(menuLabels(markup)).toEqual([
-      "Profil bearbeiten",
-      "Feedback geben",
-      "Tastenkürzel",
-      "Hilfe",
-      "Desktop-App",
-      "Betrieb",
-      "Abmelden",
-    ]);
-    expect(markup).toContain(
-      '<a href="/settings/app" role="menuitem" class="shell-menu-item">Desktop-App</a>',
-    );
-    fixture.install = { standalone: false, desktop: null };
-    expect(menuLabels(menuMarkup(true))).not.toContain("Desktop-App");
-  });
-
-  it("starts with the presence modes, the current one checked (#590)", () => {
-    fixture.session = { user: lena, operator: false };
-    // A server render reads the store's first state: automatic.
-    const markup = menuMarkup();
-    const radios = [
-      ...markup.matchAll(
-        /role="menuitemradio" aria-checked="(true|false)"[^>]*data-presence-mode="(\w+)"/g,
-      ),
-    ].map(([, checked, mode]) => [mode, checked]);
-    expect(radios).toEqual([
-      ["auto", "true"],
-      ["idle", "false"],
-      ["dnd", "false"],
-      ["invisible", "false"],
-    ]);
-    // Away and the others ask for how long first; automatic does not.
-    expect(markup.match(/aria-expanded="false"/g)).toHaveLength(3);
-    expect(markup).toContain('<span class="presence-mode__dot gel-presence-d"');
-    // The modes come before the account's entries.
-    expect(markup.indexOf("Nicht stören")).toBeLessThan(
-      markup.indexOf("Profil bearbeiten"),
-    );
-  });
-
-  it("moves with the arrows, round the ends, and up into the status field", () => {
-    expect(accountStep("ArrowDown", 0, 3)).toBe(1);
-    expect(accountStep("ArrowDown", 2, 3)).toBe(0);
-    expect(accountStep("ArrowUp", 2, 3)).toBe(1);
-    // -1: the status field above the menu.
-    expect(accountStep("ArrowUp", 0, 3)).toBe(-1);
-    expect(accountStep("Home", 2, 3)).toBe(0);
-    expect(accountStep("End", 0, 3)).toBe(2);
-    expect(accountStep("Enter", 0, 3)).toBeNull();
-    expect(accountStep("ArrowLeft", 0, 3)).toBeNull();
-  });
-});
-
 describe("user panel", () => {
   beforeEach(() => {
     fixture.session = { user: lena, operator: false };
@@ -554,24 +304,11 @@ describe("user panel", () => {
   });
   const html = () => renderToStaticMarkup(<UserPanel />);
 
-  it("has the avatar's popover and the gear, and no chevron", () => {
+  it("has the avatar's menu and the gear, and no chevron", () => {
     const markup = html();
-    expect(markup).not.toContain("<details");
-    expect(markup).not.toContain("<summary");
     expect(markup).toMatch(
-      /<button type="button" class="user-panel-profile" aria-haspopup="dialog" aria-expanded="false">/,
+      /<button type="button" class="user-panel-profile" aria-haspopup="menu" aria-expanded="false">/,
     );
-  });
-
-  it("opens Settings from the gear, in a call too", () => {
-    for (const status of ["idle", "joined"]) {
-      fixture.voice = { status };
-      const markup = html();
-      expect(markup).toMatch(
-        /<a href="\/settings\/appearance" class="shell-icon-button" aria-label="Einstellungen"/,
-      );
-      expect(markup).not.toContain("Anrufeinstellungen");
-    }
   });
 
   it("carries an unread reply's dot on the avatar, and says so", () => {
@@ -645,24 +382,6 @@ describe("reloading the installed app", () => {
     useConfirm.setState({ pending: null });
     fixture.install = { standalone: false, desktop: null };
     fixture.session = { user: null, operator: false };
-  });
-
-  it("offers Neu laden only in the installed app, before Abmelden", () => {
-    fixture.session = { user: lena, operator: false };
-    expect(menuLabels(menuMarkup())).toEqual([
-      "Profil bearbeiten",
-      "Tastenkürzel",
-      "Hilfe",
-      "Abmelden",
-    ]);
-    fixture.install = { standalone: true, desktop: null };
-    expect(menuLabels(menuMarkup())).toEqual([
-      "Profil bearbeiten",
-      "Tastenkürzel",
-      "Hilfe",
-      "Neu laden",
-      "Abmelden",
-    ]);
   });
 
   it("reloads at once outside a call", async () => {

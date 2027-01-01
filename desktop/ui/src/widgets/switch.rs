@@ -52,28 +52,27 @@ impl Widget for Switch<'_> {
             let t = ui.ctx().animate_bool_with_time(
                 response.id,
                 *self.on,
-                motion::time(ui.ctx(), motion::STANDARD),
+                motion::time(ui.ctx(), motion::SMALL),
             );
-            let alpha = if self.disabled { 0.5 } else { 1.0 };
-            let track = lerp(c.surface, c.accent, t).gamma_multiply(alpha);
-            let border = lerp(c.border_strong, c.accent, t).gamma_multiply(alpha);
-            // `opacity` dims the switch as one picture: the knob shows the
-            // page under it, not the dimmed track.
-            let knob = lerp(c.muted, c.accent_ink, t);
-            let knob = if self.disabled {
-                crate::theme::mix(c.bg, knob, f64::from(alpha))
+            // One that cannot be turned is quiet, on or off: what is on
+            // still stands out from it.
+            let (on, edge, knob_off, knob_on) = if self.disabled {
+                (c.border_strong, c.border_strong, c.border_strong, c.bg)
             } else {
-                knob
+                (c.text, c.border_strong, c.muted, c.bg)
             };
+            let track = lerp(c.surface, on, t);
+            let border = lerp(edge, on, t);
+            let knob = lerp(knob_off, knob_on, t);
             let painter = ui.painter();
             if response.has_focus() && keyboard_focus(ui.ctx()) {
                 focus_ring(painter, rect, 11.0, &theme);
             }
             painter.rect(
                 rect,
-                corner(11.0),
+                corner(theme.radius.full),
                 track,
-                Stroke::new(1.0, border),
+                super::line(ui.ctx(), border),
                 StrokeKind::Inside,
             );
             let center = Pos2::new(rect.left() + 1.0 + 3.0 + 7.0 + 16.0 * t, rect.center().y);
@@ -177,9 +176,9 @@ impl Widget for Checkbox<'_> {
         if ui.is_rect_visible(rect) {
             let alpha = if self.disabled { 0.5 } else { 1.0 };
             let (fill, border) = if *self.checked {
-                (c.accent, c.accent)
+                (c.text, c.text)
             } else {
-                (c.bg, c.border_strong)
+                (theme.field.bg, theme.field.border)
             };
             let radius = if self.radio {
                 self.size / 2.0
@@ -194,16 +193,16 @@ impl Widget for Checkbox<'_> {
                 rect,
                 corner(radius),
                 fill.gamma_multiply(alpha),
-                Stroke::new(1.0, border.gamma_multiply(alpha)),
+                super::line(ui.ctx(), border.gamma_multiply(alpha)),
                 StrokeKind::Inside,
             );
             let scale = ui.ctx().animate_bool_with_time(
                 response.id,
                 *self.checked,
-                motion::time(ui.ctx(), motion::FAST),
+                motion::time(ui.ctx(), motion::FEEDBACK),
             );
             if scale > 0.0 {
-                let ink = c.accent_ink.gamma_multiply(alpha);
+                let ink = c.bg.gamma_multiply(alpha);
                 if self.radio {
                     painter.circle_filled(rect.center(), 4.0 * scale, ink);
                 } else {

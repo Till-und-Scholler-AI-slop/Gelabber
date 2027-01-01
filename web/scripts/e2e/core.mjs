@@ -30,17 +30,17 @@ async function contentInRest(actor, id, text) {
     { status: response.status },
   );
 }
-export async function ensureAccount(actor, base) {
-  const current = await api(actor, "/auth/session");
+export async function ensureAccount(actor, base, request = api) {
+  const current = await request(actor, "/auth/session");
   if (current.body.user?.id === actor.id) return;
-  if (current.body.user) await api(actor, "/auth/logout", "POST");
+  if (current.body.user) await request(actor, "/auth/logout", "POST");
   await navigate(actor, "/login", base);
   await actor.page.getByLabel("E-Mail-Adresse").fill(actor.email);
   await actor.page.getByLabel("Passwort", { exact: true }).fill(actor.password);
   await click(actor, "Anmelden");
   await actor.page.waitForURL((u) => !u.pathname.includes("login"));
   check(
-    (await api(actor, "/auth/session")).body.user?.id === actor.id,
+    (await request(actor, "/auth/session")).body.user?.id === actor.id,
     "fixture-account-restoration-failed",
   );
 }
@@ -175,7 +175,7 @@ export async function coreScenarios(h, f) {
         .click();
       await f.owner.page
         .getByRole("dialog", { name: "Profil von E2E Member" })
-        .getByRole("button", { name: "Nachricht senden", exact: true })
+        .getByRole("button", { name: "Nachricht", exact: true })
         .click();
       await f.owner.page.waitForURL(/\/d\//);
       f.dmPath = new URL(f.owner.page.url()).pathname;
@@ -215,10 +215,8 @@ export async function coreScenarios(h, f) {
         .getByRole("navigation", { name: "Server", exact: true })
         .getByRole("link", { name: "Direktnachrichten", exact: true })
         .click();
-      await f.member.page.getByRole("link", { name: /^Anfragen/ }).click();
-      await f.member.page
-        .getByRole("heading", { name: "Nachrichtenanfragen", exact: true })
-        .waitFor();
+      await f.member.page.getByRole("link", { name: /^Leute/ }).click();
+      await f.member.page.waitForURL(/\/d\/friends$/);
       const dm = await api(f.watcher, "/dms", "POST", {
         user_id: f.member.id,
       });
@@ -239,7 +237,7 @@ export async function coreScenarios(h, f) {
       // No reload, navigation or manual fetch on the recipient. The row
       // shows who asks and the start of the message (GEL-318).
       const request = f.member.page
-        .getByRole("list", { name: "Nachrichtenanfragen" })
+        .getByRole("list", { name: /^Offene Anfragen/ })
         .getByRole("listitem")
         .filter({ hasText: "E2E Watch" })
         .filter({ hasText: "E2E synthetic message request" });

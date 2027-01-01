@@ -5,7 +5,8 @@
 //! module so there is no public object URL without a membership check.
 //! With `ATTACHMENT_DELIVERY=proxy` (#348) the upload link points at this
 //! module instead of MinIO, and downloads stream through it as well, so
-//! browsers only ever talk to the app's own origin.
+//! browsers only ever talk to the app's own origin. Thumbnails always stream
+//! through it, so that a browser can keep them (GEL-1034).
 
 pub mod cleanup;
 pub mod media;
@@ -13,6 +14,7 @@ pub mod metadata;
 pub mod quota;
 pub mod shared;
 pub mod sniff;
+pub mod thumbs;
 pub mod validate;
 pub mod voice;
 
@@ -24,7 +26,8 @@ use axum::body::Body as RawBody;
 use axum::extract::{Query, State};
 use axum::http::header::{
     ACCEPT_RANGES, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_RANGE,
-    CONTENT_SECURITY_POLICY, CONTENT_TYPE, RANGE, VARY, X_CONTENT_TYPE_OPTIONS,
+    CONTENT_SECURITY_POLICY, CONTENT_TYPE, ETAG, IF_NONE_MATCH, RANGE, VARY,
+    X_CONTENT_TYPE_OPTIONS,
 };
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Json, Redirect, Response};
@@ -35,6 +38,7 @@ use tracing::info;
 use uuid::Uuid;
 
 use crate::auth::session::CurrentUser;
+use crate::avatars::store_internal;
 use crate::csrf::CSRF_HEADER;
 use crate::error::{ApiError, FieldErrors};
 use crate::json::Body;
@@ -70,6 +74,12 @@ pub fn router() -> Router<AppState> {
 /// same 60 minutes a signed MinIO link and its cached copy live
 /// (`storage::GET_TTL`, accepted for access revocation).
 const PROXIED_CACHE: HeaderValue = HeaderValue::from_static("private, max-age=3600");
+
+/// How long a browser may show a thumbnail again without asking. After that
+/// it asks with the `ETag`, and access is checked before the `304`. Accepted
+/// by Rafael on 2026-12-30 with 30 minutes as the most, in the browser's own
+/// cache only: no `stale-while-revalidate`, no shared cache.
+const THUMBNAIL_CACHE: HeaderValue = HeaderValue::from_static("private, max-age=1800");
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct Attachment {
@@ -154,13 +164,11 @@ impl From<AttachmentRow> for Attachment {
 }
 
 #[derive(Debug, FromRow)]
-#[allow(dead_code)]
 struct PendingRow {
     id: Uuid,
     channel_id: Uuid,
     uploader_id: Uuid,
     object_key: String,
-    filename: String,
     content_type: String,
     size_bytes: i64,
     message_id: Option<Uuid>,
@@ -185,7 +193,6 @@ impl PendingRow {
 }
 
 #[derive(Debug, FromRow)]
-#[allow(dead_code)]
 struct StoredRow {
     id: Uuid,
     message_id: Option<Uuid>,
@@ -352,7 +359,8 @@ struct DownloadParams {
     /// `?download=1`: the file to save, not to show (see `ObjectStore::download`).
     #[serde(default)]
     download: Option<String>,
-    /// `?size=400|800`: a picture's thumbnail with that long edge (#574).
+    /// `?size=400|800`: a picture's thumbnail with that long edge (#574),
+    /// from the API in both delivery modes (see `thumbnail`).
     /// Until the media worker has made it, the original, not to be cached.
     #[serde(default)]
     size: Option<String>,
@@ -363,6 +371,7 @@ struct DownloadRow {
     #[sqlx(flatten)]
     row: StoredRow,
     thumb_type: Option<String>,
+    media_version: i16,
 }
 
 async fn download(
@@ -383,9 +392,13 @@ async fn download(
             )])));
         }
     };
-    let DownloadRow { row, thumb_type } = sqlx::query_as::<_, DownloadRow>(
+    let DownloadRow {
+        row,
+        thumb_type,
+        media_version,
+    } = sqlx::query_as::<_, DownloadRow>(
         "SELECT id, message_id, channel_id, uploader_id, object_key, \
-                filename, content_type, size_bytes, thumb_type \
+                filename, content_type, size_bytes, thumb_type, media_version \
          FROM attachments WHERE id = $1 \
            AND (message_id IS NOT NULL OR scheduled_id IS NOT NULL OR expires_at > now())",
     )
@@ -419,21 +432,22 @@ async fn download(
     let save = params.download.as_deref() == Some("1") || !is_inline(&row.content_type);
     let disposition =
         content_disposition(if save { "attachment" } else { "inline" }, &row.filename);
-    // A thumbnail when one was asked for and exists; while the worker has
-    // not made it yet, the original, which the browser must not keep under
-    // the thumbnail's URL.
-    let thumb = match (edge, &thumb_type) {
-        (Some(edge), Some(kind)) if !save => {
-            Some((media::thumb_key(&row.object_key, edge), kind.as_str()))
-        }
-        _ => None,
-    };
-    let interim = edge.is_some() && thumb.is_none() && !save;
-    let thumbnail = thumb.is_some();
-    let (object_key, served) = match thumb {
-        Some((key, kind)) => (key, kind),
-        None => (row.object_key.clone(), served_type(&row.content_type)),
-    };
+    if let (Some(edge), Some(kind), false) = (edge, &thumb_type, save) {
+        let key = media::thumb_key(&row.object_key, edge);
+        return thumbnail(
+            &state,
+            &key,
+            kind,
+            &disposition,
+            media_version,
+            &request_headers,
+        )
+        .await;
+    }
+    // Until the worker has made the thumbnail, the original, which the
+    // browser must not keep under the thumbnail's URL.
+    let interim = edge.is_some() && !save;
+    let served = served_type(&row.content_type);
     // One clock read: the link's signing window and the redirect's cache
     // time must come from the same window.
     let now = SystemTime::now();
@@ -443,7 +457,7 @@ async fn download(
     let body = state
         .store
         .serve(
-            &object_key,
+            &row.object_key,
             served,
             // Always signed, so MinIO never replays one sent with the PUT.
             Some(disposition.as_str()),
@@ -475,18 +489,72 @@ async fn download(
             Ok(streamed(&disposition, served, save || interim, object))
         }
         Err(StoreError::NotFound) => Err(ApiError::NotFound),
-        Err(StoreError::RangeNotSatisfiable) => {
-            let mut response = StatusCode::RANGE_NOT_SATISFIABLE.into_response();
-            // The original's length; a thumbnail's is not in the row.
-            if !thumbnail
-                && let Ok(value) = HeaderValue::from_str(&format!("bytes */{}", row.size_bytes))
-            {
-                response.headers_mut().insert(CONTENT_RANGE, value);
-            }
-            Ok(response)
-        }
+        Err(StoreError::RangeNotSatisfiable) => Ok(range_not_satisfiable(Some(row.size_bytes))),
         Err(err) => Err(store_internal(err)),
     }
+}
+
+/// A thumbnail for a caller whose access was just checked: through the API
+/// in both delivery modes, at an address that stays the same. A signed link
+/// changes with its window, and the browser then loads every picture it
+/// already has again. A `Range` is answered with the whole thumbnail.
+async fn thumbnail(
+    state: &AppState,
+    key: &str,
+    content_type: &str,
+    disposition: &str,
+    media_version: i16,
+    request_headers: &HeaderMap,
+) -> Result<Response, ApiError> {
+    // The bytes at this address change only when the worker makes them anew.
+    let tag = format!("\"{media_version}\"");
+    let mut response = if holds(request_headers, &tag) {
+        let vary = [(VARY, HeaderValue::from_static("Cookie"))];
+        (StatusCode::NOT_MODIFIED, vary).into_response()
+    } else {
+        let read = state.thumbnails.get(&state.store, key, media_version).await;
+        match read {
+            Ok(bytes) => {
+                let object = StoredObject {
+                    content_range: None,
+                    content_length: Some(bytes.len() as u64),
+                    ranges: false,
+                    body: RawBody::from(bytes),
+                };
+                streamed(disposition, content_type, false, object)
+            }
+            Err(StoreError::NotFound) => return Err(ApiError::NotFound),
+            Err(err) => return Err(store_internal(err)),
+        }
+    };
+    let headers = response.headers_mut();
+    headers.insert(CACHE_CONTROL, THUMBNAIL_CACHE);
+    if let Ok(value) = HeaderValue::from_str(&tag) {
+        headers.insert(ETAG, value);
+    }
+    Ok(response)
+}
+
+/// Whether `If-None-Match` names `tag`; a proxy may have made it weak.
+fn holds(request_headers: &HeaderMap, tag: &str) -> bool {
+    request_headers
+        .get_all(IF_NONE_MATCH)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .map(str::trim)
+        .any(|held| held.strip_prefix("W/").unwrap_or(held) == tag)
+}
+
+/// `416` for a range outside the object, with its `size` when known.
+pub(crate) fn range_not_satisfiable(size: Option<i64>) -> Response {
+    let mut response = StatusCode::RANGE_NOT_SATISFIABLE.into_response();
+    if let Some(size) = size
+        && let Ok(value) = HeaderValue::from_str(&format!("bytes */{size}"))
+    {
+        response.headers_mut().insert(CONTENT_RANGE, value);
+    }
+    response
 }
 
 /// The bytes through the API (proxy delivery, memory store), with the
@@ -762,7 +830,7 @@ pub async fn check_uploads(
         return Ok(());
     }
     let rows = sqlx::query_as::<_, PendingRow>(
-        "SELECT id, channel_id, uploader_id, object_key, filename, \
+        "SELECT id, channel_id, uploader_id, object_key, \
                 content_type, size_bytes, message_id, scheduled_id, \
                 expires_at <= now() AS expired, stripped_size \
          FROM attachments WHERE id = ANY($1)",
@@ -865,9 +933,9 @@ pub async fn bind_to_message(
     held: Option<Uuid>,
 ) -> Result<Vec<Attachment>, ApiError> {
     let mut bound = Vec::with_capacity(ids.len());
-    for id in ids {
+    for (place, id) in (0_i64..).zip(ids) {
         let row = sqlx::query_as::<_, PendingRow>(
-            "SELECT id, channel_id, uploader_id, object_key, filename, \
+            "SELECT id, channel_id, uploader_id, object_key, \
                     content_type, size_bytes, message_id, scheduled_id, \
                     expires_at <= now() AS expired, stripped_size \
              FROM attachments WHERE id = $1 FOR UPDATE",
@@ -880,11 +948,14 @@ pub async fn bind_to_message(
             return Err(invalid());
         }
         // The quota triggers account the size as reserved (the upload's);
-        // from now on the file is the one without metadata.
+        // from now on the file is the one without metadata. `created_at`
+        // keeps the order the message names its files in: uploads overlap,
+        // and one that broke off starts again after the others.
         let updated = sqlx::query_as::<_, AttachmentRow>(concat!(
             "UPDATE attachments SET message_id = $2, scheduled_id = NULL, \
                  channel_id = (SELECT channel_id FROM messages WHERE id = $2), \
                  quota_state='consumed', \
+                 created_at = now() + $3 * interval '1 microsecond', \
                  size_bytes = COALESCE(stripped_size, size_bytes) \
              WHERE id = $1 AND message_id IS NULL \
                AND (scheduled_id IS NOT NULL OR expires_at > clock_timestamp()) \
@@ -893,6 +964,7 @@ pub async fn bind_to_message(
         ))
         .bind(id)
         .bind(message_id)
+        .bind(place)
         .fetch_optional(&mut **tx)
         .await?
         .ok_or_else(invalid)?;
@@ -1038,7 +1110,7 @@ pub async fn describe(
         )
         .bind(id)
         .bind(message_id)
-        .bind(PICTURE_TYPES)
+        .bind(&validate::IMAGE_TYPES[..])
         .fetch_optional(&mut **tx)
         .await?;
         let Some(before) = before else {
@@ -1083,17 +1155,6 @@ pub async fn mark_spoilers(
     .await?
     .rows_affected();
     Ok(changed > 0)
-}
-
-/// The types shown as pictures ([`validate::is_image`]): only they take an
-/// alt text.
-pub(crate) const PICTURE_TYPES: &[&str] = &["image/jpeg", "image/png", "image/gif", "image/webp"];
-
-pub(crate) fn store_internal(err: StoreError) -> ApiError {
-    match err {
-        StoreError::Unconfigured => ApiError::Internal("object store is not configured".into()),
-        other => ApiError::Internal(format!("object store: {other}")),
-    }
 }
 
 #[cfg(test)]

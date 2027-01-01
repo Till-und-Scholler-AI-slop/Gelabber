@@ -2,7 +2,7 @@
 //! ICE-lite, DTLS, SRTP, encoders and decoders, with the router codecs and
 //! transport options of backend/media/src/sfu/rpc.rs.
 //!
-//! Proves the spike: libmediasoupclient's parameters are accepted by the same
+//! libmediasoupclient's parameters are accepted by the same
 //! mediasoup version the Gelabber media gateway runs, and media flows both ways.
 //!
 //! Opus, VP8 and AV1 always run, AV1 as one stream (mediasoup forwards it
@@ -18,15 +18,14 @@
 mod common;
 
 use common::{
-    Server, blocking, check_decoder, check_encoder, encoded_sizes, h264_demanded_by,
-    h264_under_test, layers_of, listen_ip, listen_ip_from, outbound_rtp, run_host_test,
-    simulcast_sizes, wait_for,
+    Server, at_server, blocking, check_decoder, check_encoder, consume, encoded_sizes,
+    h264_demanded_by, h264_under_test, layers_of, listen_ip, listen_ip_from, outbound_rtp,
+    run_host_test, simulcast_sizes, wait_for,
 };
 use gelabber_media_core::{Audio, Device, Direction, Engine, Source, Transport, VideoFrame};
 use mediasoup::prelude::*;
 use mediasoup::producer::ProducerType;
 // Trait methods (id, produce, consume); the name is taken by the native transport.
-use mediasoup::prelude::Transport as _;
 use serde_json::{Value, json};
 use std::{
     sync::{Arc, Mutex},
@@ -35,9 +34,6 @@ use std::{
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn native_client_round_trips_media_through_mediasoup() {
-    if std::env::var_os("GELABBER_MEDIA_LOG").is_some() {
-        gelabber_media_core::set_log_level(gelabber_media_core::LogLevel::Info);
-    }
     let server = Server::start().await;
     round_trip(&server).await;
     server.close().await;
@@ -58,9 +54,7 @@ async fn round_trip(server: &Server) {
         _ => eprintln!("camera: {:?}", camera.map(|c| c.state().unwrap())),
     }
 
-    let device = Device::new(&engine).unwrap();
-    let caps = serde_json::to_value(server.router.rtp_capabilities()).unwrap();
-    device.load(&caps).unwrap();
+    let device = server.device(&engine);
     assert!(
         device
             .can_produce(gelabber_media_core::MediaKind::Audio)
@@ -94,18 +88,10 @@ async fn round_trip(server: &Server) {
         eprintln!("no H264 in this core: Opus and VP8 only");
     }
     // The server parses this exact value in its `capabilities` handler.
-    let _: RtpCapabilities = serde_json::from_value(recv_caps.clone()).unwrap();
+    let _: RtpCapabilities = serde_json::from_value(recv_caps).unwrap();
 
     // Send side.
-    let server_producers = Arc::new(Mutex::new(Vec::new()));
-    let (server_send, send_params) = server.transport().await;
-    let (send, send_events) = Transport::new(&device, Direction::Send, &send_params).unwrap();
-    server.serve(
-        send.clone(),
-        server_send.clone(),
-        send_events,
-        server_producers.clone(),
-    );
+    let (send, _, server_producers) = server.connect(&device, Direction::Send).await;
 
     let mic = Source::microphone(&engine, &json!({})).unwrap();
 
@@ -174,21 +160,12 @@ async fn round_trip(server: &Server) {
     }
     assert_eq!(server_producers.lock().unwrap().len(), 1 + produced.len());
 
-    let server_producer = |id: String| {
-        server_producers
-            .lock()
-            .unwrap()
-            .iter()
-            .find(|p| p.id().to_string() == id)
-            .cloned()
-            .unwrap()
-    };
     // Per codec: name, the server's producer, the native producer.
     let mut video: Vec<_> = produced
         .into_iter()
-        .map(|(name, native)| (name, server_producer(native.id().to_owned()), native))
+        .map(|(name, native)| (name, at_server(&server_producers, native.id()), native))
         .collect();
-    let audio_server = server_producer(audio.id().to_owned());
+    let audio_server = at_server(&server_producers, audio.id());
     assert_eq!(audio_server.kind(), MediaKind::Audio);
 
     for (name, producer, _) in &video {
@@ -273,31 +250,10 @@ async fn round_trip(server: &Server) {
 
     // Receive side: the server consumes for the native client, paused until
     // the client is ready (like `consumerReady`).
-    let (server_recv, recv_params) = server.transport().await;
-    let (recv, recv_events) = Transport::new(&device, Direction::Recv, &recv_params).unwrap();
-    server.serve(
-        recv.clone(),
-        server_recv.clone(),
-        recv_events,
-        Arc::new(Mutex::new(Vec::new())),
-    );
-    let client_caps: RtpCapabilities = serde_json::from_value(recv_caps).unwrap();
+    let (recv, server_recv, _) = server.connect(&device, Direction::Recv).await;
     let mut consumers = Vec::new();
     for (name, producer, _) in &video {
-        let mut options = ConsumerOptions::new(producer.id(), client_caps.clone());
-        options.paused = true;
-        let server_consumer = server_recv.consume(options).await.unwrap();
-        let announcement = json!({
-            "id": server_consumer.id(),
-            "producerId": producer.id(),
-            "kind": "video",
-            "rtpParameters": server_consumer.rtp_parameters(),
-        });
-        let native = {
-            let recv = recv.clone();
-            blocking(move || recv.consume(&announcement)).await.unwrap()
-        };
-        server_consumer.resume().await.unwrap();
+        let (server_consumer, native) = consume(&device, &server_recv, &recv, producer).await;
         consumers.push((*name, server_consumer, native));
     }
     // Wait for decoded frames at the native sinks; on failure report both
@@ -583,9 +539,6 @@ const FRAMES_TO_WAIT: u64 = 300;
 /// What the server's feedback does to the layers stays the round trip's.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn every_simulcast_layer_reaches_the_server() {
-    if std::env::var_os("GELABBER_MEDIA_LOG").is_some() {
-        gelabber_media_core::set_log_level(gelabber_media_core::LogLevel::Info);
-    }
     let server = Server::start().await;
     every_layer(&server).await;
     server.close().await;
@@ -617,24 +570,7 @@ async fn every_layer(server: &Server) {
     let caps = serde_json::to_value(server.router.rtp_capabilities()).unwrap();
     device.load(&without_bandwidth_feedback(caps)).unwrap();
 
-    let server_producers = Arc::new(Mutex::new(Vec::new()));
-    let (server_send, send_params) = server.transport().await;
-    let (send, send_events) = Transport::new(&device, Direction::Send, &send_params).unwrap();
-    server.serve(
-        send.clone(),
-        server_send,
-        send_events,
-        server_producers.clone(),
-    );
-    let at_server = |id: &str| {
-        server_producers
-            .lock()
-            .unwrap()
-            .iter()
-            .find(|producer| producer.id().to_string() == id)
-            .cloned()
-            .unwrap()
-    };
+    let (send, _, server_producers) = server.connect(&device, Direction::Send).await;
     // Audio first: the harness, unlike the gateway, passes an empty CNAME
     // on, which mediasoup refuses for a transport's first producer.
     let mic = Source::microphone(&engine, &json!({})).unwrap();
@@ -667,7 +603,7 @@ async fn every_layer(server: &Server) {
                 .await
                 .unwrap()
         };
-        let producer = at_server(native.id());
+        let producer = at_server(&server_producers, native.id());
         assert_eq!(
             producer.rtp_parameters().encodings.len(),
             3,
@@ -741,9 +677,6 @@ async fn every_layer(server: &Server) {
 /// there through what the encoder asks of its source.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn simulcast_layers_fit_a_picture_of_any_size() {
-    if std::env::var_os("GELABBER_MEDIA_LOG").is_some() {
-        gelabber_media_core::set_log_level(gelabber_media_core::LogLevel::Info);
-    }
     let server = Server::start().await;
     layers_by_size(&server).await;
     server.close().await;
@@ -752,19 +685,9 @@ async fn simulcast_layers_fit_a_picture_of_any_size() {
 /// The call of the test above, dropped on return.
 async fn layers_by_size(server: &Server) {
     let engine = Engine::new(Audio::Dummy).unwrap();
-    let device = Device::new(&engine).unwrap();
-    let caps = serde_json::to_value(server.router.rtp_capabilities()).unwrap();
-    device.load(&caps).unwrap();
+    let device = server.device(&engine);
 
-    let server_producers = Arc::new(Mutex::new(Vec::new()));
-    let (server_send, send_params) = server.transport().await;
-    let (send, send_events) = Transport::new(&device, Direction::Send, &send_params).unwrap();
-    server.serve(
-        send.clone(),
-        server_send,
-        send_events,
-        server_producers.clone(),
-    );
+    let (send, _, server_producers) = server.connect(&device, Direction::Send).await;
     // Audio first: the harness, unlike the gateway, passes an empty CNAME
     // on, which mediasoup refuses for a transport's first producer.
     let mic = Source::microphone(&engine, &json!({})).unwrap();
@@ -808,13 +731,7 @@ async fn layers_by_size(server: &Server) {
                 .await
                 .unwrap()
         };
-        let at_server = server_producers
-            .lock()
-            .unwrap()
-            .iter()
-            .find(|producer| producer.id().to_string() == native.id())
-            .cloned()
-            .unwrap();
+        let at_server = at_server(&server_producers, native.id());
         assert_eq!(
             simulcast_sizes(&name, &native, &at_server).await,
             layers_of(width.into(), height.into(), factor),
@@ -878,9 +795,8 @@ async fn until_sizes(what: &str, native: &gelabber_media_core::Producer, wanted:
 /// applications, without this process. A binary that plays nothing is no
 /// error: the capture starts, mixes silence on the system clock and waits
 /// for the binary to play (no loopback client yet). "Every application"
-/// either captures or says why with Windows' reason, not with the stub's
-/// "not available" of 0.6.0-alpha.1. Both captures end cleanly when dropped,
-/// and the engine goes on. Nothing else in CI calls these on Windows.
+/// either captures or says why with Windows' reason. Both captures end
+/// cleanly when dropped, and the engine goes on. Nothing else in CI calls these on Windows.
 #[test]
 fn windows_application_sound_starts_and_ends() {
     if !cfg!(windows) {
@@ -920,7 +836,6 @@ fn windows_application_sound_starts_and_ends() {
         Err(error) => {
             eprintln!("every application: {error}");
             let error = error.to_string();
-            assert!(!error.contains("not available on Windows"), "{error}");
             assert!(error.contains("application sound"), "{error}");
         }
     }

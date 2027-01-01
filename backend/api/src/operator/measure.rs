@@ -8,7 +8,6 @@
 //! would, and writes their audit rows as [`Actor::System`]. Any API process
 //! may run it: each lift is one statement that only one of them wins.
 
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -176,24 +175,16 @@ pub fn send(state: &AppState, (email, locale): (String, Locale), mail: Mail, tar
 /// Starts the worker once per process: every [`SWEEP_EVERY`] it lifts the
 /// measures whose end date passed.
 pub fn start(state: AppState) {
-    let Some(every) = state.workers.measure_expiry else {
-        return;
-    };
-    if state.measure_worker_started.swap(true, Ordering::AcqRel) {
-        return;
-    }
-    tokio::spawn(async move {
-        loop {
-            tokio::time::sleep(every).await;
-            if state.db.is_closed() {
-                break;
-            }
+    state.start_worker(
+        state.workers.measure_expiry,
+        &state.measure_worker_started,
+        |state| async move {
             match sweep(&state).await {
                 Ok(()) => state.worker_passes.finished(Worker::MeasureExpiry),
                 Err(err) => warn!(error = ?err, "measure expiry sweep failed"),
             }
-        }
-    });
+        },
+    );
 }
 
 /// Lifts every block, delisting and disabling whose `until` is not after

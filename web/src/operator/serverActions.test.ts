@@ -96,18 +96,18 @@ describe("server row menu", () => {
     const entries = serverMenuEntries(server, on);
     expect(labels(entries)).toEqual([
       "Inhaber anschreiben",
-      "Inhaberschaft übertragen",
+      "Server übergeben",
       "separator",
       "Aus dem Verzeichnis nehmen",
       "Server sperren",
     ]);
-    pick(entries, "Inhaberschaft übertragen").onSelect();
+    pick(entries, "Server übergeben").onSelect();
     expect(on.transfer).toHaveBeenCalledOnce();
     // Your own server: nobody to write to, but it can still change hands.
     expect(
       labels(serverMenuEntries(server, { ...on, message: undefined })),
     ).toEqual([
-      "Inhaberschaft übertragen",
+      "Server übergeben",
       "separator",
       "Aus dem Verzeichnis nehmen",
       "Server sperren",

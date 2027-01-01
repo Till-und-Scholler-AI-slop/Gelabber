@@ -26,20 +26,14 @@ vi.mock("../auth/mail.ts", async (original) => ({
 import { ApiError } from "../api/client.ts";
 import { resetSessionForTests } from "../auth/session.ts";
 import { useSession } from "../auth/store.ts";
-import type { User } from "../auth/types.ts";
 import { setLocale } from "../i18n/locale.ts";
 import { ConfirmEmailPage } from "./ConfirmEmailPage.tsx";
+import { fakeUser } from "../auth/user.testing.ts";
 
-const lena: User = {
-  id: "u1",
+const lena = fakeUser("u1", "Lena", {
   email: "lena@example.test",
-  name: "Lena",
-  username: "lena",
-  username_chosen: true,
-  avatar_url: null,
   created_at: "2026-01-01T00:00:00Z",
-  locale: "de",
-};
+});
 
 /** The page opened from the mail; the confirmation answers `answer`. */
 async function open(answer: () => Promise<unknown>) {
@@ -93,7 +87,9 @@ describe("the page of the confirmation link", () => {
     // A signed-in tab asks for its account again, with the new address.
     expect(api).toHaveBeenCalledWith("/auth/session");
     await expect
-      .element(page.getByRole("link", { name: "Sicherheit öffnen" }))
+      .element(
+        page.getByRole("link", { name: "Anmeldung & Sicherheit öffnen" }),
+      )
       .toBeVisible();
   });
 
@@ -122,9 +118,30 @@ describe("the page of the confirmation link", () => {
     await expect
       .element(
         page.getByText(
-          "Diese Adresse gehört inzwischen zu einem anderen Konto. Deine bisherige Adresse bleibt.",
+          "Diese Adresse gehört zu einem anderen Konto. Deine bisherige bleibt.",
         ),
       )
       .toBeVisible();
+  });
+
+  it("names a server fault and tries again", async () => {
+    const answers = [
+      () =>
+        Promise.reject(
+          new ApiError("internal", 500, "", {}, null, {
+            error: "internal",
+            request_id: "0123456789abcdef",
+          }),
+        ),
+      () => Promise.resolve({ email: "neu@example.test" }),
+    ];
+    await open(() => answers.shift()!());
+    await expect
+      .element(page.getByRole("alert"))
+      .toHaveTextContent(
+        "Etwas ist schiefgelaufen. Referenz: 0123456789abcdef",
+      );
+    await page.getByRole("button", { name: "Erneut versuchen" }).click();
+    await expect.element(heading("E-Mail-Adresse geändert")).toBeVisible();
   });
 });

@@ -3,7 +3,10 @@
 ci.yml pipes the pull request's changed files into this script and starts
 only the jobs of the areas it prints. `--all` (release pull requests, manual
 runs, pushes without a known starting point) starts every area; the paths on
-its stdin, if any, only decide whether MinIO builds from source. The prefixes
+its stdin, if any, only decide whether MinIO builds from source. `--passed`
+names areas, separated by commas, whose jobs passed this tree already
+(tested_tree.py) and do not start; it leaves the images alone. `--pull-request`
+leaves out the images of which only sources changed. The prefixes
 are the one list of what belongs to an area, so the deployment tests ask this
 script too.
 """
@@ -12,11 +15,14 @@ import re
 import sys
 
 CI = '.github/workflows/ci.yml'
+MIRROR = '.github/workflows/scripts/docker-hub-mirror.sh'
 AREAS = {
     # upgrade-from.sh picks and checks the upgrade test's release in the rust
-    # job, with previous_release.sh.
+    # job, with previous_release.sh; the others start its containers.
     'backend': ('backend/', 'rust-toolchain.toml', '.dockerignore', CI,
-                '.github/workflows/scripts/previous_release.sh', '.github/workflows/scripts/upgrade-from.sh'),
+                '.github/workflows/scripts/previous_release.sh', '.github/workflows/scripts/upgrade-from.sh',
+                '.github/workflows/scripts/start-databases.sh', '.github/workflows/scripts/start-minio.sh',
+                '.github/workflows/scripts/pull-official-images.sh', MIRROR),
     # The emoji data is generated into the backend, the web client and the
     # desktop app, and checked in web-lint-build; landingImage.test.mjs reads the
     # drawn preview the landing page must not show.
@@ -40,12 +46,15 @@ AREAS = {
                 'deploy/compose/tests/prerequisites.py', 'deploy/compose/tests/workflow_data.py',
                 'deploy/compose/tests/workflow_expressions.py', 'deploy/compose/tests/requirements.txt',
                 # The workflows that build, store and release the desktop app,
-                # and the scripts they install with.
+                # and the scripts they install with and start the package
+                # jobs' container with (GEL-757).
                 CI, '.github/workflows/desktop-native.yml', '.github/workflows/desktop-arch-repo.yml',
                 '.github/workflows/desktop-flatpak.yml',
                 '.github/workflows/desktop-release.yml', '.github/workflows/desktop-caches.yml',
                 '.github/workflows/libwebrtc-store.yml', '.github/workflows/scripts/apt-install.sh',
-                '.github/workflows/scripts/rust-toolchain.sh', '.github/workflows/scripts/install-nextest.sh'),
+                '.github/workflows/scripts/rust-toolchain.sh', '.github/workflows/scripts/install-nextest.sh',
+                '.github/workflows/scripts/start-build-container.sh',
+                '.github/workflows/scripts/pull-official-images.sh'),
     # What the media core's own tests read (desktop-native.yml): the core, its
     # C++ and libwebrtc, its test kit, the nextest profiles, the toolchain,
     # the test packages and the steps. A pull request that changes none of it
@@ -72,7 +81,7 @@ AREAS = {
                'web/Dockerfile', 'desktop/packaging/updater.pub'),
     'minio': ('deploy/compose/minio/', 'deploy/compose/mc/', 'deploy/compose/minio-init.sh',
               'deploy/compose/compose.yaml',
-              CI, '.github/workflows/minio-images.yml', '.github/workflows/publish-minio.yml'),
+              CI, MIRROR, '.github/workflows/minio-images.yml', '.github/workflows/publish-minio.yml'),
 }
 # What the minio job builds the MinIO server and mc from, each on its own;
 # otherwise it checks the published pinned image (minio-images.yml).
@@ -86,9 +95,18 @@ WEB_UNIT_TESTS = re.compile(r'web/src/.+\.test\.[^/]+')
 # integration tests (cargo only wants a declared test target to exist, which
 # the Rust jobs check too), the web client's unit tests (the image's `npm run
 # build` type-checks them, as web-lint-build does) and the web scripts
-# other than the public pages' prerender, which `npm run build` runs.
+# other than the public pages' prerender, the compressed copies and the
+# differences to the last releases, which the image build runs.
 NOT_BUILT = (re.compile(r'backend/[^/]+/tests/.+'), WEB_UNIT_TESTS,
-             re.compile(r'web/scripts/(?!public-pages/).+'))
+             re.compile(r'web/scripts/(?!public-pages/|(?:compress-assets|release-differences)\.mjs$).+'))
+# Sources of the api and web images: a pull request that changes nothing else
+# of an image does not build it, because the Rust test build and
+# web-lint-build compile the same files. Only the image build of the push
+# after the merge (image-cache in ci.yml) finds a file the Dockerfile fails to
+# copy, or a dependency feature that only another crate or the tests turn on
+# (GEL-773). The media image always builds: ci.yml also starts it.
+SOURCES = {'api': re.compile(r'backend/(?:api|shared)/src/.+|backend/api/migrations/.+'),
+           'web': re.compile(r'web/src/.+')}
 # The app images a pull request builds (without pushing). Each builds when
 # one of its inputs changes: its Dockerfile, what that copies from the
 # context (test_changes.py reads the COPY lines), the context's
@@ -96,12 +114,12 @@ NOT_BUILT = (re.compile(r'backend/[^/]+/tests/.+'), WEB_UNIT_TESTS,
 # never a path of NOT_BUILT.
 IMAGES = (
     {'name': 'api', 'context': '.', 'file': 'backend/api/Dockerfile',
-     'inputs': ('.dockerignore', CI, 'rust-toolchain.toml',
+     'inputs': ('.dockerignore', CI, MIRROR, 'rust-toolchain.toml',
                 'backend/Cargo.toml', 'backend/Cargo.lock', 'backend/api/', 'backend/shared/',
                 'backend/media/Cargo.toml', 'backend/build/debian-snapshot.sources',
                 'backend/build/rust-build-ca.sh', 'backend/build/rust-deps-recipe.sh')},
     {'name': 'media', 'context': '.', 'file': 'backend/media/Dockerfile',
-     'inputs': ('.dockerignore', CI, 'rust-toolchain.toml',
+     'inputs': ('.dockerignore', CI, MIRROR, 'rust-toolchain.toml',
                 'backend/Cargo.toml', 'backend/Cargo.lock', 'backend/media/', 'backend/shared/',
                 'backend/api/Cargo.toml', 'backend/build/debian-snapshot.sources',
                 'backend/build/rust-build-ca.sh', 'backend/build/rust-deps-recipe.sh',
@@ -110,7 +128,7 @@ IMAGES = (
                 'backend/build/install-mediasoup-debian-build-tools.sh',
                 'backend/build/check-media-image.py')},
     {'name': 'web', 'context': 'web', 'file': 'web/Dockerfile',
-     'inputs': ('web/', CI)},
+     'inputs': ('web/', CI, MIRROR)},
 )
 
 def touches(path, prefixes):
@@ -125,11 +143,15 @@ def areas(paths):
             if any(touches(path, prefixes) for path in paths)}
 
 
-def images(paths):
-    """The names of the images whose inputs the changed paths touch."""
+def images(paths, pull_request=False):
+    """The names of the images whose inputs the changed paths touch; for a
+    pull request without those of which only SOURCES changed."""
     paths = [path for path in paths if path and not any(rule.fullmatch(path) for rule in NOT_BUILT)]
-    return {image['name'] for image in IMAGES
-            if any(touches(path, image['inputs']) for path in paths)}
+
+    def builds(image, path):
+        sources = SOURCES.get(image['name']) if pull_request else None
+        return touches(path, image['inputs']) and not (sources and sources.fullmatch(path))
+    return {image['name'] for image in IMAGES if any(builds(image, path) for path in paths)}
 
 
 def outputs(touched, built, minio_build=frozenset()):
@@ -150,7 +172,9 @@ def main(argv):
     if every:
         touched, built = set(AREAS), {image['name'] for image in IMAGES}
     else:
-        touched, built = areas(paths), images(paths)
+        touched, built = areas(paths), images(paths, '--pull-request' in argv)
+    if '--passed' in argv:
+        touched -= set(argv[argv.index('--passed') + 1].split(','))
     # Unchanged sources: the minio job checks the published images, and
     # builds them only when they are missing (GEL-578; 4 minutes of Go).
     minio_build = {name for name, prefixes in MINIO_BUILD.items()

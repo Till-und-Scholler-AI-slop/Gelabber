@@ -7,7 +7,6 @@ should make, pushes only what was tagged, and a pushed image carries the
 label of the build it was tagged from. A bare repository is its origin, with
 main.
 """
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -17,6 +16,8 @@ import tempfile
 import textwrap
 import unittest
 from unittest.mock import patch
+
+from script_module import load_script
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / '.github/workflows/scripts/minio_source.py'
@@ -244,18 +245,11 @@ class Publish(unittest.TestCase):
         self.assertEqual(self.calls('push'), [])
 
 
-def load():
-    spec = importlib.util.spec_from_file_location('minio_source', SCRIPT)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
 class WaitFor(unittest.TestCase):
     """promote waits, with a bound, for the tag to be built from the release commit."""
 
     def wait(self, answers, bound=60):
-        source = load()
+        source = load_script('minio_source', SCRIPT)
         now, slept = [0], []
 
         def sleep(seconds):
@@ -278,7 +272,7 @@ class WaitFor(unittest.TestCase):
 
     def test_an_index_ends_the_wait_at_once(self):
         # Waiting does not turn an index into a single image: no 15 minutes.
-        source = load()
+        source = load_script('minio_source', SCRIPT)
         now, slept = [0], []
 
         def sleep(seconds):

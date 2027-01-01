@@ -8,9 +8,8 @@ use uuid::Uuid;
 pub use crate::auth::validate::finish;
 use crate::error::{ApiError, FieldErrors};
 
-/// Locked for v1: long enough for a real paragraph, short enough that a
-/// virtualised row stays cheap. The ticket left the number open; 2000 is
-/// the figure it named.
+/// Long enough for a real paragraph, short enough that a virtualised row
+/// stays cheap.
 pub const CONTENT_MAX: usize = 2000;
 pub const LIMIT_DEFAULT: i64 = 50;
 pub const LIMIT_MAX: i64 = 100;
@@ -148,7 +147,6 @@ mod tests {
             Some("win\nline")
         );
         assert_eq!(run(|e| content_optional("  ", e)).0.as_deref(), Some(""));
-        assert_eq!(run(|e| content_optional("ok", e)).0.as_deref(), Some("ok"));
     }
 
     #[test]

@@ -207,11 +207,6 @@ impl Loopback {
         self.port
     }
 
-    /// The address the listener is bound to.
-    pub fn local_addr(&self) -> std::io::Result<std::net::SocketAddr> {
-        self.listener.local_addr()
-    }
-
     /// Waits for `GET /callback?state={state}&…`. Any other request gets a
     /// `404` and the receiver keeps waiting; the matching one gets a page
     /// saying the window can be closed (in the app's language), and then
@@ -550,7 +545,7 @@ mod tests {
     #[tokio::test]
     async fn binds_only_to_ipv4_loopback() {
         let loopback = Loopback::bind().await.unwrap();
-        let addr = loopback.local_addr().unwrap();
+        let addr = loopback.listener.local_addr().unwrap();
         assert_eq!(addr.ip(), std::net::IpAddr::from([127, 0, 0, 1]));
         assert_eq!(addr.port(), loopback.port());
         // The server takes ports from 1024 on.
@@ -595,12 +590,12 @@ mod tests {
             (
                 gelabber_i18n::Locale::De,
                 "lang=\"de\"",
-                "Du kannst dieses Fenster schließen und zu Gelabber zurückkehren.",
+                "Fertig. Geh zurück zu Gelabber.",
             ),
             (
                 gelabber_i18n::Locale::En,
                 "lang=\"en\"",
-                "You can close this window and return to Gelabber.",
+                "Done. Go back to Gelabber.",
             ),
         ] {
             let _language = gelabber_i18n::on_this_thread(locale);
@@ -631,7 +626,7 @@ mod tests {
         assert_eq!(error.code(), "expired");
         assert_eq!(
             error.to_string(),
-            "Die Anmeldung ist abgelaufen oder wurde in einem anderen Browser gestartet. Bitte noch einmal versuchen."
+            "Anmeldung abgelaufen. Versuche es noch einmal."
         );
         assert!(TcpStream::connect(("127.0.0.1", port)).await.is_err());
     }

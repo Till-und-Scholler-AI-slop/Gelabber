@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  REASON_MAX,
+  validateReason,
   namesServer,
   ROLE_NAME_MAX,
   validateRoleName,
@@ -61,5 +63,16 @@ describe("role names (validate::role_name)", () => {
     expect(validateRoleName("All Members")).toBe("taken");
     expect(validateRoleName("stammgäste", ["Stammgäste"])).toBe("taken");
     expect(validateRoleName("Stammgäste", ["Moderation"])).toBeNull();
+  });
+});
+
+describe("the reason of a kick or ban (audit::reason)", () => {
+  it("is optional, up to 500 characters, without control characters", () => {
+    expect(REASON_MAX).toBe(500);
+    expect(validateReason("  ")).toBeNull();
+    expect(validateReason(` ${"ä".repeat(500)} `)).toBeNull();
+    expect(validateReason("ä".repeat(501))).toBe("too_long");
+    expect(validateReason("Zeile eins\nZeile zwei\t.")).toBeNull();
+    expect(validateReason("a\u0000b")).toBe("invalid");
   });
 });

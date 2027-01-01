@@ -14,20 +14,21 @@ export function FormField({
   hint,
   error,
   children,
-  className,
 }: {
   id: string;
+  /** `null` where the control names itself. */
   label: ReactNode;
   hint?: ReactNode;
   error?: string | null | undefined;
   children: ReactNode;
-  className?: string;
 }) {
   return (
-    <div className={["ui-form-field", className].filter(Boolean).join(" ")}>
-      <label htmlFor={id} className="ui-label">
-        {label}
-      </label>
+    <div className="ui-form-field">
+      {label === null ? null : (
+        <label htmlFor={id} className="ui-label">
+          {label}
+        </label>
+      )}
       {children}
       {error ? (
         <p id={`${id}-error`} className="ui-field-error">

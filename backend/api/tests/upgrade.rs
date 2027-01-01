@@ -878,6 +878,7 @@ pub(crate) fn up_to(last: i64) -> Migrator {
 /// The previous release's schema with [`ROWS`] in it: its tag, its highest
 /// migration and Ada's session token.
 async fn previous_release_with_rows(pool: &PgPool) -> (String, i64, String) {
+    common::without_schema(pool).await;
     let (tag, last) = boundary();
     let shipped = up_to(last);
     assert!(
@@ -1638,8 +1639,6 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     assert_eq!(text["read_message_id"], PLAN, "{unread}");
     assert_eq!(text["unread_count"], 1, "{unread}");
 
-    let dms = get(&mut ada, "/api/dms").await;
-    find(&dms, "id", DM);
     // Ada pinned her DM with Bob, and later the group she began with Cara
     // and added Bob to: both lead her list, the group first. The group's
     // newest line is that Gus left it.

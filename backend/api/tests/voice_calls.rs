@@ -17,26 +17,17 @@ use uuid::Uuid;
 use common::redis_url;
 use common::ws::{Ws, connect, send, until};
 
-fn gateway() -> Gateway {
+pub fn gateway() -> Gateway {
     Gateway::new(
         redis::Client::open(redis_url()).unwrap(),
         8,
         Duration::from_secs(10),
-        Duration::from_secs(2),
     )
-}
-
-async fn redis_conn() -> redis::aio::MultiplexedConnection {
-    redis::Client::open(redis_url())
-        .unwrap()
-        .get_multiplexed_async_connection()
-        .await
-        .unwrap()
 }
 
 /// Once Redis' clock has passed `ms`, so that what begins now differs.
 async fn after(ms: u64) {
-    let mut redis = redis_conn().await;
+    let mut redis = common::redis().await;
     loop {
         let (s, us): (u64, u64) = redis::cmd("TIME").query_async(&mut redis).await.unwrap();
         if s * 1000 + us / 1000 > ms {
@@ -47,19 +38,19 @@ async fn after(ms: u64) {
 }
 
 /// A voice channel of a server without a database.
-struct Room {
-    s: Uuid,
-    c: Uuid,
+pub(crate) struct Room {
+    pub s: Uuid,
+    pub c: Uuid,
 }
 
 impl Room {
-    fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             s: Uuid::new_v4(),
             c: Uuid::new_v4(),
         }
     }
-    async fn sit(&self, g: &Gateway, u: Uuid) -> ConnId {
+    pub async fn sit(&self, g: &Gateway, u: Uuid) -> ConnId {
         let (tx, _rx) = mpsc::channel::<ServerFrame>(128);
         let (id, _) = g.attach_session(u, Uuid::new_v4().to_string(), tx).await;
         g.seat_voice(id, u, self.s, self.c, false, Moderated::default(), None)
@@ -67,7 +58,7 @@ impl Room {
             .unwrap();
         id
     }
-    async fn leave(&self, g: &Gateway, id: ConnId, u: Uuid) {
+    pub async fn leave(&self, g: &Gateway, id: ConnId, u: Uuid) {
         g.leave_voice(id, u, self.s, self.c).await.unwrap();
     }
     async fn call(&self, g: &Gateway) -> Option<CallEntry> {
@@ -147,7 +138,7 @@ async fn a_start_time_redis_lost_stays_unknown_until_the_channel_is_empty() {
     let a = room.sit(&g, ada).await;
     let gone: i64 = redis::cmd("DEL")
         .arg(format!("gb:voice:call:{}", room.c))
-        .query_async(&mut redis_conn().await)
+        .query_async(&mut common::redis().await)
         .await
         .unwrap();
     assert_eq!(gone, 1);
@@ -184,7 +175,7 @@ fn refused(code: &str, sid: Uuid, room: Uuid) -> Value {
     json!({"op": "err", "e": code, "r": "voice_status", "s": sid, "c": room})
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn people_in_the_channel_set_its_status_and_moderators_clear_it(pool: PgPool) {
     let Team {
         ada,
@@ -265,7 +256,7 @@ async fn people_in_the_channel_set_its_status_and_moderators_clear_it(pool: PgPo
     assert!(roster["calls"][0].get("status").is_none(), "{roster}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_channels_status_changes_five_times_a_minute(pool: PgPool) {
     let Team {
         ada,

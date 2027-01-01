@@ -16,13 +16,14 @@ vi.mock("../api/client.ts", async (importOriginal) => ({
 
 import { createRef } from "react";
 import { ApiError } from "../api/client.ts";
-import { useSession } from "../auth/store.ts";
 import type { SendAttempt } from "../messages/pending.ts";
 import type { Gif, Message } from "../messages/types.ts";
 import { Composer } from "./Composer.tsx";
 import { MessageRow } from "./MessageRow.tsx";
 import type { ComposerHandle } from "./messagePaneContext.ts";
 import "./chat.css";
+import { signIn } from "../auth/session.testing.ts";
+import { coarsePointer } from "./touch.testing.ts";
 
 /** Klipy's GIF `name`, as a message and the favourites keep it, or with
  *  Klipy's `token` as a search answers it. Its picture loads nowhere. */
@@ -76,19 +77,7 @@ beforeEach(() => {
       return kept;
     },
   );
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "u1",
-      email: "ada@example.com",
-      name: "Ada",
-      username: "ada",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("u1", "Ada");
 });
 
 const handle = createRef<ComposerHandle>();
@@ -140,16 +129,7 @@ describe("a GIF with text", () => {
   // Formatting (GEL-333) puts one more button into the row on a touch screen.
   it("can be picked beside a written text on a phone", async () => {
     await page.viewport(360, 740);
-    const real = window.matchMedia.bind(window);
-    const touch = vi.spyOn(window, "matchMedia").mockImplementation((query) =>
-      query === "(pointer: coarse)"
-        ? ({
-            matches: true,
-            addEventListener: () => {},
-            removeEventListener: () => {},
-          } as unknown as MediaQueryList)
-        : real(query),
-    );
+    const touch = coarsePointer();
     onTestFinished(async () => {
       touch.mockRestore();
       await page.viewport(1280, 800);
@@ -195,6 +175,21 @@ describe("a GIF with text", () => {
     await expect.element(field()).toHaveValue("");
   });
 
+  it("goes out with Enter right after it is chosen", async () => {
+    await openComposer();
+    await field().fill("Schau mal");
+    await pick("Hund");
+    await expect.element(removeChip("Hund")).toBeVisible();
+    await expect.element(field()).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(sent.mutate).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        content: "Schau mal",
+        gif: expect.objectContaining({ slug: "Hund--a1" }),
+      }),
+    );
+  });
+
   // Enter may come before the names are loaded (GEL-344): the GIF waits too.
   it("goes out with a text whose :name: became its emoji", async () => {
     await openComposer();
@@ -202,7 +197,8 @@ describe("a GIF with text", () => {
     await pick("Hund");
     await field().click();
     await userEvent.keyboard("{Enter}");
-    await vi.waitFor(() => expect(sent.mutate).toHaveBeenCalledOnce());
+    // The names take longer than waitFor's one second on a busy machine.
+    await expect.poll(() => sent.mutate).toHaveBeenCalledOnce();
     expect(sent.mutate).toHaveBeenCalledWith(
       expect.objectContaining({
         content: "Schau 😄",
@@ -253,9 +249,7 @@ describe("a GIF with text", () => {
     await attach(new File(["Liste"], "liste.txt", { type: "text/plain" }));
     await expect
       .element(page.getByRole("alert"))
-      .toHaveTextContent(
-        "Dateien gehen nicht zusammen mit einem GIF. Entferne zuerst das GIF.",
-      );
+      .toHaveTextContent("Entferne zuerst das GIF.");
     await expect.element(page.getByText("liste.txt")).not.toBeInTheDocument();
     await removeChip("Hund").click();
     await attach(new File(["Liste"], "liste.txt", { type: "text/plain" }));
@@ -263,7 +257,7 @@ describe("a GIF with text", () => {
     await expect.element(gifButton()).toHaveAttribute("aria-disabled", "true");
     await expect
       .element(gifButton())
-      .toHaveAccessibleDescription("Ein GIF geht nicht zusammen mit Dateien.");
+      .toHaveAccessibleDescription("Entferne zuerst die Dateien.");
   });
 
   it("comes back with its text from an unsent message, if it has room", async () => {

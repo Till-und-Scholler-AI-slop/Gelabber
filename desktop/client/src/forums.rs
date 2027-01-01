@@ -282,10 +282,6 @@ pub struct PostList {
 }
 
 impl PostList {
-    pub fn is_empty(&self) -> bool {
-        self.pinned.is_empty() && self.posts.is_empty()
-    }
-
     fn drop_post(&mut self, post: Uuid) {
         self.pinned.retain(|id| *id != post);
         self.posts.retain(|id| *id != post);

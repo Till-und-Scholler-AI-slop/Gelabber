@@ -12,8 +12,8 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 use crate::app::testkit::{
-    ALLGEMEIN, FakeApi, HOME, Reply, click, click_node, click_role, focused_label, id_of, launcher,
-    wait_for, wait_for_label, wait_for_text, wait_until, wait_until_idle, workspace,
+    ALLGEMEIN, FakeApi, HOME, Reply, click, click_role, focused_label, launcher, wait_for,
+    wait_for_label, wait_for_text, wait_until, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 use crate::route::Route;
@@ -24,7 +24,7 @@ use crate::theme::Theme;
 type Harness = egui_kittest::Harness<'static, Launcher>;
 
 const FILE: &str = "00000000-0000-4000-8000-0000000000f1";
-const TRY_ON: &str = "Anprobieren: Strand";
+const TRY_ON: &str = "Vorschau: Strand";
 const SHOWN: &str = "„Strand“ wird angezeigt";
 
 /// The stand-in's account and what it was sent.
@@ -113,22 +113,15 @@ fn is_dark(harness: &egui_kittest::Harness<'_, Launcher>) -> bool {
     Theme::of(&harness.ctx).is_dark()
 }
 
-/// The first of the page's buttons called `label`.
-fn click_first(harness: &mut Harness, label: &str) {
-    click_node(harness, label, |h| {
-        h.query_all_by_role_and_label(Role::Button, label)
-            .next()
-            .map(id_of)
-    });
+/// The accent of the theme shown, also while it still fades in.
+fn accent(harness: &egui_kittest::Harness<'_, Launcher>) -> egui::Color32 {
+    Theme::of(&harness.ctx).definition.colors.accent
 }
 
-/// The buttons beside the gallery all stand in the window.
-fn has_in_view(harness: &Harness, labels: &[&str]) {
-    for label in labels {
-        let buttons = harness.query_all_by_role_and_label(Role::Button, label);
-        let right = buttons.last().expect(label).rect().right();
-        assert!(right <= 1240.0, "{label} ends at {right}");
-    }
+/// "Vorschau" in the editor's menu.
+fn try_on(harness: &mut Harness) {
+    click_role(harness, Role::Button, "Weitere Aktionen");
+    click_role(harness, Role::MenuItem, "Vorschau");
 }
 
 #[test]
@@ -141,7 +134,7 @@ fn a_theme_file_is_tried_on_while_browsing_and_kept() {
     wait_for(&mut harness, "the light theme", |h| !is_dark(h));
 
     // Still there in the settings; Esc ends it before it closes them.
-    go(&mut harness, "/settings/account");
+    go(&mut harness, "/settings/security");
     wait_for_label(&mut harness, SHOWN);
     wait_until_idle(&mut harness);
     assert!(!is_dark(&harness));
@@ -260,16 +253,12 @@ fn a_draft_is_tried_on_across_the_app() {
     let api = api(&server);
     let mut harness = launcher(&api, "/settings/themes");
     harness.set_size(egui::vec2(1280.0, 1600.0));
-    click_first(&mut harness, "Als eigenes Theme kopieren");
+    click_role(&mut harness, Role::Button, "Eigenes Theme erstellen");
     click_role(&mut harness, Role::Button, "Zufällige Farben");
-    has_in_view(
-        &harness,
-        &["Speichern und anwenden", "Senden an …", "Abbrechen"],
-    );
-    click_role(&mut harness, Role::Button, "Anprobieren");
-    let shown = "„Gelabber Dunkel – Eigene“ wird angezeigt";
+    try_on(&mut harness);
+    let shown = "„Gelabber Dunkel (Eigene)“ wird angezeigt";
     wait_for_label(&mut harness, shown);
-    let tried = Theme::of(&harness.ctx).c.accent;
+    let tried = accent(&harness);
 
     // Without a question: the draft is not lost.
     go(&mut harness, &channel(ALLGEMEIN));
@@ -277,9 +266,9 @@ fn a_draft_is_tried_on_across_the_app() {
     wait_for_label(&mut harness, shown);
     click_role(&mut harness, Role::Button, "Zurück");
     go(&mut harness, "/settings/themes");
-    click_role(&mut harness, Role::Button, "Anprobieren");
+    try_on(&mut harness);
     wait_for_label(&mut harness, shown);
-    assert_eq!(Theme::of(&harness.ctx).c.accent, tried);
+    assert_eq!(accent(&harness), tried);
     assert!(!api.saw("PUT /me/themes/v2"), "the draft is not saved");
 
     click_role(&mut harness, Role::Button, "Behalten");
@@ -289,8 +278,7 @@ fn a_draft_is_tried_on_across_the_app() {
     wait_for(&mut harness, "the editor to close", |h| {
         h.query_by_label("Zufällige Farben").is_none()
     });
-    has_in_view(&harness, &["Bearbeiten", "Exportieren", "Senden an …"]);
-    assert_eq!(Theme::of(&harness.ctx).c.accent, tried);
+    assert_eq!(accent(&harness), tried);
 }
 
 /// Discarding what was typed into the profile discards only that: the draft
@@ -301,11 +289,11 @@ fn a_draft_outlives_a_discarded_profile() {
     let api = api(&Arc::new(Server::default()));
     let mut harness = launcher(&api, "/settings/themes");
     harness.set_size(egui::vec2(1280.0, 1600.0));
-    click_first(&mut harness, "Als eigenes Theme kopieren");
+    click_role(&mut harness, Role::Button, "Eigenes Theme erstellen");
     click_role(&mut harness, Role::Button, "Zufällige Farben");
-    click_role(&mut harness, Role::Button, "Anprobieren");
-    wait_for_label(&mut harness, "„Gelabber Dunkel – Eigene“ wird angezeigt");
-    let tried = Theme::of(&harness.ctx).c.accent;
+    try_on(&mut harness);
+    wait_for_label(&mut harness, "„Gelabber Dunkel (Eigene)“ wird angezeigt");
+    let tried = accent(&harness);
 
     go(&mut harness, "/settings/profile");
     wait_for_label(&mut harness, "Name");
@@ -321,10 +309,8 @@ fn a_draft_outlives_a_discarded_profile() {
     });
 
     go(&mut harness, "/settings/themes");
-    click_role(&mut harness, Role::Button, "Anprobieren");
-    wait_for(&mut harness, "the draft's colours", |h| {
-        Theme::of(&h.ctx).c.accent == tried
-    });
+    try_on(&mut harness);
+    wait_for(&mut harness, "the draft's colours", |h| accent(h) == tried);
 }
 
 /// "Senden an …" puts the theme's file and name into the channel, and says
@@ -336,7 +322,8 @@ fn a_theme_is_sent_to_a_channel() {
     let api = api(&server);
     let mut harness = launcher(&api, "/settings/themes");
     harness.set_size(egui::vec2(1280.0, 1600.0));
-    click_role(&mut harness, Role::Button, "Senden an …");
+    crate::screens::settings::themes::tests::open_menu(&mut harness, "Gelabber Dunkel");
+    click_role(&mut harness, Role::MenuItem, "Senden an …");
     wait_for_label(&mut harness, "Theme senden an …");
     wait_until_idle(&mut harness);
     harness.event(egui::Event::Text("allgemein".into()));

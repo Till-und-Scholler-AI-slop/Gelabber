@@ -31,7 +31,6 @@ pub enum Route {
     /// its field; nothing is sent before "Anfrage senden".
     Friend(String),
     /// `/d/requests` (#563): incoming message requests.
-    DmRequests,
     /// `/d/operator` (GEL-191): the official messages from the operators,
     /// read-only.
     OperatorMessages,
@@ -181,7 +180,8 @@ impl Route {
             ["d"] => Self::Dms,
             ["d", "friends"] => Self::Friends,
             ["friend", code] => Self::Friend((*code).to_owned()),
-            ["d", "requests"] => Self::DmRequests,
+            // The requests' own page until v0.34; its notifications' links stay.
+            ["d", "requests"] => Self::Friends,
             ["d", "operator"] => Self::OperatorMessages,
             ["d", c] => id(c).map_or_else(|| Self::NotFound(path.to_owned()), Self::Dm),
             ["s", s] => id(s).map_or_else(|| Self::NotFound(path.to_owned()), Self::Server),
@@ -231,7 +231,6 @@ impl Route {
             Self::Dms => "/d".into(),
             Self::Friends => "/d/friends".into(),
             Self::Friend(code) => format!("/friend/{code}"),
-            Self::DmRequests => "/d/requests".into(),
             Self::OperatorMessages => "/d/operator".into(),
             Self::Dm(c) => format!("/d/{c}"),
             Self::Profile => "/profile".into(),
@@ -263,18 +262,6 @@ impl Route {
             _ => None,
         }
     }
-
-    /// Pages that are only for signed-out visitors (`requireAnonymous`).
-    pub fn is_anonymous(&self) -> bool {
-        matches!(
-            self,
-            Self::Login
-                | Self::Register
-                | Self::ForgotPassword
-                | Self::ResetPassword
-                | Self::VerifyEmail
-        )
-    }
 }
 
 #[cfg(test)]
@@ -296,7 +283,6 @@ mod tests {
             Route::Settings(Some("appearance".into())),
             Route::Dms,
             Route::Friends,
-            Route::DmRequests,
             Route::OperatorMessages,
             Route::Dm(c),
             Route::Invite("abc".into()),
@@ -409,7 +395,6 @@ mod tests {
         assert_eq!(Route::parse("/sign-in/name"), Route::SignInName);
         assert_eq!(Route::parse("/sign-in/name#token=abc"), Route::SignInName);
         assert_eq!(Route::SignInName.path(), "/sign-in/name");
-        assert!(!Route::SignInName.is_anonymous());
         assert_eq!(
             Route::parse("/sign-in/code?redirect=/s#ticket=abc"),
             Route::SignInCode
@@ -456,7 +441,6 @@ mod tests {
         for path in ["/friend", "/friend/a/b"] {
             assert_eq!(Route::parse(path), Route::NotFound(path.into()), "{path}");
         }
-        assert!(!Route::Friend("x".into()).is_anonymous());
     }
 
     /// The operator area's paths.
@@ -478,7 +462,6 @@ mod tests {
             Route::parse("/operator/servers/x"),
             Route::NotFound("/operator/servers/x".into())
         );
-        assert!(!Route::Operator(None).is_anonymous());
     }
 
     /// The area's addresses until GEL-257, which operator mails already

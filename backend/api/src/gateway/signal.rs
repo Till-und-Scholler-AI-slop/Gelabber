@@ -16,7 +16,7 @@ use super::protocol::{
 use crate::auth::user::User;
 use crate::dms::calls;
 use crate::error::{ApiError, CALL_OVER, CALL_UNAVAILABLE, CHANNEL_FULL, RULES_NOT_ACCEPTED};
-use crate::servers::channel::{Channel, ChannelKind};
+use crate::servers::channel::{self, Channel, ChannelKind};
 use crate::servers::membership::{self, Membership};
 use crate::servers::permissions::Permission;
 use crate::servers::rules;
@@ -79,10 +79,12 @@ pub async fn handle(
         ring,
     } = frame
     else {
-        return send_err(out, "bad_request", None, None).await;
+        out.push(ServerFrame::error("bad_request", None, None));
+        return Ok(());
     };
     let (Some(server_id), Some(channel_id), Some(kind)) = (s, c, t) else {
-        return send_err(out, "bad_request", s, c).await;
+        out.push(ServerFrame::error("bad_request", s, c));
+        return Ok(());
     };
 
     let mut call = Call {
@@ -251,13 +253,7 @@ async fn require_room(call: &mut Call<'_>) -> Result<Option<Room>, ApiError> {
     {
         return Ok(Some(room));
     }
-    send_err(
-        call.out,
-        "bad_request",
-        Some(call.server_id),
-        Some(call.channel_id),
-    )
-    .await?;
+    bad(call).await?;
     Ok(None)
 }
 
@@ -290,7 +286,7 @@ async fn publish(call: &mut Call<'_>) -> Result<(), ApiError> {
                 let err = ApiError::Forbidden("A moderator muted you in this server.");
                 return reject(call, err).await;
             }
-            let channel = match load_channel(&mut *call.db, call.server_id, call.channel_id).await {
+            let channel = match channel_of(&mut *call.db, call.server_id, call.channel_id).await {
                 Ok(channel) => channel,
                 Err(err) => return reject(call, err).await,
             };
@@ -488,13 +484,12 @@ async fn authorize_status(
 }
 
 async fn bad(call: &mut Call<'_>) -> Result<(), ApiError> {
-    send_err(
-        call.out,
+    call.out.push(ServerFrame::error(
         "bad_request",
         Some(call.server_id),
         Some(call.channel_id),
-    )
-    .await
+    ));
+    Ok(())
 }
 
 async fn reject(call: &mut Call<'_>, err: ApiError) -> Result<(), ApiError> {
@@ -512,7 +507,12 @@ async fn reject(call: &mut Call<'_>, err: ApiError) -> Result<(), ApiError> {
         return Ok(());
     }
     let code = refusal(err)?;
-    send_err(call.out, code, Some(call.server_id), Some(call.channel_id)).await
+    call.out.push(ServerFrame::error(
+        code,
+        Some(call.server_id),
+        Some(call.channel_id),
+    ));
+    Ok(())
 }
 
 /// The `err` code that refuses a frame, or an error that is no refusal.
@@ -563,6 +563,17 @@ async fn authorize_join(
     })
 }
 
+async fn channel_of(
+    db: &mut sqlx::PgConnection,
+    server_id: Uuid,
+    channel_id: Uuid,
+) -> Result<Channel, ApiError> {
+    channel::get(db, channel_id)
+        .await?
+        .filter(|channel| channel.server_id == Some(server_id))
+        .ok_or(ApiError::NotFound)
+}
+
 /// The voice channel, as far as `member` sees it.
 async fn voice_channel(
     db: &mut sqlx::PgConnection,
@@ -570,7 +581,7 @@ async fn voice_channel(
     server_id: Uuid,
     channel_id: Uuid,
 ) -> Result<Channel, ApiError> {
-    let channel = load_channel(db, server_id, channel_id).await?;
+    let channel = channel_of(db, server_id, channel_id).await?;
     // A room the caller cannot see is as unknown as a missing one.
     if !member.sees(&channel) {
         return Err(ApiError::NotFound);
@@ -581,31 +592,4 @@ async fn voice_channel(
         ));
     }
     Ok(channel)
-}
-
-async fn load_channel(
-    db: &mut sqlx::PgConnection,
-    server_id: Uuid,
-    channel_id: Uuid,
-) -> Result<Channel, ApiError> {
-    sqlx::query_as::<_, Channel>(concat!(
-        "SELECT ",
-        crate::servers::channel::channel_columns!(),
-        " FROM channels c WHERE c.id = $1 AND c.server_id = $2"
-    ))
-    .bind(channel_id)
-    .bind(server_id)
-    .fetch_optional(db)
-    .await?
-    .ok_or(ApiError::NotFound)
-}
-
-async fn send_err(
-    out: &mut Out,
-    code: &'static str,
-    server_id: Option<Uuid>,
-    channel_id: Option<Uuid>,
-) -> Result<(), ApiError> {
-    out.push(ServerFrame::error(code, server_id, channel_id));
-    Ok(())
 }

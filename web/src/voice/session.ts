@@ -7,11 +7,8 @@
 // shares), callMicrophone.ts, localVideo.ts, localSourceAudio.ts,
 // receivedAudio.ts and videoLimits.ts.
 
-import {
-  forgetStrongFallback,
-  noteAudioProcessing,
-  onNoiseFilterRetry,
-} from "./audioProcessing.ts";
+import { noteAudioProcessing, onNoiseFilterRetry } from "./audioProcessing.ts";
+import { forgetStrongFallback } from "./deepFilterNet.ts";
 import { readSenderPriority } from "./mediaPriority.ts";
 import {
   playCallSound,
@@ -40,8 +37,6 @@ import {
   voiceOf,
 } from "./roster.ts";
 import {
-  createStream,
-  type IceServer,
   type MediaServerFrame,
   mediaWsUrl,
   openMediaSocket,
@@ -165,6 +160,7 @@ import {
   type RecoverySlot,
   reportStreamOnce,
   sendPub,
+  sendSeatFrame,
   setPub,
   stopTracks,
   syncMicState,
@@ -176,10 +172,11 @@ import {
 
 import { keepCallIntent, takeCallIntent } from "./callIntent.ts";
 import { PageReturn } from "./pageReturn.ts";
+import { seatElsewhere, type Seat } from "./seatElsewhere.ts";
 import { STATUS_REFUSED } from "./callStatus.ts";
 import { SEAT_REFUSED } from "./roomSeat.ts";
 export { retryMicrophone } from "./callMicrophone.ts";
-export type { RtpSender, VoiceDeps, VoiceGateway } from "./sessionState.ts";
+export type { VoiceDeps, VoiceGateway } from "./sessionState.ts";
 export {
   useVoice,
   type LiveViewMode,
@@ -254,51 +251,33 @@ function createPageReturn(): PageReturn {
   });
 }
 
+const defaultDeps = (): VoiceDeps => ({
+  gateway: getGateway(),
+  userId: currentUserId,
+  createMediaConnection,
+  getUserMedia: defaultGetUserMedia,
+  getDisplayMedia: defaultGetDisplayMedia,
+  fetchTicket: requestMediaTicket,
+  openMedia: openMediaSocket,
+  onError: notifyError,
+  random: Math.random,
+});
+
 export function configureVoice(next: Partial<VoiceDeps>): void {
-  const gateway = next.gateway ?? voice.deps?.gateway ?? getGateway();
-  voice.deps = {
-    gateway,
-    userId: next.userId ?? voice.deps?.userId ?? currentUserId,
-    createMediaConnection:
-      next.createMediaConnection ??
-      voice.deps?.createMediaConnection ??
-      createMediaConnection,
-    getUserMedia:
-      next.getUserMedia ?? voice.deps?.getUserMedia ?? defaultGetUserMedia,
-    getDisplayMedia:
-      next.getDisplayMedia ??
-      voice.deps?.getDisplayMedia ??
-      defaultGetDisplayMedia,
-    firstPicture: next.firstPicture ?? voice.deps?.firstPicture,
-    fetchTicket:
-      next.fetchTicket ?? voice.deps?.fetchTicket ?? requestMediaTicket,
-    openMedia: next.openMedia ?? voice.deps?.openMedia ?? openMediaSocket,
-    onError: next.onError ?? voice.deps?.onError ?? notifyError,
-    random: next.random ?? voice.deps?.random ?? Math.random,
-  };
+  voice.deps = { ...(voice.deps ?? defaultDeps()), ...next };
   ensureBound();
 }
 
 function ensureBound(): void {
   if (voice.bound) return;
-  const gateway = voice.deps?.gateway ?? getGateway();
   voice.pageReturn = createPageReturn();
-  if (!voice.deps) {
-    voice.deps = {
-      gateway,
-      userId: currentUserId,
-      createMediaConnection,
-      getUserMedia: defaultGetUserMedia,
-      getDisplayMedia: defaultGetDisplayMedia,
-      fetchTicket: requestMediaTicket,
-      openMedia: openMediaSocket,
-      onError: notifyError,
-      random: Math.random,
-    };
-  }
+  voice.deps ??= defaultDeps();
+  const { gateway } = voice.deps;
   gateway.onSig(onSig);
   gateway.onErr(onErr);
   gateway.onReady(onReady);
+  gateway.onResync(onResync);
+  gateway.onPathDoubt(probeMedia);
   gateway.onAccount(onAccount);
   onMediaSettingsChange(handleSettingsChange);
   voice.unsubscribeFilterRetry?.();
@@ -657,21 +636,11 @@ function reattachReceived(userId: string, kind: "v" | "s"): void {
   });
 }
 
-function clearReceived(): void {
-  voice.receivedVideo.clear();
-}
-
-function dropRemote(userId: string, kind?: "v" | "s"): void {
+function dropRemote(userId: string, kind: "v" | "s"): void {
   const state = useVoice.getState();
   if (!state.remote[userId]) return;
-  if (!kind) {
-    const next = { ...state.remote };
-    delete next[userId];
-    useVoice.setState({ remote: next });
-    return;
-  }
   const current = { ...state.remote[userId] };
-  if (kind) delete current[kind];
+  delete current[kind];
   const next = { ...state.remote };
   if (!current.v && !current.s) {
     delete next[userId];
@@ -854,13 +823,13 @@ function onSig(event: SigEvent): void {
       });
       if (event.k === "s") setLiveLimit(userId, null);
       if (event.t === "u" && event.k === "sa")
-        voice.receivedAudio.dropSource(userId, "s");
+        voice.receivedAudio.dropSource(userId);
       if (event.k === "v" || event.k === "s") {
         if (event.t === "u") {
           // Gateway `t:"l"` keeps a track that is still arriving. `t:"u"`
           // means that the camera or a Live actually ended.
           forgetReceived(userId, event.k);
-          if (event.k !== "v") voice.receivedAudio.dropSource(userId, event.k);
+          if (event.k !== "v") voice.receivedAudio.dropSource(userId);
           if (event.k === "s" && userId !== currentUserId()) {
             endWatch(userId);
             voice.autoWatch.liveEnded(userId);
@@ -924,6 +893,11 @@ function onErr(err: ErrFrame): void {
   // (roomSeat.ts), not the call.
   if (err.r === STATUS_REFUSED || err.r === SEAT_REFUSED) return;
   const pending = voice.awaitingJoin;
+  // A frame the server failed on comes back without its channel.
+  if (pending && err.e === "internal" && !err.s) {
+    joinLost(pending);
+    return;
+  }
   const refusal =
     CALL_REFUSALS.find((code) => code === err.r) ??
     JOIN_REFUSALS.find((code) => code === err.e);
@@ -965,6 +939,47 @@ function onReady(): void {
   voice.soundOnJoin = false;
   stopCallSounds();
   if (!voice.pageReturn?.gatewayReady()) joinAgain();
+}
+
+/** The join `pending` may have got lost in the server: see `repeatJoin`. It
+ * goes again only for the call it was sent for, so never after leaving,
+ * moving or joining anew. */
+function joinLost(pending: NonNullable<VoiceSession["awaitingJoin"]>): void {
+  voice.repeatJoin = () => {
+    // The page's return joins by itself once it knows the account's place.
+    if (voice.pageReturn?.holds) return;
+    voice.repeatJoin = null;
+    if (voice.awaitingJoin === pending) joinAgain();
+  };
+}
+
+/** The joins that got lost with the server's Redis go again over this time,
+ * not all at the same moment. */
+const REJOIN_SPREAD_MS = 1_000;
+
+/** The server lost its Redis, with every seat in it, and has it back. */
+function onResync(): void {
+  const pending = voice.awaitingJoin;
+  if (!pending) return;
+  joinLost(pending);
+  const before = seatedElsewhere(pending);
+  const random = voice.deps?.random ?? Math.random;
+  setTimeout(() => {
+    if (voice.awaitingJoin !== pending || voice.pageReturn?.holds) return;
+    if (!before && seatedElsewhere(pending)) {
+      // Joined on another device meanwhile, which only the roster tells.
+      endCall(false);
+      notify(translate(texts, "call.movedAway"));
+      return;
+    }
+    voice.repeatJoin?.();
+  }, random() * REJOIN_SPREAD_MS);
+}
+
+function seatedElsewhere(here: Seat): boolean {
+  const self = currentUserId();
+  const { byServer } = useVoiceRoster.getState();
+  return self !== null && seatElsewhere(byServer, self, here) !== null;
 }
 
 /** The gateway is back: the call's seat again, and its media connection
@@ -1068,9 +1083,7 @@ function voiceCaps(): Caps {
   const profiles = senders.map((sender) => profileForVideoTrack(sender.track!));
   const videoLimits: NonNullable<Caps["videoLimits"]> = {};
   for (const [index, sender] of senders.entries()) {
-    const source = sender.track
-      ? diagnosticVideoSources()[sender.track.id]
-      : undefined;
+    const source = diagnosticVideoSources()[sender.track!.id];
     if (!source) continue;
     const encodings = sender.getParameters?.().encodings;
     const hasBitrates =
@@ -1187,7 +1200,6 @@ function closeReceivedSource(source: ReceivedSource): void {
   const held = voice.receivedVideo.get(source.owner)?.[source.k];
   if (held === source.stream) {
     forgetReceived(source.owner, source.k);
-    dropRemote(source.owner, source.k);
   }
   if (source.k === "s") liveMediaEnded(source.owner);
 }
@@ -1195,14 +1207,13 @@ function closeReceivedSource(source: ReceivedSource): void {
 function makeMediaConnection(
   peer: MediaPeer,
   generation: string,
-  iceServers: IceServer[],
+  iceServers: RTCIceServer[],
   mine: number,
 ): MediaConnection {
   const current = () => peer.generation === mine;
   const connection = (
     voice.deps?.createMediaConnection ?? createMediaConnection
   )({
-    role: "voice",
     generation,
     iceServers,
     request: (method, data, deadlineEpochMs) =>
@@ -1225,6 +1236,10 @@ function makeMediaConnection(
           code: error instanceof MediaError ? error.code : String(error),
         });
       else voice.deps?.onError?.(error);
+    },
+    onFullLayer: () => {
+      if (current() && peer.connection)
+        void voice.videoBudget.enqueue(peer.connection).catch(() => {});
     },
     onRepublished: () => {
       // New senders: the upload budget and priorities go on them again.
@@ -1322,7 +1337,7 @@ function stopPeer(preserveCapture = false): void {
     voice.screenStream = null;
   }
   voice.receivedAudio.clear();
-  clearReceived();
+  voice.receivedVideo.clear();
   useVoice.setState({
     localCamera: voice.cameraStream,
     localScreen: voice.screenStream,
@@ -1623,7 +1638,7 @@ function sendFlag(
   channelId: string,
   on: boolean,
 ): void {
-  voice.deps?.gateway.send({
+  sendSeatFrame({
     op: "sig",
     t: kind,
     s: serverId,
@@ -1653,7 +1668,7 @@ function retractAnnouncedMedia(): void {
   for (const kind of kinds) {
     if (self) setPub(self, kind, false);
     if (!state.serverId || !state.channelId) continue;
-    voice.deps?.gateway.send({
+    sendSeatFrame({
       op: "sig",
       t: "u",
       s: state.serverId,
@@ -1688,7 +1703,7 @@ function reannounceActive(): void {
 function sendWatch(owner: string, on: boolean): void {
   const state = useVoice.getState();
   if (state.status !== "joined" || !state.serverId || !state.channelId) return;
-  voice.deps?.gateway.send({
+  sendSeatFrame({
     op: "sig",
     t: "w",
     s: state.serverId,
@@ -1706,6 +1721,12 @@ function announceWatches(): void {
   )) {
     if (kinds?.s === true) sendWatch(owner, true);
   }
+}
+
+/** The path to the media server is in doubt. Where its socket is dead, the
+ * gateway's may be too. */
+function probeMedia(): void {
+  voice.seat.probe(() => voice.deps?.gateway.check());
 }
 
 function onTransportState(
@@ -1740,6 +1761,7 @@ function onTransportState(
     detail: `${direction}:${state}`,
   });
   setConnection("reconnecting");
+  probeMedia();
   if (slot.has(direction)) return;
   const rebuild = () => {
     if (peer.generation === mine) scheduleSeatRebuild();
@@ -2219,14 +2241,11 @@ export function voiceSessionForTests(): {
 
 /** A user's source subscription survives route changes and transport
  * recovery, and ends with the Live (GEL-454). */
-export function toggleSourceWatch(userId: string, kind: "s"): void {
+export function toggleSourceWatch(userId: string): void {
   const state = useVoice.getState();
   if (state.status !== "joined" || userId === currentUserId()) return;
-  setSourceWatch(
-    userId,
-    kind,
-    !state.sourceSubscriptions[userId]?.[kind],
-    (error) => voice.deps?.onError?.(error),
+  setSourceWatch(userId, !state.sourceSubscriptions[userId]?.s, (error) =>
+    voice.deps?.onError?.(error),
   );
 }
 
@@ -2246,7 +2265,6 @@ function endWatch(owner: string): void {
   const seated = voice.seat.isOpen() && voice.seat.accepted;
   setSourceWatch(
     owner,
-    "s",
     false,
     (error) =>
       logVoice("warn", "watch-end", { peer: owner, detail: String(error) }),
@@ -2260,7 +2278,7 @@ function watchNewLive(owner: string): void {
   if (!useMediaSettings.getState().autoWatchLives) return;
   if (useVoice.getState().sourceSubscriptions[owner]?.s) return;
   if (!voice.autoWatch.takes(owner)) return;
-  setSourceWatch(owner, "s", true, (error) =>
+  setSourceWatch(owner, true, (error) =>
     logVoice("warn", "watch-auto", { peer: owner, detail: String(error) }),
   );
 }
@@ -2304,7 +2322,6 @@ function liveMediaEnded(owner: string): void {
 
 function setSourceWatch(
   userId: string,
-  kind: "s",
   on: boolean,
   onError: (error: unknown) => void,
   media = true,
@@ -2314,21 +2331,21 @@ function setSourceWatch(
   useVoice.setState({
     sourceSubscriptions: {
       ...state.sourceSubscriptions,
-      [userId]: { ...state.sourceSubscriptions[userId], [kind]: on },
+      [userId]: { ...state.sourceSubscriptions[userId], s: on },
     },
   });
   if (media && state.sourceWatchSupported)
-    void voice.seat.request("w", { u: userId, k: kind, on }).catch(onError);
+    void voice.seat.request("w", { u: userId, k: "s", on }).catch(onError);
   // Before the join's ack there is no seat to hold it; the ack announces
   // every watch (and a refusal then would read as a refused join).
   if (!voice.awaitingJoin) sendWatch(userId, on);
   if (!on) {
     voice.autoWatch.released(userId);
-    dropRemote(userId, kind);
-    voice.receivedAudio.clearSourcePlayback(userId, kind);
+    dropRemote(userId, "s");
+    voice.receivedAudio.clearSourcePlayback(userId);
   } else {
-    reattachReceived(userId, kind);
-    voice.receivedAudio.resumeSource(userId, kind);
+    reattachReceived(userId, "s");
+    voice.receivedAudio.resumeSource(userId);
   }
 }
 
@@ -2384,7 +2401,7 @@ function parseIncomingVideo(
     : null;
 }
 
-function attachIncoming(track: MediaStreamTrack, stream?: MediaStream): void {
+function attachIncoming(track: MediaStreamTrack, stream: MediaStream): void {
   if (track.kind === "audio") {
     voice.receivedAudio.attachIncoming(track, stream);
     return;
@@ -2395,9 +2412,7 @@ function attachIncoming(track: MediaStreamTrack, stream?: MediaStream): void {
     return;
   }
   logVoice("info", "track", { track: parsed.k, peer: parsed.userId });
-  const attached = stream ?? createStream([track]);
-  if (!attached) return;
-  noteReceived(parsed.userId, parsed.k, attached, track);
+  noteReceived(parsed.userId, parsed.k, stream, track);
   const state = useVoice.getState();
   if (
     parsed.k !== "v" &&
@@ -2409,7 +2424,7 @@ function attachIncoming(track: MediaStreamTrack, stream?: MediaStream): void {
   useVoice.setState({
     remote: {
       ...state.remote,
-      [parsed.userId]: { ...current, [parsed.k]: attached },
+      [parsed.userId]: { ...current, [parsed.k]: stream },
     },
   });
 }
@@ -2504,21 +2519,17 @@ async function startPeer(
   recovering = false,
 ): Promise<void> {
   const mine = voice.seat.generation + 1;
-  const resumeCamera = useVoice.getState().camera;
-  const resumeShare = useVoice.getState().sharing;
   stopPeer(recovering);
   voice.seat.generation = mine;
   voice.seatStarting = mine;
   const join = voice.micJoin;
-  if (!recovering) {
-    if (resumeCamera) useVoice.setState({ camera: true });
-    if (resumeShare) useVoice.setState({ sharing: true });
-  }
   const fetchTicket = voice.deps?.fetchTicket ?? requestMediaTicket;
   const openMedia = voice.deps?.openMedia ?? openMediaSocket;
   const getUserMedia = voice.deps?.getUserMedia ?? defaultGetUserMedia;
   let pc: MediaConnection;
-  if (!voice.deps?.createMediaConnection) preloadMediaSdk();
+  // Tests bring a connection of their own, which needs no SDK.
+  if (voice.deps?.createMediaConnection === createMediaConnection)
+    preloadMediaSdk();
   voice.mediaPath = { ...voice.mediaPath, signalling: null };
   const mintsLive = mayGoLive();
   try {
@@ -2556,7 +2567,7 @@ async function startPeer(
       ticket.ice_servers ?? [],
       mine,
     );
-    await pc.start(joined.routerRtpCapabilities);
+    await pc.start(joined.routerRtpCapabilities, callMayCapture());
     if (voice.seat.generation !== mine || voice.seat.connection !== pc) return;
     voice.seatStarting = 0;
     voice.startedConnections.add(pc);
@@ -2642,7 +2653,7 @@ async function startPeer(
     }
     applyLocalAudio();
     voice.announced.add("a");
-    voice.deps?.gateway.send({
+    sendSeatFrame({
       op: "sig",
       t: "p",
       s: serverId,
@@ -2759,7 +2770,7 @@ async function startPeer(
   const wanted = useVoice.getState();
   if (
     !recovering &&
-    (wanted.camera || resumeCamera) &&
+    wanted.camera &&
     !wanted.localCamera &&
     !captureOpen("v")
   ) {
@@ -2767,11 +2778,10 @@ async function startPeer(
   }
   if (
     !recovering &&
-    (wanted.sharing || resumeShare) &&
+    wanted.sharing &&
     !wanted.localScreen &&
     !captureOpen("s")
   ) {
     void startLocalVideo("s");
   }
-  if (voice.seat.generation !== mine) return;
 }

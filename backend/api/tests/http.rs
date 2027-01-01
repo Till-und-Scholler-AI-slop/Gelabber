@@ -328,6 +328,11 @@ impl LogBuffer {
     /// is this thread's only, so the tests that run beside it in the
     /// process log nowhere.
     pub(crate) fn capture(&self) -> tracing::subscriber::DefaultGuard {
+        self.capture_level("info")
+    }
+
+    /// [`Self::capture`] with the levels of `filter`.
+    pub(crate) fn capture_level(&self, filter: &str) -> tracing::subscriber::DefaultGuard {
         // While at most one subscriber is alive, tracing-core 0.1 asks the
         // thread that first reaches a log statement whether it is enabled,
         // and remembers the answer for every thread: a test on another
@@ -336,8 +341,8 @@ impl LogBuffer {
         // every subscriber instead.
         static OTHER: std::sync::OnceLock<tracing::Dispatch> = std::sync::OnceLock::new();
         OTHER.get_or_init(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default()));
-        tracing::subscriber::set_default(gelabber_api::telemetry::subscriber(
-            tracing_subscriber::EnvFilter::new("info"),
+        tracing::subscriber::set_default(gelabber_shared::telemetry::subscriber(
+            tracing_subscriber::EnvFilter::new(filter),
             self.clone(),
         ))
     }
@@ -418,7 +423,7 @@ async fn a_server_fault_names_its_request_in_body_header_and_log() {
         )
         .await
         .unwrap();
-    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     let id = request_id(&response);
     let bytes = to_bytes(response.into_body(), 1 << 16).await.unwrap();
     let body: Value = serde_json::from_slice(&bytes).unwrap();
@@ -435,7 +440,7 @@ async fn a_server_fault_names_its_request_in_body_header_and_log() {
     assert!(
         lines
             .iter()
-            .any(|line| line["span"]["request_id"] == id.as_str() && line["status"] == 500),
+            .any(|line| line["span"]["request_id"] == id.as_str() && line["status"] == 503),
         "no access line with {id}: {lines:?}"
     );
 

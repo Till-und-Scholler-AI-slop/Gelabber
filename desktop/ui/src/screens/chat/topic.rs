@@ -1,29 +1,31 @@
 //! A channel's topic (GEL-186; components/ChannelTopic.tsx, channelTopic.css)
-//! where its conversation shows it: the first line in the header, which opens
-//! the whole, and the whole in the details. It reads like a message, but it
-//! notifies nobody.
+//! where its conversation shows it: the first line in the header, and the
+//! whole in the menu of the channel's name and in the details. It reads like a
+//! message, but it notifies nobody.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use egui::{Id, Pos2, Rect, Sense, Ui, pos2, vec2};
 use gelabber_i18n::{forums, servers as texts};
+use parking_lot::Mutex;
 use uuid::Uuid;
 
-use super::content::{self, ContentAction, Laid, Mentions};
+use super::content::{self, ContentAction, Laid, Mentions, RoleTag};
 use super::markdown;
-use super::mentions::{self, Member};
+use super::mentions::{self, Channels, Member};
+use super::own_emoji::OwnEmoji;
+use crate::images::Images;
+use crate::screens::shell::row_menu::Above;
 use crate::text::{self, Block, TextStyle};
 use crate::theme::Theme;
-use crate::widgets::tooltip::{Side, Tooltip};
-use crate::widgets::{Popover, announce};
+use crate::widgets::announce;
 
-const LINE: TextStyle = TextStyle::new(13.0, 400.0, 1.5);
-/// The rule before the line, with its gap.
-const LEAD: f32 = 11.0;
+const LINE: TextStyle = text::UI.weight(400.0);
 /// Less than this of the line is left out.
-const LINE_MIN: f32 = 40.0;
-const CARD: f32 = 440.0;
-const CARD_PAD: f32 = 14.0;
+const LINE_MIN: f32 = 160.0;
+/// The most of it over the entries of the menu; the rest scrolls.
+const IN_MENU: f32 = 160.0;
 
 pub struct Topic<'a> {
     pub channel: Uuid,
@@ -49,17 +51,9 @@ impl Topic<'_> {
         }
     }
 
-    fn open_label(&self) -> &'static str {
-        if self.guideline {
-            forums::guideline_open()
-        } else {
-            texts::channel_topic_open()
-        }
-    }
-
     /// The first line as plain text; what the topic starts with where it has
     /// no text of its own.
-    fn first_line(&self) -> String {
+    pub fn first_line(&self) -> String {
         let lines = markdown::plain_lines(self.text);
         let first = lines.first().map_or(self.text, String::as_str);
         let own = self.mentions.own.iter().flat_map(|own| own.list);
@@ -69,125 +63,167 @@ impl Topic<'_> {
     }
 }
 
-/// The first line from `left` to at most `right`, around `mid`; `open` is
-/// its popover.
-pub fn line(
-    ui: &Ui,
-    topic: &Topic,
-    (left, right): (f32, f32),
-    mid: f32,
-    open: &mut bool,
-) -> Option<ContentAction> {
-    let room = right - left - LEAD;
-    if room < LINE_MIN {
-        *open = false;
-        return None;
+/// The first line from `left` to at most `right`, around `mid`; whether it
+/// was pressed. It stands beside the name, which has the same menu for the
+/// keyboard.
+pub fn line(ui: &Ui, topic: &Topic, (left, right): (f32, f32), mid: f32) -> bool {
+    if right - left < LINE_MIN {
+        return false;
     }
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
+    let c = Theme::of(ui.ctx()).c;
     let label = topic.first_line();
-    let block = text::line(ui, &label, LINE, c.muted, room);
+    let block = text::line(ui, &label, LINE, c.muted, right - left);
     let rect = Rect::from_min_size(
-        pos2(left, mid - LINE.line_px() / 2.0 - 2.0),
-        vec2(LEAD + block.width().min(room), LINE.line_px() + 4.0),
+        pos2(left, mid - LINE.line_px() / 2.0),
+        vec2(block.width(), LINE.line_px()),
     );
     let id = Id::unique(("gelabber-topic", topic.channel));
     let response = ui
-        .interact(rect, id, Sense::click())
+        .interact(rect, id, Sense::CLICK)
         .on_hover_cursor(egui::CursorIcon::PointingHand);
-    announce(&response, egui::Role::Button, &label);
-    ui.ctx().accesskit_node_builder(id, |node| {
-        node.set_expanded(*open);
-        node.set_description(topic.open_label());
-    });
-    ui.painter()
-        .vline(left + 0.5, rect.y_range(), egui::Stroke::new(1.0, c.border));
-    let tint = (response.hovered() || *open).then_some(c.text);
-    let at = pos2(left + LEAD, mid - LINE.line_px() / 2.0);
-    block.paint_tinted(ui.painter(), at, tint);
-    if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
-        crate::widgets::focus_ring_inset(ui.painter(), rect, theme.radius.sm, &theme);
-    }
-    if !*open {
-        Tooltip::new(topic.open_label()).on_hover(&response, Side::Below);
-    }
-    if response.clicked() {
-        *open = !*open;
-    }
-    if !*open {
-        return None;
-    }
-    let screen = ui.ctx().content_rect();
-    let shown = Popover::new(("topic", topic.channel), rect)
-        .padding(CARD_PAD)
-        .max_width(CARD)
-        .show(ui.ctx(), |ui| {
-            let widest = CARD.min(screen.width() - 16.0) - 2.0 * (CARD_PAD + 1.0);
-            let laid = topic.lay_out(ui, widest);
-            let tallest = (0.6 * screen.height()).min(480.0);
-            let width = laid.used_width();
-            scrolled(ui, id, tallest, |ui| {
-                let size = vec2(width, outer_height(&laid));
-                let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-                paint(ui, topic, &laid, rect.min, id)
-            })
-        });
-    match shown {
-        Some(action) => action,
-        None => {
-            *open = false;
-            if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                response.request_focus();
-            }
-            None
-        }
-    }
+    announce(&response, egui::Role::Label, &label);
+    let tint = response.hovered().then_some(c.text);
+    block.paint_tinted(ui.painter(), rect.min, tint);
+    response.clicked()
 }
 
-/// Over the details' lists, from the top of `rect`; returns its bottom.
-pub fn details(ui: &mut Ui, rect: Rect, topic: &Topic) -> (f32, Option<ContentAction>) {
+/// What a click in the topic of a menu asked for, until the page of its
+/// channel takes it.
+type Asked = Vec<(Uuid, ContentAction)>;
+
+fn asked_id() -> Id {
+    Id::unique("gelabber-topic-asked")
+}
+
+/// What was asked for in the menu over `channel`'s page.
+pub fn take_asked(ctx: &egui::Context, channel: Uuid) -> Option<ContentAction> {
+    let asked: Arc<Mutex<Asked>> = ctx.data(|d| d.get_temp(asked_id()))?;
+    let mut asked = asked.lock();
+    let at = asked.iter().position(|(of, _)| *of == channel)?;
+    Some(asked.remove(at).1)
+}
+
+/// The whole topic over the entries of the menu of its channel's name. The
+/// menu draws before the page, so it has a copy of what the topic names.
+pub fn above(topic: &Topic, images: &Images) -> Above {
+    let (channel, text, guideline) = (topic.channel, topic.text.to_owned(), topic.guideline);
+    let names: HashMap<String, String> = topic.mentions.names.clone();
+    let roles: HashMap<Uuid, RoleTag> = topic.mentions.roles.clone();
+    let channels: Channels = topic.mentions.channels.clone();
+    let mention_roles = topic.mentions.mention_roles.to_vec();
+    let own = topic.mentions.own.map(|own| own.list.to_vec());
+    let (me, spoilers_shown) = (topic.mentions.me, topic.mentions.spoilers_shown);
+    let images = images.clone();
+    // Its spoilers that were opened, and its code block just copied.
+    let seen = Mutex::new((topic.revealed.clone(), None));
+    Above(Arc::new(move |ui, width| {
+        let mut seen = seen.lock();
+        let topic = Topic {
+            channel,
+            text: &text,
+            guideline,
+            mentions: Mentions {
+                names: &names,
+                roles: &roles,
+                channels: &channels,
+                me,
+                everyone: false,
+                mentions: &[],
+                mention_roles: &mention_roles,
+                replied: None,
+                own: own.as_deref().map(|list| OwnEmoji {
+                    list,
+                    images: &images,
+                }),
+                spoilers_shown,
+            },
+            revealed: &seen.0,
+            copied: seen.1,
+        };
+        let laid = topic.lay_out(ui, width - 20.0);
+        let high = outer_height(&laid) + 12.0;
+        let id = Id::unique(("gelabber-topic-menu", channel));
+        let (area, _) = ui.allocate_exact_size(vec2(width, high.min(IN_MENU)), Sense::hover());
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
+        let action = scrolled(&mut child, id, area.height(), |ui| {
+            let (all, _) = ui.allocate_exact_size(vec2(width, high), Sense::hover());
+            paint(ui, &topic, &laid, all.min + vec2(10.0, 6.0), id)
+        });
+        match action {
+            None => false,
+            Some(ContentAction::RevealSpoiler(n)) => {
+                seen.0.insert(n);
+                false
+            }
+            Some(action) => {
+                let stays = matches!(action, ContentAction::CopyCode(..));
+                if let ContentAction::CopyCode(n, _) = action {
+                    seen.1 = Some((n, true));
+                }
+                let asked: Arc<Mutex<Asked>> = ui.ctx().data_mut(|d| {
+                    d.get_temp_mut_or_default::<Arc<Mutex<Asked>>>(asked_id())
+                        .clone()
+                });
+                asked.lock().push((channel, action));
+                ui.ctx().request_repaint();
+                !stays
+            }
+        }
+    }))
+}
+
+/// The whole topic at the cursor, `inset` from the sides: it scrolls with
+/// what stands under it.
+pub fn inline(ui: &mut Ui, topic: &Topic, inset: f32) -> Option<ContentAction> {
     let c = Theme::of(ui.ctx()).c;
-    let id = Id::unique(("gelabber-topic-details", topic.channel));
-    let heading = Block::single(ui, topic.label(), text::UI, c.text);
-    let laid = topic.lay_out(ui, rect.width() - 40.0);
+    let id = Id::unique(("gelabber-topic-lookup", topic.channel));
+    let width = ui.available_width();
+    let heading = Block::single(ui, topic.label(), text::GROUP, c.muted);
+    let laid = topic.lay_out(ui, width - 2.0 * inset);
     let head = heading.height() + 4.0;
-    let full = 12.0 + head + outer_height(&laid) + 12.0;
-    let bottom = rect.top() + full.min(0.4 * rect.height());
-    let area = rect.with_max_y(bottom);
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
-    child.set_clip_rect(area.intersect(ui.clip_rect()));
-    let action = scrolled(&mut child, id, area.height(), |ui| {
-        let (all, _) = ui.allocate_exact_size(vec2(area.width(), full), Sense::hover());
-        let at = all.min + vec2(20.0, 12.0);
-        let title = Rect::from_min_size(at, heading.size());
-        let title = ui.interact(title, id.with("title"), Sense::hover());
-        announce(&title, egui::Role::Heading, topic.label());
-        heading.paint(ui.painter(), at);
-        paint(ui, topic, &laid, at + vec2(0.0, head), id)
-    });
-    crate::widgets::rule_h(ui.painter(), c.border, rect.x_range(), bottom);
-    (bottom + 1.0, action)
+    let full = 4.0 + head + outer_height(&laid) + 8.0;
+    let (all, _) = ui.allocate_exact_size(vec2(width, full), Sense::hover());
+    let at = all.min + vec2(inset, 4.0);
+    let title = Rect::from_min_size(at, heading.size());
+    let title = ui.interact(title, id.with("title"), Sense::hover());
+    announce(&title, egui::Role::Heading, topic.label());
+    heading.paint(ui.painter(), at);
+    paint(ui, topic, &laid, at + vec2(0.0, head), id)
 }
 
 /// In a frame of its own at the cursor, at most `tallest` high.
 pub fn framed(ui: &mut Ui, topic: &Topic, tallest: f32) -> Option<ContentAction> {
+    whole(ui, topic, tallest, true)
+}
+
+/// The same without a frame, over what it is about: a dialog has its own.
+pub fn plain(ui: &mut Ui, topic: &Topic, tallest: f32) -> Option<ContentAction> {
+    whole(ui, topic, tallest, false)
+}
+
+fn whole(ui: &mut Ui, topic: &Topic, tallest: f32, frame: bool) -> Option<ContentAction> {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     // The page and the dialog over it can both show it.
     let id = ui.scope_id().with(("topic-framed", topic.channel));
-    let pad = vec2(14.0, 12.0);
+    let (pad, color) = match frame {
+        true => (vec2(14.0, 12.0), c.text),
+        false => (vec2(1.0, 1.0), c.muted),
+    };
     let width = ui.available_width();
-    let heading = Block::single(ui, topic.label(), text::UI, c.text);
+    let heading = Block::single(ui, topic.label(), text::UI, color);
     let head = heading.height() + 4.0;
     let laid = topic.lay_out(ui, width - 2.0 * pad.x);
     let full = pad.y + head + outer_height(&laid) + pad.y;
     let (rect, _) = ui.allocate_exact_size(vec2(width, full.min(tallest)), Sense::hover());
-    ui.painter().rect_stroke(
-        rect,
-        crate::theme::corner(theme.radius.md),
-        egui::Stroke::new(1.0, c.border),
-        egui::StrokeKind::Inside,
-    );
+    if frame {
+        ui.painter().rect_stroke(
+            rect,
+            crate::theme::corner(theme.radius.sm),
+            egui::Stroke::new(1.0, c.border),
+            egui::StrokeKind::Inside,
+        );
+    }
     let area = rect.shrink(1.0);
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
     child.set_clip_rect(area.intersect(ui.clip_rect()));

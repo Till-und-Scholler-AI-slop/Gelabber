@@ -2,9 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
+import { formatDate } from "../../i18n/format.ts";
 import type { Notice } from "../../notice/notice.ts";
-
-type Request = { method: string; path: string; body: unknown };
 
 const fixture = vi.hoisted(() => ({
   notice: null as Notice | null,
@@ -26,12 +25,9 @@ vi.mock("../../components/confirm.ts", () => ({
 }));
 
 import { NoticePage } from "./NoticePage.tsx";
+import { stubRequests, type Request } from "../requests.testing.ts";
 
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
+const json = (body: unknown, status = 200) => Response.json(body, { status });
 
 const notice = (overrides: Partial<Notice> = {}): Notice => ({
   id: "n1",
@@ -46,20 +42,8 @@ const notice = (overrides: Partial<Notice> = {}): Notice => ({
 
 beforeEach(() => {
   fixture.notice = null;
-  fixture.requests = [];
   fixture.answer = () => new Response(null, { status: 204 });
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
-      const request = {
-        method: init.method ?? "GET",
-        path: new URL(String(input), location.origin).pathname,
-        body: typeof init.body === "string" ? JSON.parse(init.body) : null,
-      };
-      fixture.requests.push(request);
-      return fixture.answer(request);
-    }),
-  );
+  stubRequests(fixture);
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -113,7 +97,7 @@ describe("Hinweis page", () => {
     await expect.element(textDe()).toHaveAttribute("aria-invalid", "true");
     await expect
       .element(textDe())
-      .toHaveAccessibleDescription("Bitte einen Text eingeben.");
+      .toHaveAccessibleDescription("Gib einen Text ein.");
     await expect.element(textEn()).not.toHaveAttribute("aria-invalid", "true");
     expect(fixture.requests).toEqual([]);
   });
@@ -152,6 +136,16 @@ describe("Hinweis page", () => {
           .getByText("Voice channels are down."),
       )
       .toBeVisible();
+    expect(
+      document
+        .querySelector(`time[datetime="${fixture.notice.published_at}"]`)
+        ?.getAttribute("title"),
+    ).toBe(
+      formatDate(fixture.notice.published_at, {
+        dateStyle: "medium",
+        timeStyle: "short",
+      }),
+    );
     await expect.element(textDe()).toHaveValue("Sprachkanäle sind gestört.");
     await expect
       .element(page.getByRole("radio", { name: "Störung" }))

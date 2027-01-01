@@ -2,7 +2,7 @@
 //! owner and `manage_server`. Time does not pass in these tests: they move
 //! the weeks in the database and what Redis knows of a stay in voice.
 
-use crate::common;
+use crate::common::{self, PASSWORD, ok, person as registered};
 
 use axum::http::{Method, StatusCode};
 use gelabber_api::AppState;
@@ -12,10 +12,8 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::voice_moderation::{Team, join, team, voice, voice_channel};
+use common::Client;
 use common::ws::{Ws, connect, send, until};
-use common::{Client, redis_url};
-
-const PASSWORD: &str = "correct horse";
 
 /// The directory is on, an account is deleted at once, and the purge worker
 /// is off.
@@ -25,27 +23,6 @@ fn state(pool: PgPool) -> AppState {
     state.account_deletion_grace_days = 0;
     state.workers.account_purge = None;
     state
-}
-
-async fn registered(state: &AppState, name: &str) -> Client {
-    let mut client = Client::from_state(state.clone());
-    client.bootstrap().await;
-    let res = client
-        .register(&format!("{name}@example.test"), PASSWORD, name)
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
-
-async fn ok(client: &mut Client, method: Method, path: &str, body: Option<Value>) -> Value {
-    let res = client.send(method.clone(), path, body).await;
-    assert!(
-        res.status.is_success(),
-        "{method} {path}: {} {}",
-        res.status,
-        res.body
-    );
-    res.body
 }
 
 /// Ada's server with its first text channel.
@@ -123,11 +100,7 @@ async fn rows(pool: &PgPool, table: &'static str) -> i64 {
 
 /// `user` sat down in `channel` `minutes` earlier than they did.
 async fn seated_for(channel: Uuid, user: &str, minutes: i64) {
-    let mut redis = redis::Client::open(redis_url())
-        .unwrap()
-        .get_multiplexed_async_connection()
-        .await
-        .unwrap();
+    let mut redis = common::redis().await;
     let _: i64 = redis::cmd("HINCRBY")
         .arg(format!("gb:voice:since:{channel}"))
         .arg(user)
@@ -143,7 +116,7 @@ async fn settled(ws: &mut Ws) {
     until(ws, |f| f["op"] == "err" && f["e"] == "bad_request").await;
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn joins_and_every_way_out_are_counted(pool: PgPool) {
     let state = state(pool);
     let mut ada = registered(&state, "ada").await;
@@ -180,7 +153,7 @@ async fn joins_and_every_way_out_are_counted(pool: PgPool) {
     assert_eq!(this_week(&mut ada, server).await["leaves"], 4);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn requests_are_counted_when_they_are_filed(pool: PgPool) {
     let state = state(pool);
     let mut ada = registered(&state, "ada").await;
@@ -215,7 +188,7 @@ async fn requests_are_counted_when_they_are_filed(pool: PgPool) {
     assert_eq!(week["joins"], 0, "nobody was let in");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_member_is_active_once_a_week(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = registered(&state, "ada").await;
@@ -245,7 +218,7 @@ async fn a_member_is_active_once_a_week(pool: PgPool) {
     assert_eq!(active, [&json!(3), &json!(0)]);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn only_the_owner_and_manage_server_read_it(pool: PgPool) {
     let state = state(pool);
     let mut ada = registered(&state, "ada").await;
@@ -279,7 +252,7 @@ async fn only_the_owner_and_manage_server_read_it(pool: PgPool) {
     assert_eq!(answer["text_channels"], json!([open]));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_five_busiest_channels_of_four_weeks(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = registered(&state, "ada").await;
@@ -311,7 +284,7 @@ async fn the_five_busiest_channels_of_four_weeks(pool: PgPool) {
     assert_eq!(stats(&mut ada, server).await["text_channels"], json!([]));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn voice_minutes_count_a_person_once_and_not_the_afk_channel(pool: PgPool) {
     let Team {
         mut ada,
@@ -378,7 +351,7 @@ async fn voice_minutes_count_a_person_once_and_not_the_afk_channel(pool: PgPool)
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn twelve_weeks_show_and_old_ones_are_deleted(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = registered(&state, "ada").await;

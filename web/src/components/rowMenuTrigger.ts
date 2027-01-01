@@ -10,24 +10,6 @@ export function isMenuKey(event: { key: string; shiftKey: boolean }): boolean {
   return event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey);
 }
 
-/** The right click and the menu keys on an entry, as event handlers. */
-export function menuKeys(open: (anchor: HTMLElement) => void) {
-  return {
-    onContextMenu: (event: {
-      preventDefault: () => void;
-      currentTarget: HTMLElement;
-    }) => {
-      event.preventDefault();
-      open(event.currentTarget);
-    },
-    onKeyDown: (event: KeyboardEvent<HTMLElement>) => {
-      if (!isMenuKey(event)) return;
-      event.preventDefault();
-      open(event.currentTarget);
-    },
-  };
-}
-
 /**
  * The right click and the menu keys anywhere in a row, on its link and on
  * its buttons alike: the menu hangs on the control they came from, which
@@ -85,8 +67,6 @@ export function useRowMenu(onOpen?: () => void) {
     show,
     close: () => setOpen(false),
     hold,
-    // Spelled out, not `menuKeys(show)`: handing `show` (which sets the
-    // anchor ref) to a function during render trips react-hooks/refs.
     trigger: {
       onContextMenu: (event: MouseEvent<HTMLElement>) => {
         event.preventDefault();

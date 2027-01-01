@@ -10,6 +10,10 @@
 # Writers (api, web, media) are stopped first and stay stopped on an error;
 # a failure leaves the old cluster untouched. On success PostgreSQL runs on
 # the new version and the rest of the rollout follows as usual.
+#
+# The new cluster is built in <new>/upgrading and becomes <new>/docker, the
+# folder the postgres service uses, only after the row counts match. A run
+# after a failed one starts over; <new>/docker itself is never deleted.
 set -eu
 
 old_image=${GELABBER_POSTGRES_OLD_IMAGE:-postgres:18.6-alpine3.24}
@@ -51,12 +55,22 @@ state=$(docker run --rm --network none --entrypoint sh \
     elif [ -s "/var/lib/postgresql/$2/docker/PG_VERSION" ]; then echo old
     else echo none; fi' sh "$new_major" "$old_major")
 case "$state" in
-  new) printf '%s\n' "PostgreSQL $new_major already has its cluster on volume $volume. Nothing to do."; exit 0 ;;
+  new)
+    # Before v0.34 a failed run left its incomplete cluster in <new>/docker.
+    # Its dump folder then has no SHA256SUMS, which only a finished run writes.
+    unfinished=
+    for run in "$PWD"/backups/*-postgres-"$old_major-to-$new_major"; do
+      [ -d "$run" ] || continue
+      if [ -s "$run/SHA256SUMS" ]; then unfinished=; break; fi
+      unfinished=$run
+    done
+    test -z "$unfinished" || fail "PostgreSQL $new_major has a cluster on volume $volume, but the upgrade that wrote $unfinished did not finish, so data may be missing in it. Nothing was changed. See deploy/README.md, \"PostgreSQL major upgrade\"."
+    printf '%s\n' "PostgreSQL $new_major already has its cluster on volume $volume. Nothing to do."; exit 0 ;;
   old) ;;
   *) fail "Volume $volume holds no PostgreSQL $old_major cluster (expected /var/lib/postgresql/$old_major/docker)." ;;
 esac
 
-trap 'code=$?; cleanup; if [ "$code" -ne 0 ]; then printf "%s\n" "Upgrade failed. The PostgreSQL $old_major data is unchanged; api, web and media are stopped. Back to the old version: check out the previous release and run docker compose up -d." >&2; fi' 0
+trap 'code=$?; cleanup; if [ "$code" -ne 0 ]; then printf "%s\n" "Upgrade failed. The PostgreSQL $old_major data is unchanged; api, web and media are stopped. Fix the cause and run this script again, or go back to the old version: check out the previous release and run docker compose up -d." >&2; fi' 0
 
 umask 077
 work="$PWD/backups/$(date -u +%Y%m%dT%H%M%SZ)-postgres-$old_major-to-$new_major"
@@ -91,6 +105,15 @@ wait_ready() {
   done
 }
 
+# on_volume COMMAND: runs it in the new major's folder on the volume.
+on_volume() {
+  docker run --rm --network none --entrypoint sh \
+    --mount "type=volume,src=$volume,dst=/var/lib/postgresql" "$new_image" \
+    -euc "mkdir -p /var/lib/postgresql/$new_major; cd /var/lib/postgresql/$new_major; $1"
+}
+# What a failed run left; no postgres service ever ran on this folder.
+on_volume 'rm -rf upgrading'
+
 # The old server on its own data, unreachable from any network.
 docker run -d --name "$old_name" --network none \
   --mount "type=volume,src=$volume,dst=/var/lib/postgresql" "$old_image" >/dev/null
@@ -98,11 +121,10 @@ wait_ready "$old_name"
 
 # The new server from compose.yaml (same user, password and database from
 # .env), creating its empty cluster next to the old one. The image refuses a
-# first start in /var/lib/postgresql/<major>/docker while an older cluster is
-# on the volume; through a second mount of the same volume, the same folder
-# has another path and the image lets it be created.
+# first start in <new>/docker while an older cluster is on the volume; any
+# other folder is fine.
 docker compose run -d --no-deps --name "$new_name" \
-  -v "$work:/restore:ro" -v "$volume:/upgrade" -e "PGDATA=/upgrade/$new_major/docker" postgres >/dev/null
+  -v "$work:/restore:ro" -e "PGDATA=/var/lib/postgresql/$new_major/upgrading" postgres >/dev/null
 wait_ready "$new_name"
 
 user=$(docker exec "$new_name" printenv POSTGRES_USER)
@@ -125,7 +147,12 @@ fi
 tables=$(wc -l < "$work/rows-$old_major.txt")
 (cd "$work" && sha256sum database.pgdump "rows-$old_major.txt" "rows-$new_major.txt" > SHA256SUMS)
 
+# A clean shutdown, then the finished cluster takes its final place. The image
+# leaves an empty docker folder when it was started before the upgrade; rmdir
+# refuses one that holds anything.
+docker stop -t 300 "$new_name" >/dev/null
 cleanup
+on_volume 'if [ -d docker ]; then rmdir docker; fi; mv upgrading docker'
 docker compose up -d --no-deps postgres
 printf '%s\n' "Done: $tables tables with the same row counts on PostgreSQL $new_major. Dump and counts in $work." \
   "api, web and media are still stopped: continue with the rollout (deploy/README.md)." \

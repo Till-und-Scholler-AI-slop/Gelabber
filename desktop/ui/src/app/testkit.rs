@@ -39,6 +39,9 @@ use serde_json::{Value, json};
 
 use crate::setup::Launcher;
 
+#[cfg(unix)]
+pub mod asleep;
+
 /// One answer of the stand-in API.
 pub struct Reply {
     pub status: u16,
@@ -112,6 +115,32 @@ pub fn account(user: &Value, method: &str, path: &str) -> Option<Reply> {
         )),
         ("GET", "/me") => Some(Reply::json(user.clone())),
         _ => None,
+    }
+}
+
+/// The servers in a reply of [`workspace`]: every one of the list, or the
+/// one it describes.
+pub fn servers_of(reply: &mut Reply) -> Vec<&mut Value> {
+    match &mut reply.body {
+        Value::Array(list) => list.iter_mut().collect(),
+        one => vec![one],
+    }
+}
+
+/// Members with these ids and names join the server `detail`, otherwise
+/// like its first.
+pub fn add_members<'a>(
+    detail: &mut Value,
+    people: impl IntoIterator<Item = (impl std::fmt::Display, &'a str)>,
+) {
+    let members = detail["members"].as_array_mut().expect("members");
+    for (id, name) in people {
+        let mut member = members[0].clone();
+        member["user_id"] = json!(id.to_string());
+        member["name"] = json!(name);
+        member["username"] = json!(name.to_lowercase());
+        member["role"] = json!("member");
+        members.push(member);
     }
 }
 
@@ -862,6 +891,24 @@ pub fn launcher_with(
     client: gelabber_client::Client,
     route: &str,
 ) -> Harness<'static, Launcher> {
+    launcher_on(api, client, route, gpu_renderer())
+}
+
+/// [`launcher_with`] that also draws the pictures of calls and videos: the
+/// app finds its graphics device when it starts, where [`gpu_renderer`]
+/// makes one only for the first image.
+pub fn launcher_with_video(api: &FakeApi, route: &str) -> Harness<'static, Launcher> {
+    let client = gelabber_client::Client::new(&api.origin).expect("client");
+    let renderer = egui_kittest::wgpu::WgpuTestRenderer::from_render_state(gpu());
+    launcher_on(api, client, route, renderer)
+}
+
+fn launcher_on(
+    api: &FakeApi,
+    client: gelabber_client::Client,
+    route: &str,
+    renderer: impl egui_kittest::TestRenderer + 'static,
+) -> Harness<'static, Launcher> {
     api.watch();
     let route = route.to_owned();
     Harness::builder()
@@ -873,7 +920,7 @@ pub fn launcher_with(
         // (GEL-425). The waits below step it from here on.
         .with_max_steps(4)
         .with_step_dt(1.0 / 60.0)
-        .renderer(gpu_renderer())
+        .renderer(renderer)
         .build_eframe(move |cc| Launcher::with_app(cc, client.clone(), Some(route.clone())))
 }
 
@@ -990,6 +1037,25 @@ pub fn wait_for(
     done: impl Fn(&Harness<'_, Launcher>) -> bool,
 ) {
     wait_until(harness, what, |h| done(h));
+}
+
+/// Whether the last frame asked for the next one soon, as whatever moves
+/// does: a pulse after 33 ms, a spinner at once. A read due again in a minute
+/// or a mute's end is no movement, though egui's `has_requested_repaint`
+/// counts it too.
+pub fn draws_on<S>(harness: &Harness<'_, S>) -> bool {
+    let window = &harness.output().viewport_output[&egui::ViewportId::ROOT];
+    window.repaint_delay < Duration::from_secs(1)
+}
+
+/// Steps until the app no longer draws frame after frame.
+pub fn wait_until_still(harness: &mut Harness<'_, Launcher>) {
+    wait_for(harness, "the app to stop repainting", |h| !draws_on(h));
+}
+
+/// Steps until nothing is labelled `label`.
+pub fn gone(harness: &mut Harness<'_, Launcher>, label: &str) {
+    wait_for(harness, "it to go", |h| h.query_by_label(label).is_none());
 }
 
 /// Steps until `done`, which may reach into the app ([`Launcher::app`]).
@@ -1185,16 +1251,39 @@ pub fn click_now(
 /// node. The pointer goes there a frame before, since egui gives a press to
 /// what its hit test found then.
 pub fn press_at<S>(harness: &mut Harness<'_, S>, pos: egui::Pos2) {
+    mouse_at(harness, pos, egui::PointerButton::Primary);
+}
+
+/// [`press_at`] with the right button, and the frames its menu needs.
+pub fn right_click_at<S>(harness: &mut Harness<'_, S>, pos: egui::Pos2) {
+    mouse_at(harness, pos, egui::PointerButton::Secondary);
+    harness.run_steps(2);
+}
+
+fn mouse_at<S>(harness: &mut Harness<'_, S>, pos: egui::Pos2, button: egui::PointerButton) {
     harness.hover_at(pos);
     harness.step();
     for pressed in [true, false] {
         harness.event(egui::Event::PointerButton {
             pos,
-            button: egui::PointerButton::Primary,
+            button,
             pressed,
             modifiers: egui::Modifiers::NONE,
         });
         harness.step();
+    }
+}
+
+/// A file dropped on the window, which no test may read on the UI thread.
+#[derive(Debug)]
+pub struct Dropped(pub std::path::PathBuf);
+
+impl egui::DroppedFile for Dropped {
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        panic!("read on the UI thread")
     }
 }
 
@@ -1271,6 +1360,16 @@ pub fn click_last(harness: &mut Harness<'_, Launcher>, role: egui::accesskit::Ro
     });
 }
 
+/// Whether the last button `label`, a dialog's over the page's, can be
+/// pressed (GEL-918: not before its required fields are filled).
+pub fn pressable(harness: &Harness<'_, Launcher>, label: &str) -> bool {
+    let button = harness
+        .query_all_by_label(label)
+        .rfind(|n| n.accesskit_node().role() == egui::accesskit::Role::Button);
+    let button = button.unwrap_or_else(|| panic!("no button {label:?}"));
+    !button.accesskit_node().is_disabled()
+}
+
 /// Clicks the one "Speichern" of a server's settings that has something to
 /// save: each form there has its own.
 pub fn click_save(harness: &mut Harness<'_, Launcher>) {
@@ -1298,7 +1397,7 @@ pub fn account_button<'a>(
         .max_by(|a, b| a.rect().min.y.total_cmp(&b.rect().min.y))
 }
 
-/// Opens the account popover from `name`'s avatar, once it is drawn.
+/// Opens the account's menu from `name`'s avatar, once it is drawn.
 pub fn open_account(harness: &mut Harness<'_, Launcher>, name: &str) {
     wait_for(harness, "the user panel", |h| {
         account_button(h, name).is_some()
@@ -1306,7 +1405,24 @@ pub fn open_account(harness: &mut Harness<'_, Launcher>, name: &str) {
     click_node(harness, "the avatar", |h| {
         account_button(h, name).map(|n| n.accesskit_node().locate().0)
     });
-    wait_for_label(harness, "Abmelden");
+    wait_for_label(harness, "Anwesenheit");
+}
+
+/// Chooses from the open menu: every label but the last opens its submenu
+/// or unfolds.
+pub fn choose(harness: &mut Harness<'_, Launcher>, path: &[&str]) {
+    use egui::accesskit::Role::{MenuItem, MenuItemCheckBox, MenuItemRadio};
+    for label in path {
+        click_node(harness, label, |h| {
+            [MenuItem, MenuItemCheckBox, MenuItemRadio]
+                .into_iter()
+                .find_map(|role| {
+                    h.query_by_role_and_label(role, label)
+                        .map(|n| n.accesskit_node().locate().0)
+                })
+        });
+        harness.run_steps(3);
+    }
 }
 
 /// Two answers without content on one connection stay apart: the first
@@ -1345,18 +1461,24 @@ fn a_204_leaves_the_connection_clean_for_the_next_answer() {
 fn a_closed_connection_leaves_its_port_free() {
     use std::net::Shutdown;
     let api = FakeApi::start(true, |_, _, _| None);
-    let mut stream = TcpStream::connect(api.origin.trim_start_matches("http://")).expect("connect");
-    let port = stream.local_addr().expect("addr");
-    stream.shutdown(Shutdown::Write).expect("close");
-    // Waits for the stand-in to close too; a reset fails this read.
-    let _ = stream.read(&mut [0]);
-    drop(stream);
-    // Not `TcpListener::bind`: it takes a port in TIME_WAIT as well.
-    let socket = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None);
-    socket
-        .expect("socket")
-        .bind(&port.into())
-        .expect("the port is free");
+    let free = || {
+        let mut stream =
+            TcpStream::connect(api.origin.trim_start_matches("http://")).expect("connect");
+        let port = stream.local_addr().expect("addr");
+        stream.shutdown(Shutdown::Write).expect("close");
+        // Waits for the stand-in to close too; a reset fails this read.
+        let _ = stream.read(&mut [0]);
+        drop(stream);
+        // Not `TcpListener::bind`: it takes a port in TIME_WAIT as well.
+        let socket = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None);
+        socket.expect("socket").bind(&port.into()).is_ok()
+    };
+    // A test beside this one may take a freed port at once, but not each of
+    // them; TIME_WAIT would hold them all.
+    assert!(
+        (0..20).any(|_| free()),
+        "no closed connection's port is free"
+    );
 }
 
 /// Frames pushed to a socket that ended before it sent them are no longer

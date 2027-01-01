@@ -13,6 +13,7 @@
 // the card stays. The settings stay either way.
 import { create } from "zustand";
 
+import { readStored, writeStored } from "../lib/storage.ts";
 import type { NotificationPermissionState } from "../messages/notify.ts";
 import { useMediaSettings } from "../voice/settings.ts";
 import { useVoice } from "../voice/voiceStore.ts";
@@ -35,27 +36,11 @@ let loadedAt = Date.now();
 // blocked that is all there is.
 const answered = new Set<string>();
 
-function stored(userId: string): string | null {
-  try {
-    return localStorage.getItem(askedKey(userId));
-  } catch {
-    return null;
-  }
-}
-
-function store(userId: string, value: string): void {
-  try {
-    localStorage.setItem(askedKey(userId), value);
-  } catch {
-    /* Storage can be blocked; the answer still holds for this page. */
-  }
-}
-
 /** Whether the offer has nothing left to ask in this page: it is over, it
  * was answered here, or it was put off and this page loaded before that. */
 export function notificationsAsked(userId: string): boolean {
   if (answered.has(userId)) return true;
-  const value = stored(userId);
+  const value = readStored(askedKey(userId));
   if (value === DONE) return true;
   if (value?.startsWith(LATER)) {
     const at = Number(value.slice(LATER.length));
@@ -74,7 +59,7 @@ export function isOfferAnswer(value: string | null): boolean {
  * the switch was set by hand. */
 export function markNotificationsAsked(userId: string): void {
   answered.add(userId);
-  store(userId, DONE);
+  writeStored(askedKey(userId), DONE);
 }
 
 /**
@@ -115,7 +100,8 @@ export function notificationOfferShown(): boolean {
   );
 }
 
-function close(userId: string): void {
+/** Takes the card down, whatever it shows. */
+export function closeNotificationOffer(userId: string): void {
   if (useNotificationOffer.getState().userId === userId)
     useNotificationOffer.setState({ userId: null, phase: "offer" });
 }
@@ -137,27 +123,25 @@ export function offerNotifications(userId: string): void {
 /** "Nicht jetzt", or Escape: the first time it comes again in a later page
  * load, the second time never. */
 export function deferNotificationOffer(userId: string): void {
-  const before = stored(userId);
+  const before = readStored(askedKey(userId));
   answered.add(userId);
-  store(userId, before?.startsWith(LATER) ? DONE : `${LATER}${Date.now()}`);
-  close(userId);
+  writeStored(
+    askedKey(userId),
+    before?.startsWith(LATER) ? DONE : `${LATER}${Date.now()}`,
+  );
+  closeNotificationOffer(userId);
 }
 
 /** The switch was set by hand: nothing left to offer. */
 export function endNotificationOffer(userId: string): void {
   markNotificationsAsked(userId);
-  close(userId);
+  closeNotificationOffer(userId);
 }
 
 /** Another tab answered: the card goes here too. */
 export function dropNotificationOffer(userId: string): void {
   answered.add(userId);
-  close(userId);
-}
-
-/** Takes down what the card says after the answer ("on" or "blocked"). */
-export function closeNotificationOffer(userId: string): void {
-  close(userId);
+  closeNotificationOffer(userId);
 }
 
 /**
@@ -182,13 +166,14 @@ export async function acceptNotificationOffer(
       useNotificationOffer.setState({ phase: "on" });
       setTimeout(() => {
         const now = useNotificationOffer.getState();
-        if (now.userId === userId && now.phase === "on") close(userId);
+        if (now.userId === userId && now.phase === "on")
+          closeNotificationOffer(userId);
       }, OFFER_CONFIRM_MS);
     }
   } else if (permission === "denied") {
     if (useNotificationOffer.getState().userId === userId)
       useNotificationOffer.setState({ phase: "blocked" });
-  } else close(userId);
+  } else closeNotificationOffer(userId);
   return permission;
 }
 

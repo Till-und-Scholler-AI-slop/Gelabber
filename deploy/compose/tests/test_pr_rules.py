@@ -1,23 +1,16 @@
 """The branch rules ci.yml's `pr-rules` job checks on pull requests
 (.github/workflows/scripts/pr_rules.py, GEL-517)."""
-import importlib.util
 from pathlib import Path
 import unittest
 
+from script_module import load_script
 import workflow_data
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / '.github/workflows/scripts/pr_rules.py'
 
 
-def load():
-    spec = importlib.util.spec_from_file_location('pr_rules', SCRIPT)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-pr_rules = load()
+pr_rules = load_script('pr_rules', SCRIPT)
 
 
 class PrRulesTest(unittest.TestCase):
