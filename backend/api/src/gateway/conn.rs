@@ -1732,10 +1732,27 @@ fn take_batch(
     Ok(batch)
 }
 
+/// The voice room of a frame that says what one person in it does: joins,
+/// leaves, has a track more or less, is muted or deaf. It is the same for
+/// everyone who sees the room. `None` for a roster, which each reader gets
+/// without the rooms hidden from them, and for any other kind.
+fn voice_change(frame: &ServerFrame) -> Option<(Uuid, Uuid)> {
+    use SigKind::{D, J, L, M, P, U};
+    match frame {
+        ServerFrame::Sig {
+            t: J | L | P | U | M | D,
+            s,
+            c: Some(c),
+            ..
+        } => Some((*s, *c)),
+        _ => None,
+    }
+}
+
 /// The server and the channels of a run that a shared check covers
-/// ([`super::checks`]): message events, typing and presence of one server.
-/// `None` for a run with any other frame, and for one of which the reader
-/// gets a part of their own, which takes more reads.
+/// ([`super::checks`]): message events, typing, presence and voice changes of
+/// one server. `None` for a run with any other frame, and for one of which the
+/// reader gets a part of their own, which takes more reads.
 fn plain_run(run: &[(ServerFrame, String)]) -> Option<(Uuid, Vec<Uuid>)> {
     let mut server = None;
     let mut channels = Vec::new();
@@ -1748,6 +1765,7 @@ fn plain_run(run: &[(ServerFrame, String)]) -> Option<(Uuid, Vec<Uuid>)> {
             }
             ServerFrame::Typing { s, c, .. } => (*s, Some(*c)),
             ServerFrame::Presence { s, .. } => (*s, None),
+            _ if let Some((s, c)) = voice_change(frame) => (s, Some(c)),
             _ => return None,
         };
         server = Some(s);
@@ -1776,6 +1794,13 @@ async fn passes_shared_check(
     let Some((server_id, channels)) = plain_run(run) else {
         return false;
     };
+    // Who sits in a call loses a seat they may no longer hold by the first
+    // voice frame that reaches them, and only a check of their own does that.
+    if run.iter().any(|(frame, _)| voice_change(frame).is_some())
+        && state.gateway.holds_seat(conn).await
+    {
+        return false;
+    }
     // A conversation has none.
     let Some(revision) = state.gateway.held_revision(conn, server_id).await else {
         return false;
@@ -1807,16 +1832,16 @@ async fn plain_texts(
 }
 
 /// Write a batch as consecutive runs of frames for one server. A run of
-/// events, typing and presence passes by a check shared with the other
-/// sockets that wait for that server ([`super::checks`]). Any other run, and
-/// one that did not pass, is checked in its own live-session transaction: one
-/// `reconcile_access`, one authorization per scope, then end it and write. No
-/// transaction holds more than one server row, and none is open while the
-/// socket is written to: a client that stops reading must not hold off a kick
-/// or ban (GEL-42). Every frame of a run was queued before its check, so a
-/// removal that commits after the check only sees frames from before it go
-/// out; later frames are checked again. Unscoped frames join the current run;
-/// queue order is kept.
+/// events, typing, presence and voice changes passes by a check shared with
+/// the other sockets that wait for that server ([`super::checks`]). Any other
+/// run, and one that did not pass, is checked in its own live-session
+/// transaction: one `reconcile_access`, one authorization per scope, then end
+/// it and write. No transaction holds more than one server row, and none is
+/// open while the socket is written to: a client that stops reading must not
+/// hold off a kick or ban (GEL-42). Every frame of a run was queued before its
+/// check, so a removal that commits after the check only sees frames from
+/// before it go out; later frames are checked again. Unscoped frames join the
+/// current run; queue order is kept.
 /// `true` once a run passed a check of its own, which covers the whole socket.
 async fn deliver(
     state: &AppState,
@@ -2105,6 +2130,7 @@ pub(super) async fn send(
 
 #[cfg(test)]
 mod tests {
+    use super::super::protocol::SigEvent;
     use super::*;
     use crate::typing_style::TypingStyle;
 
@@ -2139,6 +2165,27 @@ mod tests {
             .map(|run| run.into_iter().map(|(_, json)| json).collect())
             .collect();
         assert_eq!(runs, expected);
+    }
+
+    /// What one person in a call does may pass by a shared check. A roster
+    /// may not, nor what nobody showed to be the same for every reader.
+    #[test]
+    fn a_shared_check_covers_what_one_person_does_in_a_call() {
+        use SigKind::{D, J, L, M, P, Q, R, Sd, Seat, Sm, U, W};
+        let (s, c) = (Uuid::new_v4(), Uuid::new_v4());
+        let covered = |t: SigKind| {
+            let mut event = SigEvent::join_state(s, c, Uuid::new_v4(), false, false);
+            event.t = t;
+            plain_run(&[item(ServerFrame::sig(event))])
+        };
+        for t in [J, L, P, U, M, D] {
+            assert_eq!(covered(t), Some((s, vec![c])), "{t:?}");
+        }
+        for t in [R, W, Sm, Sd, Seat, Q] {
+            assert_eq!(covered(t), None, "{t:?}");
+        }
+        let roster = ServerFrame::voice_snap(s, Roster::default());
+        assert_eq!(plain_run(&[item(roster)]), None);
     }
 
     /// After a `resync` the socket reads again whom it is blocked by: a block
