@@ -346,8 +346,8 @@ pub struct PaneState {
     pub intent_failures: HashMap<Uuid, u64>,
     hover_bar: Option<(Uuid, Rect)>,
     pub last_marked: Option<Uuid>,
-    /// The oldest row older history was last asked before.
-    older_asked: Option<Uuid>,
+    /// Where older history was last asked before.
+    older_asked: Option<(DateTime<Utc>, Uuid)>,
     /// The end newer history was asked after, until the client loads it.
     newer_asked: Option<(DateTime<Utc>, Uuid)>,
     /// The messages around the first unread one were asked for.
@@ -1182,15 +1182,16 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         pane.stick = true;
         pane.offset = max_offset;
     }
-    // Older history is asked for once per oldest row: the client marks the
+    // Older history is asked for once per place: the client marks the
     // page as loading only after this frame. A failure lets the next ask go
     // again.
-    let oldest = items.first().map_or(Uuid::nil(), |it| it.msg.id);
-    if error.is_some() {
+    let start = history.start();
+    let older_asked = |pane: &PaneState| start.is_some() && pane.older_asked == start;
+    if error.is_some() || loading_older {
         pane.older_asked = None;
     }
     if !pane.opened && pane.new_after.is_some() {
-        let loading = loading_older || pane.older_asked == Some(oldest) || history.loading;
+        let loading = loading_older || older_asked(pane) || history.loading;
         // Once: if it fails, page by page.
         let many = !pane.unread_asked && input.state.many_unread(input.channel);
         match opening(opens_at, pane.seek_left, loading, error.is_some()) {
@@ -1199,7 +1200,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
                 actions.push(ListAction::LoadUnread);
             }
             Opening::Ask => {
-                pane.older_asked = Some(oldest);
+                pane.older_asked = start;
                 pane.seek_left -= 1;
                 actions.push(ListAction::LoadOlder);
             }
@@ -1308,7 +1309,13 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         // The rows read there went, for a hole after missed messages: on
         // with the nearest ones, not somewhere among or past the new.
         pane.offset = 0.0;
+    } else if let (Some((_, delta, _)), Some(top)) = (pane.anchor, pane.top_written) {
+        // It was deleted: the next one takes its place.
+        let next = items.iter().position(|it| it.msg.created_at >= top);
+        pane.offset = next.map_or(max_offset, |i| starts[i] - delta);
     }
+    // Rows deleted while it was empty or further down.
+    pane.offset = pane.offset.clamp(0.0, max_offset);
     // Wheel and keys scroll; the reader takes the position over.
     let pointer_in = ui.rect_contains_pointer(rect);
     if pointer_in {
@@ -1395,13 +1402,8 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
     let top_in_view = first_visible.is_some_and(|first| first <= 4)
         && (!pane.stick || max_offset <= 0.0)
         || items.is_empty();
-    if top_in_view
-        && has_more
-        && !loading_older
-        && error.is_none()
-        && pane.older_asked != Some(oldest)
-    {
-        pane.older_asked = Some(oldest);
+    if top_in_view && has_more && !loading_older && error.is_none() && !older_asked(pane) {
+        pane.older_asked = start;
         actions.push(ListAction::LoadOlder);
     }
     // Newer ones likewise, when the last rows come into view.

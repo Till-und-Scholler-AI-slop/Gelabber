@@ -2957,3 +2957,42 @@ fn an_edit_outlives_a_page_read_before_it() {
     assert_eq!(c.get(id(5)).unwrap().content, "neu");
     assert_eq!(orders(&c.messages), (1..=12).collect::<Vec<_>>());
 }
+
+/// Older messages come before a page whose own were all deleted.
+#[test]
+fn a_page_deleted_whole_still_has_older_ones_before_it() {
+    let mut c = ChannelMessages::default();
+    c.replace(more(rows(10..=12)));
+    for n in 10..=12 {
+        c.remove(id(n));
+    }
+    assert_eq!(c.oldest_cursor(), Some(message(10, 100, 0).cursor()));
+    c.prepend(page(rows(1..=9)));
+    assert_eq!(orders(&c.messages), (1..=9).collect::<Vec<_>>());
+}
+
+/// The same for rows apart from the newest.
+#[test]
+fn older_messages_join_rows_apart_that_were_all_deleted() {
+    let mut c = apart();
+    for n in 10..=15 {
+        c.remove(id(n));
+    }
+    c.prepend(page(rows(1..=9)));
+    assert_eq!(orders(&c.messages), (1..=9).collect::<Vec<_>>());
+}
+
+/// The newest page was read before all its messages were deleted: older
+/// rows that came meanwhile are not newer than it, with a hole between.
+#[test]
+fn a_page_deleted_whole_on_its_way_hides_no_hole() {
+    let mut c = ChannelMessages::default();
+    c.replace(more(rows(10..=12)));
+    for n in (10..=12).chain(20..=22) {
+        c.remove(id(n));
+    }
+    c.prepend(more(rows(7..=9)));
+    c.merge_latest(more(rows(20..=22)), c.gaps);
+    c.upsert(message(23, 230, 0));
+    assert_eq!(orders(&c.messages), [23]);
+}

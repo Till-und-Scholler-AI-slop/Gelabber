@@ -1,6 +1,6 @@
 use super::{PendingMessage, TOMBSTONES};
 use crate::http::ApiError;
-use crate::models::{Message, MessagePage, Reply, Timestamp};
+use crate::models::{Message, MessagePage, Reply, Timestamp, cursor};
 use gelabber_i18n::shell;
 use uuid::Uuid;
 
@@ -14,6 +14,9 @@ pub struct ChannelMessages {
     pub messages: Vec<Message>,
     /// Older messages exist on the server.
     pub has_more: bool,
+    /// Where the oldest page began: older ones come before it, also once
+    /// its messages were deleted.
+    pub(super) start: Option<(Timestamp, Uuid)>,
     pub loaded: bool,
     pub loading: bool,
     pub loading_older: bool,
@@ -139,9 +142,8 @@ impl ChannelMessages {
             self.refresh_replies(&updated);
             return;
         }
-        let last = self.messages.last().map(Message::order_key);
         if let Some(apart) = &mut self.apart
-            && last.is_none_or(|last| message.order_key() > last)
+            && message.order_key() > apart.end
         {
             if let Some(held) = apart.ahead.iter_mut().find(|m| m.id == message.id) {
                 held.update(message);
@@ -232,16 +234,13 @@ impl ChannelMessages {
     /// [`Self::replace`]; what is held up to `before` came before the page
     /// was read, so rows it lacks were deleted.
     fn replace_after(&mut self, mut page: MessagePage, before: Option<(Timestamp, Uuid)>) {
+        self.start = page.messages.first().map(Message::order_key);
         let first_load = !self.loaded;
-        self.bring_up(&mut page.messages);
         let newest = page.messages.last().map(Message::order_key);
+        self.bring_up(&mut page.messages);
         // With more history on the server, a row older than the page (an
         // edit of an old message) would hide everything between.
-        let oldest = page
-            .messages
-            .first()
-            .filter(|_| page.has_more)
-            .map(Message::order_key);
+        let oldest = self.start.filter(|_| page.has_more);
         let held = std::mem::replace(&mut self.messages, page.messages);
         for message in held {
             let live = if first_load {
@@ -281,6 +280,7 @@ impl ChannelMessages {
     /// held; `newest` as [`Apart::newest`] says.
     pub(crate) fn set_apart(&mut self, mut page: MessagePage, newest: i64) {
         let end = page.messages.last().map(Message::order_key);
+        self.start = page.messages.first().map(Message::order_key);
         self.bring_up(&mut page.messages);
         let held = std::mem::replace(&mut self.messages, page.messages);
         let held = self.apart.take().map_or(held, |apart| apart.ahead);
@@ -363,6 +363,9 @@ impl ChannelMessages {
             return;
         }
         self.has_more = page.has_more;
+        if let Some(first) = page.messages.first() {
+            self.start = Some(first.order_key());
+        }
         self.bring_up(&mut page.messages);
         for message in page.messages {
             if self.get(message.id).is_none() {
@@ -410,6 +413,10 @@ impl ChannelMessages {
         }
         let start = page.messages[0].order_key();
         self.bring_up(&mut page.messages);
+        if self.start().is_none_or(|held| start <= held) {
+            self.start = Some(start);
+            self.has_more = page.has_more;
+        }
         // Rows before the page are older ones, if there are any. Rows past
         // its end came live after it was read, except those from before the
         // missed events.
@@ -426,8 +433,14 @@ impl ChannelMessages {
         self.error = None;
     }
 
+    /// Where the next older page ends; another one once that was loaded.
+    pub fn start(&self) -> Option<(Timestamp, Uuid)> {
+        let first = self.messages.first().map(Message::order_key);
+        first.into_iter().chain(self.start).min()
+    }
+
     pub fn oldest_cursor(&self) -> Option<String> {
-        self.messages.first().map(Message::cursor)
+        self.start().map(cursor)
     }
 }
 

@@ -1321,9 +1321,8 @@ impl State {
             && channel.has_more
             && channel.get(message.id).is_none()
             && channel
-                .messages
-                .first()
-                .is_some_and(|oldest| message.order_key() < oldest.order_key());
+                .start()
+                .is_some_and(|start| message.order_key() < start);
         if below {
             return;
         }

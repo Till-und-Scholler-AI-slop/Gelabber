@@ -532,3 +532,23 @@ fn the_list_goes_on_after_all_its_messages_were_deleted() {
     let left = |n: &i64| !(220..=280).contains(n);
     assert_eq!(held, (held[0]..=400).filter(left).collect::<Vec<_>>());
 }
+
+/// Every message the list holds at its end is deleted: the ones before them
+/// load.
+#[test]
+fn the_list_goes_back_after_its_newest_messages_were_deleted() {
+    let _config = TempConfig::new("many-unread-newest-deleted");
+    let room = room(400, Some(400));
+    let api = api(&room);
+    let mut harness = open(&api);
+    let gone = held(&mut harness);
+    room.lock().deleted.extend(&gone);
+    for (n, message) in gone.iter().enumerate() {
+        api.gateway.push(json!({
+            "op": "e", "t": "d", "s": HOME, "c": ALLGEMEIN, "n": n + 1, "ep": EPOCH,
+            "i": id(*message)
+        }));
+    }
+    let newest = format!("Nachricht {}", gone[0] - 1);
+    wait_for_label(&mut harness, &newest);
+}
