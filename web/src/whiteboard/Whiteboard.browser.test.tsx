@@ -52,6 +52,9 @@ class BoardServer implements SocketLike {
   revision = 0;
   limit = 5000;
   refuses = false;
+  /** How many changes one read brings, and what it waits for. */
+  page = Infinity;
+  gate: (since: number) => Promise<void> = () => Promise.resolve();
   /** Every request that changes the board. */
   writes: Request[] = [];
   private listeners = new Map<
@@ -106,19 +109,32 @@ class BoardServer implements SocketLike {
     return row;
   }
 
-  answer(method: string, path: string, body: unknown): [number, unknown] {
-    if (method === "GET")
-      return [
-        200,
-        {
-          revision: this.revision,
-          floor: 0,
-          more: false,
-          limit: this.limit,
-          elements: [...this.rows.values()],
-          removed: [],
-        },
-      ];
+  private async read(since: number): Promise<[number, unknown]> {
+    await this.gate(since);
+    const changed = [...this.rows.values()]
+      .filter(({ revision }) => revision > since)
+      .sort((a, b) => a.revision - b.revision);
+    const elements = changed.slice(0, this.page);
+    const more = changed.length > elements.length;
+    return [
+      200,
+      {
+        revision: more ? elements.at(-1)!.revision : this.revision,
+        floor: 0,
+        more,
+        limit: this.limit,
+        elements,
+        removed: [],
+      },
+    ];
+  }
+
+  async answer(
+    method: string,
+    { pathname: path, searchParams }: URL,
+    body: unknown,
+  ): Promise<[number, unknown]> {
+    if (method === "GET") return this.read(Number(searchParams.get("since")));
     this.writes.push({ method, path, body });
     if (this.refuses)
       return [429, { error: { code: "rate_limited", message: "slow down" } }];
@@ -162,30 +178,35 @@ const server = {
 } as unknown as ServerDetail;
 
 let board: BoardServer;
+/** The server as the signed-in person sees it. */
+let shown = server;
 
 beforeEach(() => {
   signIn(LENA, "Lena", { created_at });
   board = new BoardServer();
+  shown = server;
   const gateway = new Gateway({ open: () => board });
   gateway.start();
   board.emit("open");
   wire.gateway = gateway;
-  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
-    const path = new URL(String(input), location.href).pathname;
-    const [status, body] = path.startsWith("/api/servers/s1/whiteboard")
-      ? board.answer(
-          init?.method ?? "GET",
-          path,
-          init?.body ? JSON.parse(String(init.body)) : null,
-        )
-      : [200, path === "/api/servers/s1" ? server : []];
-    return Promise.resolve(
-      new Response(status === 204 ? null : JSON.stringify(body), {
+  vi.stubGlobal(
+    "fetch",
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), location.href);
+      const path = url.pathname;
+      const [status, body] = path.startsWith("/api/servers/s1/whiteboard")
+        ? await board.answer(
+            init?.method ?? "GET",
+            url,
+            init?.body ? JSON.parse(String(init.body)) : null,
+          )
+        : [200, path === "/api/servers/s1" ? shown : []];
+      return new Response(status === 204 ? null : JSON.stringify(body), {
         status,
         headers: { "Content-Type": "application/json" },
-      }),
-    );
-  });
+      });
+    },
+  );
 });
 
 afterEach(() => {
@@ -224,7 +245,7 @@ async function open() {
     history: createMemoryHistory({ initialEntries: ["/s/s1/whiteboard"] }),
   });
   const client = new QueryClient();
-  client.setQueryData(serverKeys.detail(LENA, scopeGeneration(), "s1"), server);
+  client.setQueryData(serverKeys.detail(LENA, scopeGeneration(), "s1"), shown);
   await router.load();
   await render(
     <QueryClientProvider client={client}>
@@ -348,4 +369,76 @@ it("takes back a change the server refuses, and says why", async () => {
   await expect.poll(() => board.writes.length).toBe(1);
   await expect.element(page.getByRole("alert")).toBeVisible();
   await holds("0 Elemente");
+});
+
+/** A board in pages of two, each of which comes when it is let go. */
+function inPages(count: number) {
+  for (let i = 0; i < count; i++)
+    board.put(MIRA, `n${i}`, note(`Nummer ${i}`, 900 * i), false);
+  board.page = 2;
+  const waiting = new Map<number, () => void>();
+  board.gate = (since) =>
+    since === 0
+      ? Promise.resolve()
+      : new Promise((resolve) => waiting.set(since, resolve));
+  return async (since: number) => {
+    await expect.poll(() => waiting.has(since)).toBe(true);
+    waiting.get(since)!();
+  };
+}
+/** Where a note lies on the screen. */
+const placeOf = (name: string) => {
+  const { x, y, width } = page
+    .getByRole("note", { name: `Notiz von Mira: ${name}` })
+    .element()
+    .getBoundingClientRect();
+  return { x, y, width };
+};
+const rest = () => page.getByText("Der Rest des Whiteboards wird geladen …");
+
+it("shows each page as it comes, all of it in view", async () => {
+  shown = {
+    ...server,
+    permissions: ["send_messages", "manage_server"],
+  } as ServerDetail;
+  const letGo = inPages(5);
+  await open();
+  await holds("2 Elemente");
+  await expect.element(rest()).toBeInTheDocument();
+  // Nobody empties a board they have not seen.
+  await button("Weitere Aktionen").click();
+  const clear = page.getByRole("menuitem", { name: "Leeren" });
+  await expect.element(clear).toBeDisabled();
+  await userEvent.keyboard("{Escape}");
+
+  await letGo(2);
+  await holds("4 Elemente");
+  await letGo(4);
+  await holds("5 Elemente");
+  await expect.element(rest()).not.toBeInTheDocument();
+  const last = placeOf("Nummer 4");
+  expect(last.x + last.width).toBeLessThanOrEqual(window.innerWidth);
+  expect(placeOf("Nummer 0").x).toBeGreaterThanOrEqual(0);
+  await button("Weitere Aktionen").click();
+  await expect.element(clear).toBeEnabled();
+});
+
+it("leaves the view to a hand on the board while the rest comes", async () => {
+  const letGo = inPages(5);
+  await open();
+  await holds("2 Elemente");
+  await button("Stift").click();
+  await drag([300, 200], [420, 260]);
+  await expect.poll(() => board.writes.length).toBe(1);
+  const before = placeOf("Nummer 0");
+
+  await letGo(2);
+  await letGo(4);
+  await holds("6 Elemente");
+  expect(placeOf("Nummer 0")).toEqual(before);
+
+  await button("Alles zeigen").click();
+  await expect
+    .poll(() => placeOf("Nummer 4").x)
+    .toBeLessThan(window.innerWidth);
 });

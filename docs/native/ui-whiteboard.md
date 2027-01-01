@@ -72,7 +72,9 @@ channel list and the call bar around it. The member list is not shown.
   sideways), two fingers. Zoom: Ctrl/⌘ + wheel or pinch around the pointer,
   the zoom buttons, `+` and `-`; 25 to 400 %.
 - The board opens with everything on it in view above the bars, at most at
-  100 %; an empty one with 0, 0 in the middle of the page.
+  100 %; an empty one with 0, 0 in the middle of the page. While more of it is
+  coming (§4.2) the view takes that in too, until someone presses, moves or
+  zooms the board. "Alles zeigen" starts that again.
 - Points of a stroke are at least 2 screen px apart.
 - Keyboard: "Notiz" with Enter or Space puts a note into the middle of the
   view and writes it. Every note can be focused with Tab in the order of `z`
@@ -121,3 +123,21 @@ the elements by id. `n` is a frame's revision.
 5. A frame with `reset` drops everything up to `n`, sets `have` to 0 and
    `floor` to `n`, and reads as in 2.
 6. Answers to own requests are applied as in 4 but do not move `have`.
+
+### 4.2 A board of many pages
+
+The web app shows the first page of a read at once, and what came since when
+the board has twice as many elements or after 2 s.
+
+- While more is coming, a small turning ring stands at the top left, from 400 ms
+  on, without words; screen readers hear "Der Rest des Whiteboards wird geladen
+  …" / "Loading the rest of the whiteboard…".
+- "Leeren" waits for the whole board.
+- New elements wait while the board may be full. Each element still to come has
+  a revision of its own above `have`, so there is room once the elements held
+  plus the newest revision heard of minus `have` are below `limit`.
+- A page that fails is asked for again after 3 s. Only when the first one fails
+  the page says that the board did not load.
+- A board that is read from `since=0` again (§4.1, 3) keeps showing what it held
+  until that read is done, without what was removed meanwhile. After a `reset`
+  nothing stays.
