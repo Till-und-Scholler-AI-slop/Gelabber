@@ -24,7 +24,10 @@ pub struct Present {
 }
 
 /// Set one connection's status, or drop the connection (empty status), and
-/// recompute the user aggregate.
+/// recompute the user aggregate. Status `w`: the socket is gone and only
+/// waits to go offline (GEL-1080). Its letter turns into a capital, and so
+/// does the aggregate's while every connection waits: shown as before, but
+/// `@here` passes over it (GEL-1082).
 /// KEYS: conn, user, conn-index, mode. ARGV: status, ttl_ms, conn-key.
 /// Returns the previous and new aggregate and the manual mode (#590), read
 /// in the same step, so what others are shown follows from one state.
@@ -32,6 +35,12 @@ const SET_PRESENCE_LUA: &str = r#"
 if ARGV[1] == '' then
   redis.call('DEL', KEYS[1])
   redis.call('SREM', KEYS[3], ARGV[3])
+elseif ARGV[1] == 'w' then
+  local st = redis.call('GET', KEYS[1])
+  if st then
+    redis.call('SET', KEYS[1], string.upper(st), 'PX', ARGV[2])
+    redis.call('PEXPIRE', KEYS[3], ARGV[2])
+  end
 else
   redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2])
   redis.call('SADD', KEYS[3], ARGV[3])
@@ -42,11 +51,13 @@ if not prev then prev = 'x' end
 local members = redis.call('SMEMBERS', KEYS[3])
 local online = false
 local any = false
+local live = false
 for _, k in ipairs(members) do
   local st = redis.call('GET', k)
   if st then
     any = true
-    if st == 'o' then online = true end
+    if string.lower(st) == 'o' then online = true end
+    if st == string.lower(st) then live = true end
   else
     redis.call('SREM', KEYS[3], k)
   end
@@ -55,12 +66,10 @@ local agg
 if not any then
   redis.call('DEL', KEYS[2])
   agg = 'x'
-elseif online then
-  redis.call('SET', KEYS[2], 'o', 'PX', ARGV[2])
-  agg = 'o'
 else
-  redis.call('SET', KEYS[2], 'i', 'PX', ARGV[2])
-  agg = 'i'
+  agg = online and 'o' or 'i'
+  if not live then agg = string.upper(agg) end
+  redis.call('SET', KEYS[2], agg, 'PX', ARGV[2])
 end
 return {prev, agg, redis.call('GET', KEYS[4]) or ''}
 "#;
@@ -538,7 +547,7 @@ impl Gateway {
         if matches!(status, PresenceStatus::Offline) {
             return self.drop_conn_presence(id, user_id, &local).await;
         }
-        let agg = self.write_presence(user_id, id, Some(status)).await?;
+        let agg = self.write_presence(user_id, id, status.as_str()).await?;
         if agg.prev != agg.now {
             let servers = self.presence_targets(user_id, &local).await?;
             self.broadcast_presence(user_id, agg.now, &servers).await?;
@@ -684,15 +693,6 @@ impl Gateway {
         let Some((user_id, servers)) = self.socket_meta(id).await else {
             return Ok(());
         };
-        self.keep_presence(id, user_id, &servers).await
-    }
-
-    async fn keep_presence(
-        &self,
-        id: ConnId,
-        user_id: Uuid,
-        servers: &HashSet<Uuid>,
-    ) -> Result<(), ApiError> {
         let ck = conn_key(user_id, id);
         let uk = user_key(user_id);
         let nk = conn_index_key(user_id);
@@ -717,7 +717,7 @@ impl Gateway {
         if st.is_empty() {
             return Ok(());
         }
-        let targets = self.presence_targets(user_id, servers).await?;
+        let targets = self.presence_targets(user_id, &servers).await?;
         self.expire_server_sets(user_id, &targets).await?;
         Ok(())
     }
@@ -743,7 +743,7 @@ impl Gateway {
         };
         // Also for no server: the account's status exists from connect on.
         let agg = self
-            .write_presence(user_id, id, Some(PresenceStatus::Online))
+            .write_presence(user_id, id, PresenceStatus::Online.as_str())
             .await?;
         let added: Vec<i64> = if server_ids.is_empty() {
             Vec::new()
@@ -846,7 +846,7 @@ impl Gateway {
                     .get(index)
                     .and_then(Option::as_deref)
                     .map_or(PresenceMode::Auto, PresenceMode::from_redis);
-                let shown = raw.as_deref().and_then(PresenceStatus::parse)?.shown(mode);
+                let shown = raw.as_deref().map(parse_st)?.shown(mode);
                 (shown != PresenceStatus::Offline).then_some((*user, shown))
             })
             .collect())
@@ -879,7 +879,8 @@ impl Gateway {
     }
 
     /// Who is really connected on a server, whatever they show (`@here`:
-    /// an invisible member is there all the same, and says so).
+    /// an invisible member is there all the same, and says so). Not whoever
+    /// only waits to go offline (GEL-1082).
     pub async fn present_members(&self, server_id: Uuid) -> Result<Vec<Present>, ApiError> {
         Ok(self
             .snapshot(server_id, false)
@@ -940,7 +941,9 @@ impl Gateway {
                 .get(index)
                 .and_then(Option::as_deref)
                 .map_or(PresenceMode::Auto, PresenceMode::from_redis);
-            match raw.as_deref().and_then(PresenceStatus::parse) {
+            match raw.as_deref().map(parse_st) {
+                // Everyone it had is gone and only waits to go offline.
+                Some(_) if !shown && raw.as_deref().is_some_and(only_waits) => {}
                 Some(st) if !shown => snap.push((PresenceEntry { u: user_id, st }, mode)),
                 Some(st) => match st.shown(mode) {
                     // Invisible, and still connected: not stale.
@@ -1032,9 +1035,7 @@ impl Gateway {
         let Some((place, wait)) = wait else {
             return self.forget_conn(id, user_id, &servers).await;
         };
-        // The last heartbeat may be long ago: without this the keys that say
-        // whom to tell could run out during the wait.
-        if let Err(err) = self.keep_presence(id, user_id, &servers).await {
+        if let Err(err) = self.wait_offline(id, user_id, &servers).await {
             tracing::debug!(error = err.code(), "presence not kept for the wait");
         }
         let gateway = self.clone();
@@ -1043,6 +1044,24 @@ impl Gateway {
             gateway.forget_conn(id, user_id, &servers).await;
             drop(place);
         });
+    }
+
+    /// The socket `id` is gone and waits to go offline. It keeps its keys
+    /// through the wait like a heartbeat: the last one may be long ago, and
+    /// without them nobody would know whom to tell.
+    async fn wait_offline(
+        &self,
+        id: ConnId,
+        user_id: Uuid,
+        servers: &HashSet<Uuid>,
+    ) -> Result<(), ApiError> {
+        let agg = self.write_presence(user_id, id, "w").await?;
+        let targets = self.presence_targets(user_id, servers).await?;
+        // A connection that died without a word ran out meanwhile.
+        if agg.connected && agg.prev != agg.now {
+            self.broadcast_presence(user_id, agg.now, &targets).await?;
+        }
+        self.expire_server_sets(user_id, &targets).await
     }
 
     async fn forget_conn(&self, id: ConnId, user_id: Uuid, servers: &HashSet<Uuid>) {
@@ -1178,7 +1197,7 @@ impl Gateway {
         user_id: Uuid,
         local: &HashSet<Uuid>,
     ) -> Result<PresenceStatus, ApiError> {
-        let agg = self.write_presence(user_id, id, None).await?;
+        let agg = self.write_presence(user_id, id, "").await?;
         let servers = self.presence_targets(user_id, local).await?;
         if !agg.connected {
             self.forget_user_servers(user_id, &servers).await?;
@@ -1220,12 +1239,12 @@ impl Gateway {
             .collect())
     }
 
-    /// Stores the connection's status, or drops the connection (`None`).
+    /// Runs [`SET_PRESENCE_LUA`] with `status`.
     async fn write_presence(
         &self,
         user_id: Uuid,
         id: ConnId,
-        status: Option<PresenceStatus>,
+        status: &'static str,
     ) -> Result<Aggregate, ApiError> {
         let ck = conn_key(user_id, id);
         let uk = user_key(user_id);
@@ -1243,7 +1262,7 @@ impl Gateway {
                         .key(uk)
                         .key(nk)
                         .key(mode_key(user_id))
-                        .arg(status.map_or("", PresenceStatus::as_str))
+                        .arg(status)
                         .arg(px)
                         .arg(member)
                         .invoke_async(&mut conn)
@@ -1364,8 +1383,14 @@ impl Gateway {
     }
 }
 
+/// What a stored status shows, whether or not it [`only_waits`].
 fn parse_st(raw: &str) -> PresenceStatus {
-    PresenceStatus::parse(raw).unwrap_or(PresenceStatus::Offline)
+    PresenceStatus::parse(&raw.to_ascii_lowercase()).unwrap_or(PresenceStatus::Offline)
+}
+
+/// Whether nobody is behind a stored status any more ([`SET_PRESENCE_LUA`]).
+fn only_waits(raw: &str) -> bool {
+    raw.starts_with(|c: char| c.is_ascii_uppercase())
 }
 
 #[cfg(test)]
@@ -1487,6 +1512,133 @@ mod tests {
         .await
         .expect("offline frame");
         g.detach(watcher).await;
+    }
+
+    /// A process that dies during a wait never says "offline": the keys run
+    /// out as for any socket it had, and the next look tells the others.
+    #[tokio::test]
+    async fn a_wait_cut_short_by_a_crash_still_ends() {
+        let redis = redis::Client::open(std::env::var("REDIS_URL").unwrap()).unwrap();
+        let ttl = Duration::from_millis(300);
+        let crashed = Gateway::new(redis.clone(), 8, ttl);
+        let other = Gateway::new(redis, 8, Duration::from_secs(10));
+        other.wait_ready(Duration::from_secs(2)).await.unwrap();
+        let (server, user) = (Uuid::new_v4(), Uuid::new_v4());
+        let (tx, mut rx) = mpsc::channel(128);
+        let (watcher, _) = other
+            .attach_session(Uuid::new_v4(), "watcher".into(), tx)
+            .await;
+        other.watch_server(watcher, server).await;
+        other.announce_servers(watcher, &[server]).await.unwrap();
+        let (tx, _rx) = mpsc::channel(128);
+        let (conn, _) = crashed.attach_session(user, "leaving".into(), tx).await;
+        crashed.announce_servers(conn, &[server]).await.unwrap();
+        let place = crashed.wait_to_leave(conn, user, "leaving".into()).unwrap();
+        // Longer than the test: this end never comes.
+        crashed
+            .leave(conn, Some((place, Duration::from_secs(600))))
+            .await;
+        other.announce_servers(watcher, &[server]).await.unwrap();
+        let offline = ServerFrame::presence(server, user, PresenceStatus::Offline);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let shown = other.presence_snapshot(server).await.unwrap();
+                if !shown.iter().any(|entry| entry.u == user) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            while rx.recv().await.expect("watcher's frames") != offline {}
+        })
+        .await
+        .expect("offline after the keys ran out");
+        other.detach(watcher).await;
+    }
+
+    /// A proxy restarts: everyone's socket closes at once. Who is back within
+    /// the wait was never away; who is not goes once, and comes once.
+    #[tokio::test]
+    async fn everyone_reconnecting_at_once_tells_nobody() {
+        const PEOPLE: usize = 200;
+        let redis = redis::Client::open(std::env::var("REDIS_URL").unwrap()).unwrap();
+        let g = Gateway::new(redis, 8, Duration::from_secs(60));
+        g.wait_ready(Duration::from_secs(2)).await.unwrap();
+        let server = Uuid::new_v4();
+        let (tx, mut rx) = mpsc::channel(4 * PEOPLE);
+        let watching = Uuid::new_v4();
+        let (watcher, _) = g.attach_session(watching, "watcher".into(), tx).await;
+        g.watch_server(watcher, server).await;
+        let people: Vec<Uuid> = (0..PEOPLE).map(|_| Uuid::new_v4()).collect();
+        let connect = |user: Uuid| {
+            let g = g.clone();
+            async move {
+                let (tx, _) = mpsc::channel(1);
+                let (conn, _) = g.attach_session(user, user.to_string(), tx).await;
+                g.announce_servers(conn, &[server]).await.unwrap();
+                conn
+            }
+        };
+        let drop_all = |conns: Vec<ConnId>, wait: Duration| {
+            let (g, people) = (g.clone(), people.clone());
+            async move {
+                let leaves = conns.into_iter().zip(people).map(|(conn, user)| {
+                    let place = g.wait_to_leave(conn, user, user.to_string()).unwrap();
+                    let g = g.clone();
+                    async move { g.leave(conn, Some((place, wait))).await }
+                });
+                futures_util::future::join_all(leaves).await;
+            }
+        };
+        // The presence frames until a last one about the watcher.
+        let mut told = async || {
+            g.broadcast_presence(watching, PresenceStatus::Idle, &HashSet::from([server]))
+                .await
+                .unwrap();
+            let last = ServerFrame::presence(server, watching, PresenceStatus::Idle);
+            let mut frames = Vec::new();
+            loop {
+                let frame = tokio::time::timeout(Duration::from_secs(5), rx.recv());
+                match frame.await.expect("a frame").expect("open") {
+                    frame if frame == last => return frames,
+                    frame @ ServerFrame::Presence { .. } => frames.push(frame),
+                    // Such as the voice rosters every few seconds.
+                    _ => {}
+                }
+            }
+        };
+        let conns = futures_util::future::join_all(people.iter().map(|u| connect(*u))).await;
+        assert_eq!(told().await.len(), PEOPLE);
+
+        drop_all(conns, Duration::from_secs(600)).await;
+        assert!(g.present_members(server).await.unwrap().is_empty());
+        assert_eq!(g.presence_snapshot(server).await.unwrap().len(), PEOPLE);
+        let conns = futures_util::future::join_all(people.iter().map(|u| connect(*u))).await;
+        assert_eq!(told().await, Vec::new());
+        assert_eq!(g.present_members(server).await.unwrap().len(), PEOPLE);
+
+        // Too late: the waits are over first. Those of the first round still
+        // run and must not take anyone with them.
+        drop_all(conns, Duration::ZERO).await;
+        for user in &people {
+            g.connections
+                .end_waits(&super::super::hub::Recheck::User(*user));
+        }
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while !g.connections.inner.leaving().is_empty() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("every wait over");
+        let gone = told().await;
+        let offline = |user: &Uuid| ServerFrame::presence(server, *user, PresenceStatus::Offline);
+        for frame in &gone {
+            assert!(
+                people.iter().any(|user| *frame == offline(user)),
+                "{frame:?}"
+            );
+        }
+        assert_eq!(gone.len(), PEOPLE, "once each");
     }
 
     /// Beyond the limit a socket gets no place, and one that is over gives

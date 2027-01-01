@@ -51,7 +51,7 @@ use std::time::{Duration, Instant};
 
 use gelabber_client::store::conversation_call;
 use gelabber_client::{
-    AudioQuality, Client, GatewayEvent, ServerFrame, SigFrame, SigKind, Talk, VoiceRights,
+    AudioQuality, Client, GatewayEvent, Repaint, ServerFrame, SigFrame, SigKind, Talk, VoiceRights,
 };
 use gelabber_i18n::call as texts;
 use parking_lot::{Mutex, RwLock};
@@ -700,6 +700,7 @@ pub(crate) struct VideoRequest {
 
 pub(crate) struct Inner {
     client: Client,
+    picture_repaint: RwLock<Option<Repaint>>,
     state: RwLock<CallState>,
     settings: RwLock<CallSettings>,
     volumes: Mutex<HashMap<Uuid, UserVolume>>,
@@ -962,19 +963,27 @@ impl Inner {
     /// Takes a frame from a sink that is still `flag`'s; checked under the
     /// frames' lock, so a closed sink never puts a picture back.
     pub(crate) fn put_frame(&self, key: VideoKey, flag: &AtomicBool, frame: Frame) {
-        {
+        let shape = |f: &Frame| (f.width, f.height, f.rotation);
+        let now = shape(&frame);
+        let same_shape = {
             let mut frames = self.frames.lock();
             if !flag.load(Ordering::Acquire) {
                 return;
             }
             // A picture nobody asked for repaints once, so a view that
             // shows a key only with a picture can ask for it.
-            let first = frames.insert(key, Arc::new(frame)).is_none();
-            if !first && !self.requests.lock().contains_key(&key) {
+            let before = frames.insert(key, Arc::new(frame));
+            if before.is_some() && !self.requests.lock().contains_key(&key) {
                 return;
             }
+            before.is_some_and(|before| shape(&before) == now)
+        };
+        // A first picture, or one of another shape, can move the layout.
+        let repaint = self.picture_repaint.read().clone();
+        match repaint.filter(|_| same_shape) {
+            Some(repaint) => repaint(),
+            None => self.client.repaint(),
         }
-        self.client.repaint();
     }
 
     /// Ends the sink `flag` and, while it is the key's, the key's picture.
@@ -1175,6 +1184,7 @@ impl Call {
         let call = Self {
             inner: Arc::new(Inner {
                 client: client.clone(),
+                picture_repaint: RwLock::new(None),
                 state: RwLock::new(CallState {
                     push_to_talk_open: true,
                     ..CallState::default()
@@ -1255,6 +1265,12 @@ impl Call {
 
     pub fn client(&self) -> &Client {
         &self.inner.client
+    }
+
+    /// Called in place of the client's repaint for a picture that only
+    /// replaces one of the same size and rotation.
+    pub fn set_picture_repaint(&self, repaint: Repaint) {
+        *self.inner.picture_repaint.write() = Some(repaint);
     }
 
     pub fn state(&self) -> CallState {
@@ -1495,6 +1511,13 @@ impl Call {
     #[cfg(feature = "testing")]
     pub fn show_frame(&self, key: VideoKey, frame: Frame) {
         self.inner.frames.lock().insert(key, Arc::new(frame));
+    }
+
+    /// Tests: [`Self::show_frame`] that also wakes the interface, as a
+    /// picture from the network does.
+    #[cfg(feature = "testing")]
+    pub fn deliver_frame(&self, key: VideoKey, frame: Frame) {
+        self.inner.put_frame(key, &AtomicBool::new(true), frame);
     }
 
     /// Tests: from here on a join is counted ([`Self::join_attempts`],

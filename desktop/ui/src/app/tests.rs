@@ -375,6 +375,109 @@ fn the_shell_keeps_a_live_in_view_off_the_calls_page() {
     });
 }
 
+/// GEL-1086: on the call's page and in the floating view, a picture like the
+/// one before it is on screen after one pass, and that pass asks for no
+/// other. A first picture and one of another size still get the second
+/// pass, in which a layout settles.
+#[test]
+fn a_picture_like_the_last_one_takes_one_pass() {
+    use crate::screens::voice::video::tests::solid;
+    use gelabber_call::{CallState, CallStatus, Participant, VideoKey};
+    use testkit::{
+        ALLGEMEIN, FakeApi, HOME, LENA, launcher_with_video, wait_for_path, wait_until, workspace,
+    };
+    const SOFA: &str = "00000000-0000-4000-8000-0000000000c2";
+    let _config = crate::platform::paths::testing::TempConfig::new("app-one-pass");
+    let (lena, other): (uuid::Uuid, _) = (LENA.parse().unwrap(), uuid::Uuid::from_u128(0x38));
+    let key = VideoKey::live(other);
+    for page in [SOFA, ALLGEMEIN] {
+        let api = FakeApi::with_gateway(true, |method, path, _| workspace(method, path));
+        api.gateway.push(
+            serde_json::json!({"op": "sig", "t": "r", "s": HOME, "snap": [
+                {"u": LENA, "c": SOFA},
+                {"u": other, "c": SOFA, "s": true},
+            ]}),
+        );
+        let path = format!("/s/{HOME}/c/{page}");
+        let mut harness = launcher_with_video(&api, &path);
+        wait_for_path(&mut harness, &path);
+        wait_until(&mut harness, "the other member's seat", |h| {
+            let app = h.state_mut().app().expect("app");
+            app.client().with_state(|s| {
+                s.voice_occupants(HOME.parse().unwrap(), SOFA.parse().unwrap())
+                    .len()
+                    == 2
+            })
+        });
+        let call = harness.state_mut().app().expect("app").call().clone();
+        call.set_state(CallState {
+            status: CallStatus::Connected,
+            server: Some(HOME.parse().unwrap()),
+            channel: Some(SOFA.parse().unwrap()),
+            participants: vec![
+                Participant {
+                    user: lena,
+                    me: true,
+                    ..Participant::default()
+                },
+                Participant {
+                    user: other,
+                    live: Some(key),
+                    watching: true,
+                    ..Participant::default()
+                },
+            ],
+            ..CallState::default()
+        });
+        wait_until(&mut harness, "a tile that asks for the Live", |_| {
+            call.video_request(key).is_some()
+        });
+        let mut serial = 0;
+        // The passes a picture takes until none is asked for at once; it
+        // is on screen after the first.
+        let mut passes = |width: u32, height: u32| {
+            let again = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>| {
+                h.output().viewport_output[&egui::ViewportId::ROOT]
+                    .repaint_delay
+                    .is_zero()
+            };
+            harness.step();
+            while again(&harness) {
+                harness.step();
+            }
+            serial += 1;
+            // Blue, then red, then blue.
+            let (u, v) = if serial % 2 == 0 {
+                (90, 240)
+            } else {
+                (240, 110)
+            };
+            call.deliver_frame(key, solid(width, height, 81, u, v, serial));
+            harness.step();
+            let image = harness.render().expect("render");
+            let new = image
+                .pixels()
+                .filter(|p| match serial % 2 {
+                    0 => p[0] > 200 && p[2] < 60,
+                    _ => p[2] > 200 && p[0] < 90,
+                })
+                .count();
+            assert!(new > 5_000, "picture {serial} on {page}: {new} pixels");
+            let mut count = 1;
+            while again(&harness) {
+                harness.step();
+                count += 1;
+            }
+            count
+        };
+        assert!(passes(64, 36) >= 2, "the first picture on {page}");
+        // Something else may ask for a pass just then, so not each of them.
+        let same = (0..20).map(|_| passes(64, 36)).min();
+        assert_eq!(same, Some(1), "pictures of one size on {page}");
+        assert!(passes(36, 64) >= 2, "another size on {page}");
+    }
+}
+
 /// GEL-513: in a narrow window a channel's page says who is live in a
 /// strip under its header, and tells the toasts where it ends, so a
 /// new message's toast starts under it, as a phone's pop-up does.
