@@ -82,7 +82,7 @@ pub(super) struct Inner {
 pub(crate) type VoiceTime = HashMap<(Uuid, chrono::NaiveDate), u64>;
 
 impl Inner {
-    fn leaving(&self) -> std::sync::MutexGuard<'_, HashMap<ConnId, Leaving>> {
+    pub(super) fn leaving(&self) -> std::sync::MutexGuard<'_, HashMap<ConnId, Leaving>> {
         self.leaving
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -123,7 +123,7 @@ impl Drop for SocketSlot {
 }
 
 /// A socket that ended, while its account still counts as connected.
-struct Leaving {
+pub(super) struct Leaving {
     user_id: Uuid,
     /// [`Socket::session`]'s fingerprint.
     session: String,

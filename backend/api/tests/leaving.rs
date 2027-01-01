@@ -81,6 +81,37 @@ impl Watched {
         assert!(!before.iter().any(told_of(&self.bob)), "{before:?}");
     }
 
+    /// Waits until `@here` would reach Bob, or no longer does.
+    async fn here_reaches_bob(&self, want: bool) {
+        let bob = id(self.bob.user_id());
+        let settled = async {
+            loop {
+                let present = self.state.gateway.present_members(self.server).await;
+                if present.unwrap().iter().any(|p| p.u == bob) == want {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        let settled = tokio::time::timeout(ws::WAIT, settled).await;
+        assert!(settled.is_ok(), "@here reaches Bob: not {want}");
+    }
+
+    /// Whether Ada's `@here` mentions Bob.
+    async fn here_mentions_bob(&mut self) -> bool {
+        let path = format!("/api/channels/{}/messages", self.channel);
+        let body = Some(json!({ "content": "@here kurz?", "nonce": Uuid::new_v4() }));
+        let sent = self.ada.send(Method::POST, &path, body).await;
+        assert_eq!(sent.status, StatusCode::CREATED, "{}", sent.body);
+        let message = id(sent.body["id"].as_str().unwrap());
+        sqlx::query_scalar("SELECT COALESCE($2 = ANY(here_users), false) FROM messages WHERE id=$1")
+            .bind(message)
+            .bind(id(self.bob.user_id()))
+            .fetch_one(&self.state.db)
+            .await
+            .unwrap()
+    }
+
     async fn ada_heard(&mut self) -> Vec<Value> {
         before_marker(&self.state, &mut self.ada_ws, self.server).await
     }
@@ -199,4 +230,48 @@ async fn back_invisible_shows_offline(pool: PgPool) {
     ws::registered(&mut back).await;
     let heard = w.ada_heard().await;
     assert!(!heard.iter().any(told_of(&w.bob)), "{heard:?}");
+}
+
+/// GEL-1082: shown online a moment longer, but `@here` is for who is there.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn here_passes_over_who_just_left(pool: PgPool) {
+    let mut w = Watched::new(pool).await;
+    assert!(w.here_mentions_bob().await);
+    w.bob_drops().await;
+    w.here_reaches_bob(false).await;
+    assert!(!w.here_mentions_bob().await);
+    let mut back = connect(w.addr, &w.bob).await;
+    ws::registered(&mut back).await;
+    assert!(w.here_mentions_bob().await);
+    let heard = w.ada_heard().await;
+    assert!(!heard.iter().any(told_of(&w.bob)), "{heard:?}");
+}
+
+/// The other device keeps him there, and when it goes too nobody hears of
+/// it before the waits are over.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn another_device_keeps_him_there(pool: PgPool) {
+    let mut w = Watched::new(pool).await;
+    let mut phone = connect(w.addr, &w.bob).await;
+    ws::registered(&mut phone).await;
+    w.bob_drops().await;
+    w.here_reaches_bob(true).await;
+    assert!(w.here_mentions_bob().await);
+    phone.close(None).await.ok();
+    w.here_reaches_bob(false).await;
+    let heard = w.ada_heard().await;
+    assert!(!heard.iter().any(told_of(&w.bob)), "{heard:?}");
+}
+
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn deleting_the_account_ends_the_wait(pool: PgPool) {
+    let mut w = Watched::new(pool).await;
+    w.bob_drops().await;
+    let body = json!({ "password": common::PASSWORD, "keep_messages": false });
+    let gone = w.bob.send(Method::DELETE, "/api/me", Some(body)).await;
+    assert_eq!(gone.status, StatusCode::ACCEPTED, "{}", gone.body);
+    until(&mut w.ada_ws, shown(&w.bob, "x")).await;
+    w.here_reaches_bob(false).await;
+    let left = w.state.gateway.presence_snapshot(w.server).await.unwrap();
+    assert!(left.iter().all(|p| p.u != id(w.bob.user_id())), "{left:?}");
 }
