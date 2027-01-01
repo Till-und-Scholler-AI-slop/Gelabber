@@ -6289,7 +6289,7 @@ describe("GEL-1107: the network changes during a call", () => {
     return f;
   }
 
-  it("builds the connection again within three seconds when the old one is dead", async () => {
+  it("builds the connection again within three and a half seconds when the old one is dead", async () => {
     let dead = false;
     const f = await running({ deadLine: () => dead });
     dead = true;
@@ -6298,8 +6298,9 @@ describe("GEL-1107: the network changes during a call", () => {
     await vi.advanceTimersByTimeAsync(2_000);
     f.peers[0]!.setTransportState("recv", "disconnected");
     expect(f.peers).toHaveLength(1);
-    dead = false;
     await vi.advanceTimersByTimeAsync(1_000);
+    dead = false;
+    await vi.advanceTimersByTimeAsync(500);
     expect(f.peers).toHaveLength(2);
     expect(f.peers[1]!.audio).toBeTruthy();
     expect(f.gatewayChecks()).toBe(1);
@@ -6315,7 +6316,7 @@ describe("GEL-1107: the network changes during a call", () => {
     const f = await running({ deadLine: () => dead });
     dead = true;
     f.peers[0]!.setTransportState("recv", "disconnected");
-    await vi.advanceTimersByTimeAsync(2_600);
+    await vi.advanceTimersByTimeAsync(3_100);
     dead = false;
     await vi.advanceTimersByTimeAsync(400);
     expect(f.peers).toHaveLength(2);

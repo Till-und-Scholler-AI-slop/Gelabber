@@ -124,12 +124,12 @@ describe("a connection whose path is in doubt (GEL-1107)", () => {
     return { peer, state, onClosed, questions, hear: () => hear };
   }
 
-  it("is closed after 2.5 s of silence", async () => {
+  it("is closed after 3 s of silence", async () => {
     const { peer, state, onClosed } = await line(0);
     state.delay = null;
     const onDead = vi.fn();
     peer.probe(onDead);
-    await vi.advanceTimersByTimeAsync(2_499);
+    await vi.advanceTimersByTimeAsync(2_999);
     expect(onClosed).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
     expect(onClosed).toHaveBeenCalledTimes(1);
@@ -155,8 +155,21 @@ describe("a connection whose path is in doubt (GEL-1107)", () => {
       await vi.advanceTimersByTimeAsync(100);
     }
     expect(onClosed).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(3_100);
+    await vi.advanceTimersByTimeAsync(3_600);
     expect(onClosed).toHaveBeenCalledTimes(1);
+  });
+
+  it("is kept when its round trip grows to 5 s all at once", async () => {
+    const { peer, state, onClosed } = await line(50);
+    state.delay = 5_000;
+    peer.probe();
+    // What was on its way arrives half a round trip late.
+    await vi.advanceTimersByTimeAsync(2_550);
+    for (let i = 0; i < 100; i++) {
+      state.mediaBytes += 100;
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    expect(onClosed).not.toHaveBeenCalled();
   });
 
   it("is asked once more when the network changed again, and not for each change", async () => {
@@ -172,7 +185,7 @@ describe("a connection whose path is in doubt (GEL-1107)", () => {
     peer.probe();
     state.delay = null;
     peer.probe();
-    await vi.advanceTimersByTimeAsync(3_100);
+    await vi.advanceTimersByTimeAsync(3_600);
     expect(onClosed).toHaveBeenCalledTimes(1);
   });
 

@@ -14,8 +14,9 @@ import type { MediaConnection } from "./mediasoupConnection.ts";
 const OUTBOUND_CAP = 64;
 export const MEDIA_REQUEST_DEADLINE_MS = 10_000;
 /** How long a connection in doubt may bring nothing at all before its socket is
- * given up; twice the last answer's round trip where that is more. */
-export const MEDIA_PROBE_MS = 2_500;
+ * given up; twice the last answer's round trip where that is more. A line whose
+ * round trip grows to 5 s all at once is silent for 2.5 s. */
+export const MEDIA_PROBE_MS = 3_000;
 /** How often the connection is looked at meanwhile. */
 const PROBE_LOOK_MS = 500;
 
@@ -142,15 +143,17 @@ export class MediaPeer {
       silentMs: 0,
       lookedAt: now,
       received: null,
-      timer: setTimeout(() => look(), PROBE_LOOK_MS),
+      timer: setTimeout(() => void look(), PROBE_LOOK_MS),
     };
     this.probing = probe;
-    this.countReceived(probe);
-    const look = () => {
+    void this.countReceived(probe);
+    const look = async () => {
       const at = Date.now();
       // A page that was frozen hears what arrived meanwhile only now.
       probe.silentMs += Math.min(at - probe.lookedAt, 2 * PROBE_LOOK_MS);
       probe.lookedAt = at;
+      await this.countReceived(probe);
+      if (this.probing !== probe) return;
       if (probe.silentMs >= this.probeLimit()) {
         this.endProbe();
         onDead?.();
@@ -162,8 +165,7 @@ export class MediaPeer {
         probe.id = this.ask(socket) ?? probe.id;
         probe.askedAt = at;
       }
-      this.countReceived(probe);
-      probe.timer = setTimeout(look, PROBE_LOOK_MS);
+      probe.timer = setTimeout(() => void look(), PROBE_LOOK_MS);
     };
   }
 
@@ -186,8 +188,8 @@ export class MediaPeer {
   }
 
   /** Media that arrives shows the connection works, however slow its socket. */
-  private countReceived(probe: Probe): void {
-    void this.connection
+  private async countReceived(probe: Probe): Promise<void> {
+    await this.connection
       ?.getStats()
       .then((rows) => {
         const received = rows.reduce(
