@@ -20,6 +20,7 @@ import { sendMessageAttempt, watchOutbox } from "./queries.ts";
 import type { Message } from "./types.ts";
 import { setVoice } from "./voiceMessage.ts";
 import { fakeUser } from "../auth/user.testing.ts";
+import { reportServerVersion } from "../serverVersion.ts";
 import { stubLocalStorage } from "../storage.testing.ts";
 
 const ada = fakeUser("a", "Ada", {
@@ -475,6 +476,7 @@ describe("an upload stopped with 'Abbrechen' (GEL-307)", () => {
 });
 
 describe("several files of one message", () => {
+  beforeEach(() => reportServerVersion("0.34.0"));
   const named = (names: string[], bytes = 1) =>
     names.map(
       (name) =>
@@ -616,6 +618,115 @@ describe("several files of one message", () => {
       ["upload-1", "upload-5", "upload-3", "upload-4", "upload-6"],
     ]);
     stop();
+  });
+
+  it("go up one after another to a server that sorts them by upload", async () => {
+    await login(ada.email, "password");
+    reportServerVersion("0.33.0");
+    const puts = held();
+    const send = sendMessageAttempt("c", author, {
+      content: "A",
+      files: named(["a", "b", "c"]),
+    });
+    for (const name of ["a", "b", "c"]) {
+      await running([name], puts);
+      puts.end(name);
+    }
+    await send;
+    expect(stores).toEqual(["a", "b", "c"]);
+  });
+
+  it("use the link of a broken upload again, while it is fresh", async () => {
+    await login(ada.email, "password");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const stop = watchOutbox(gateway());
+    presign = (id) =>
+      Promise.resolve(
+        json(200, {
+          id,
+          upload_url: "https://objects.test/put",
+          headers: {},
+          expires_in: 600,
+        }),
+      );
+    store = broken;
+    const send = settled(
+      sendMessageAttempt("c", author, { content: "A", files: named(["a"]) }),
+    );
+    const queued = (tries: number) =>
+      vi.waitFor(() => {
+        expect(stores).toHaveLength(tries);
+        expect(attempts()).toMatchObject([{ status: "queued" }]);
+      });
+    await queued(1);
+    await vi.advanceTimersToNextTimerAsync();
+    await queued(2);
+    expect(presigned).toHaveLength(1);
+    vi.setSystemTime(Date.now() + 300_000);
+    await vi.advanceTimersToNextTimerAsync();
+    await queued(3);
+    expect(presigned).toHaveLength(2);
+    store = ok;
+    await vi.advanceTimersToNextTimerAsync();
+    expect(await send).toHaveProperty("message");
+    expect(presigned).toHaveLength(2);
+    expect(bound).toEqual([["upload-2"]]);
+    stop();
+  });
+
+  it("go up one after another while another message's do too", async () => {
+    await login(ada.email, "password");
+    const puts = held();
+    const sends = [["a", "b", "c", "d"], ["v"], ["x", "y", "z"]].map((names) =>
+      sendMessageAttempt("c", author, {
+        content: names[0]!,
+        files: named(names),
+      }),
+    );
+    await running(["a", "v", "x"], puts);
+    puts.end("a");
+    await running(["b", "v", "x"], puts);
+    puts.end("x");
+    await running(["b", "v", "y"], puts);
+    puts.end("v");
+    puts.end("y");
+    await running(["b", "z"], puts);
+    puts.end("z");
+    await running(["b"], puts);
+    puts.end("b");
+    // Alone again.
+    await running(["c", "d"], puts);
+    puts.end("c");
+    puts.end("d");
+    await Promise.all(sends);
+    expect(bound.toSorted((a, b) => a.length - b.length)).toMatchObject([
+      { length: 1 },
+      { length: 3 },
+      { length: 4 },
+    ]);
+  });
+
+  it("all stop when the account changes, and nothing is sent", async () => {
+    await login(ada.email, "password");
+    const puts = held();
+    const send = settled(
+      sendMessageAttempt("c", author, {
+        content: "A",
+        files: named(["a", "b", "c", "d", "e"]),
+      }),
+    );
+    await running(["a"], puts);
+    puts.end("a");
+    await running(["b", "c", "d"], puts);
+    await login(bob.email, "password");
+    expect(puts.under()).toEqual([]);
+    expect(await send).toMatchObject({ error: {} });
+    store = ok;
+    await marker(bobAuthor);
+    expect(posts.map((post) => post.content)).toEqual(["marker"]);
+    expect(presigned).not.toContain("e.txt");
+    expect(attempts()).toEqual([]);
+    expect(stored).toEqual({});
   });
 
   it("all stop with 'Abbrechen', and only the missing ones go up again", async () => {
