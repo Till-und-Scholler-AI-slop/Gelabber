@@ -1,8 +1,15 @@
 use crate::Client;
-use crate::gateway::GatewayStatus;
-use crate::models::{ClientFrame, LiveLimit, RemovalReason, SigFrame, SigKind, TrackKind};
+use std::time::Duration;
+
+use crate::gateway::{GatewayEvent, GatewayStatus};
+use crate::models::{
+    ClientFrame, LiveLimit, RemovalReason, ServerFrame, SigFrame, SigKind, TrackKind,
+};
 use crate::store::{Notice, VoiceSelf};
 use uuid::Uuid;
+
+/// The joins that got lost with the server's Redis go again over this time.
+const REJOIN_SPREAD: Duration = Duration::from_secs(1);
 
 /// The op of [`Client::answer_call`].
 pub fn call_answer_op(conversation: Uuid) -> String {
@@ -226,6 +233,12 @@ impl Client {
         let (Some(s), Some(c)) = (me.server, me.channel) else {
             return;
         };
+        {
+            let mut join = self.inner.pending_join.lock();
+            join.turn += 1;
+            join.waiting = true;
+            join.lost = false;
+        }
         let sig = |t, on| ClientFrame::Sig {
             t,
             s,
@@ -245,6 +258,80 @@ impl Client {
         if me.deafened {
             self.send_frame(sig(SigKind::D, Some(true)));
         }
+    }
+
+    /// The server confirmed the own seat.
+    pub(super) fn join_confirmed(&self, sig: &SigFrame) {
+        let mine = sig.t == SigKind::J
+            && self.with_state(|s| {
+                let seat = (s.voice_self.server, s.voice_self.channel);
+                sig.u.is_some() && sig.u == s.me().map(|me| me.id) && seat == (Some(sig.s), sig.c)
+            });
+        if mine {
+            let mut join = self.inner.pending_join.lock();
+            join.waiting = false;
+            join.lost = false;
+        }
+    }
+
+    /// The server failed on a frame it does not name: a join still
+    /// unconfirmed may have been it.
+    pub(super) fn join_lost(&self) {
+        let mut join = self.inner.pending_join.lock();
+        join.lost = join.waiting;
+    }
+
+    /// The join again, when it got lost and this device still has its call.
+    fn repeat_lost_join(&self) {
+        if std::mem::take(&mut self.inner.pending_join.lock().lost) {
+            self.send_join_frames(false, false);
+        }
+    }
+
+    /// The server lost its Redis, with every seat in it, and has it back. A
+    /// join sent meanwhile went nowhere: it goes again within
+    /// [`REJOIN_SPREAD`], not every call's at the same moment.
+    pub(super) fn rejoin_after_resync(&self) {
+        let turn = {
+            let mut join = self.inner.pending_join.lock();
+            if !join.waiting {
+                return;
+            }
+            join.lost = true;
+            join.turn
+        };
+        let before = self.seated_elsewhere();
+        let (weak, timer) = (self.weak(), self.timer());
+        self.runtime().spawn(async move {
+            tokio::time::sleep(REJOIN_SPREAD.mul_f64(crate::gateway::jitter())).await;
+            if let Some(this) = Client::from_weak(&weak) {
+                this.voice_queue(move |this| {
+                    let pending = {
+                        let join = this.inner.pending_join.lock();
+                        join.turn == turn && join.waiting
+                    };
+                    let seat = this.with_state(|s| s.voice_self);
+                    let (true, Some(s), Some(c)) = (pending, seat.server, seat.channel) else {
+                        return;
+                    };
+                    if !before && this.seated_elsewhere() {
+                        // Joined on another device meanwhile, which only the
+                        // roster tells: as if the gateway had said so.
+                        this.on_gateway(GatewayEvent::Frame(ServerFrame::VoiceMoved { s, c }));
+                    } else {
+                        this.repeat_lost_join();
+                    }
+                });
+            }
+            drop(timer);
+        });
+    }
+
+    fn seated_elsewhere(&self) -> bool {
+        self.with_state(|s| {
+            let here = s.voice_self.server.zip(s.voice_self.channel);
+            s.seat_elsewhere(here).is_some()
+        })
     }
 
     pub fn voice_leave(&self) {
@@ -367,6 +454,7 @@ impl Client {
         let (Some(s), Some(c)) = (seat.server, seat.channel) else {
             return;
         };
+        self.repeat_lost_join();
         self.send_frame(ClientFrame::Sig {
             t,
             s,
@@ -388,6 +476,7 @@ impl Client {
             let (Some(s), Some(c)) = (me.server, me.channel) else {
                 return;
             };
+            this.repeat_lost_join();
             this.send_frame(ClientFrame::Sig {
                 t: if on { SigKind::P } else { SigKind::U },
                 s,
@@ -449,6 +538,7 @@ impl Client {
             let (Some(s), Some(c)) = (me.server, me.channel) else {
                 return;
             };
+            this.repeat_lost_join();
             this.send_frame(frame(s, c));
         });
     }
