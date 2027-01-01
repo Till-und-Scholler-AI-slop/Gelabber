@@ -5,13 +5,15 @@
 use std::time::Duration;
 
 use axum::http::{Method, StatusCode};
+use gelabber_api::gateway::ConnId;
+use gelabber_api::gateway::protocol::{Moderated, TrackKind};
 use gelabber_api::{AppState, EventKind, publish_channel, publish_server};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::common::ws::{
-    Ws, before_marker, closed, connect, send, subscribe, until, until_skipping, within,
+    Ws, before_marker, closed, connect, send, subscribe, until, until_skipping, voice_join, within,
 };
 use crate::common::{self, Client, World, create_server, join, person, world};
 
@@ -123,6 +125,15 @@ fn says(text: &str) -> impl Fn(&Value) -> bool {
     move |f| f["op"] == "e" && f["d"]["b"] == text
 }
 
+/// How often a server's row was locked while `log` was filled.
+fn server_locks(log: &crate::http::LogBuffer) -> usize {
+    let locks = |line: &&Value| {
+        let sql = line["summary"].as_str().unwrap_or_default();
+        sql.starts_with("SELECT id FROM servers")
+    };
+    log.lines_with("sqlx::query").iter().filter(locks).count()
+}
+
 /// Eight sockets that get the same message lock the server's row for the
 /// first of them and for those who came while it was checked, not each.
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]
@@ -133,6 +144,15 @@ async fn listeners_share_a_check(pool: PgPool) {
         let mut client = person(&club.state, name).await;
         join(&mut club.ada, &mut client, club.server).await;
         others.push(listen(club.addr, &client, club.server, club.channel).await);
+    }
+    // What the last joins sent, which each reads with a check of their own,
+    // comes before this message.
+    club.write("bereit").await;
+    for ws in [&mut club.ada_ws, &mut club.bob_ws]
+        .into_iter()
+        .chain(&mut others)
+    {
+        until(ws, says("bereit")).await;
     }
     let log = crate::http::LogBuffer::default();
     let held = club.hold().await;
@@ -147,14 +167,7 @@ async fn listeners_share_a_check(pool: PgPool) {
         until(ws, says("hallo")).await;
     }
     drop(logging);
-    let locks = log
-        .lines_with("sqlx::query")
-        .iter()
-        .filter(|line| {
-            let sql = line["summary"].as_str().unwrap_or_default();
-            sql.starts_with("SELECT id FROM servers")
-        })
-        .count();
+    let locks = server_locks(&log);
     assert!(locks <= 3, "{locks} locks of the server's row");
 }
 
@@ -428,4 +441,248 @@ async fn the_setting_gives_each_socket_its_own_check(pool: PgPool) {
     for ws in &mut sockets {
         until(ws, says("hallo")).await;
     }
+}
+
+async fn voice_channel(pool: &PgPool, server: Uuid, name: &str) -> Uuid {
+    sqlx::query_scalar(
+        "INSERT INTO channels (server_id, name, kind) VALUES ($1, $2, 'voice') RETURNING id",
+    )
+    .bind(server)
+    .bind(name)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+/// Someone in a voice channel whose own socket is no part of the test. What
+/// they do there asks nothing of the database, so it goes on while a test
+/// holds the server's row.
+struct Talker {
+    state: AppState,
+    conn: ConnId,
+    user: Uuid,
+    server: Uuid,
+    room: Uuid,
+}
+
+impl Talker {
+    async fn sit(club: &Club, room: Uuid) -> Self {
+        let (tx, _) = tokio::sync::mpsc::channel(128);
+        let (state, user, server) = (club.state.clone(), Uuid::new_v4(), club.server);
+        let session = Uuid::new_v4().to_string();
+        let (conn, _) = state.gateway.attach_session(user, session, tx).await;
+        let free = Moderated::default();
+        let gateway = &state.gateway;
+        gateway
+            .seat_voice(conn, user, server, room, false, free, None)
+            .await
+            .unwrap();
+        Self {
+            state,
+            conn,
+            user,
+            server,
+            room,
+        }
+    }
+
+    async fn mute(&self, on: bool) {
+        let (gateway, c) = (&self.state.gateway, self.room);
+        let muted = gateway.set_voice_mute(self.conn, self.user, self.server, c, on);
+        assert!(muted.await.unwrap());
+    }
+
+    async fn publish(&self) {
+        let (gateway, c, mic) = (&self.state.gateway, self.room, TrackKind::A);
+        let on = gateway.set_voice_pub(self.conn, self.user, self.server, c, mic, true);
+        assert!(on.await.unwrap());
+    }
+
+    async fn leave(&self) {
+        let gateway = &self.state.gateway;
+        let left = gateway.leave_voice(self.conn, self.user, self.server, self.room);
+        assert!(left.await.unwrap());
+    }
+
+    /// The frame `t` about this person.
+    fn does(&self, t: &'static str) -> impl Fn(&Value) -> bool + use<> {
+        let user = self.user.to_string();
+        move |f| f["op"] == "sig" && f["t"] == t && f["u"] == user
+    }
+}
+
+/// Eight sockets that see the same person in a call share the check, too.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn listeners_share_a_check_of_a_voice_change(pool: PgPool) {
+    let mut club = Club::new(pool).await;
+    let mut others = Vec::new();
+    for name in ["Cem", "Dora", "Emil", "Finn", "Gül", "Hans"] {
+        let mut client = person(&club.state, name).await;
+        join(&mut club.ada, &mut client, club.server).await;
+        others.push(listen(club.addr, &client, club.server, club.channel).await);
+    }
+    let room = voice_channel(&club.pool, club.server, "Raum").await;
+    let cleo = Talker::sit(&club, room).await;
+    // The roster, which each reads with a check of their own, comes before
+    // the message. Muted and back leaves it as it is, so no other follows.
+    club.state.gateway.refresh_rosters().await;
+    club.write("bereit").await;
+    let mut sockets: Vec<&mut Ws> = [&mut club.ada_ws, &mut club.bob_ws]
+        .into_iter()
+        .chain(&mut others)
+        .collect();
+    for ws in &mut sockets {
+        until(ws, says("bereit")).await;
+    }
+    let log = crate::http::LogBuffer::default();
+    let mut held = club.pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM servers WHERE id = $1 FOR UPDATE")
+        .bind(club.server)
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    let logging = log.capture_level("sqlx::query=debug");
+    cleo.mute(true).await;
+    cleo.mute(false).await;
+    common::lock_waiters(&club.pool, 1, || false).await;
+    held.rollback().await.unwrap();
+    for ws in &mut sockets {
+        until(ws, cleo.does("m")).await;
+        until(ws, cleo.does("m")).await;
+    }
+    drop(logging);
+    let locks = server_locks(&log);
+    assert!(locks <= 5, "{locks} locks of the server's row");
+}
+
+/// Ada hears of the microphone and the leave that Bob, whose right to see the
+/// room goes while the check of the first one waits, does not.
+async fn change_takes_bobs_voice_frames(pool: PgPool, before: &str, change: &str) {
+    let mut club = Club::new(pool).await;
+    let room = voice_channel(&club.pool, club.server, "Raum").await;
+    let run = |sql: &str| {
+        let sql = sql
+            .replace("$server", &format!("'{}'", club.server))
+            .replace("$channel", &format!("'{room}'"))
+            .replace("$bob", &format!("'{}'", club.bob.user_id()));
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
+    };
+    run(before).execute(&club.pool).await.unwrap();
+    let cleo = Talker::sit(&club, room).await;
+    until(&mut club.ada_ws, cleo.does("j")).await;
+    until(&mut club.bob_ws, cleo.does("j")).await;
+
+    let mut held = club.hold().await;
+    cleo.publish().await;
+    common::lock_waiters(&club.pool, 1, || false).await;
+    run(change).execute(&mut *held).await.unwrap();
+    held.commit().await.unwrap();
+    cleo.leave().await;
+    until(&mut club.ada_ws, cleo.does("p")).await;
+    until(&mut club.ada_ws, cleo.does("l")).await;
+    let frames = before_marker(&club.state, &mut club.bob_ws, club.own).await;
+    let told = |f: &Value| cleo.does("p")(f) || cleo.does("l")(f);
+    assert!(!frames.iter().any(told), "{change}: {frames:?}");
+}
+
+macro_rules! voice_changes {
+    ($($name:ident: $before:expr, $change:expr;)*) => {$(
+        #[sqlx::test(migrator = "crate::common::MIGRATOR")]
+        async fn $name(pool: PgPool) {
+            change_takes_bobs_voice_frames(pool, $before, $change).await;
+        }
+    )*};
+}
+
+voice_changes! {
+    a_kick_counts_for_a_call: "SELECT 1",
+        "DELETE FROM server_members WHERE server_id = $server AND user_id = $bob";
+    a_voice_channel_made_private_counts: "SELECT 1",
+        "UPDATE channels SET limited = true WHERE id = $channel";
+    a_lost_role_counts_for_a_call: LIMITED,
+        "DELETE FROM server_member_roles WHERE user_id = $bob";
+}
+
+/// Who may not see a voice channel hears nothing of the call there, from the
+/// join to the leave, and its rosters name nobody.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn a_call_in_a_hidden_channel_reaches_nobody_outside(pool: PgPool) {
+    let mut club = Club::new(pool).await;
+    let room = voice_channel(&club.pool, club.server, "Hinterzimmer").await;
+    sqlx::query("UPDATE channels SET limited = true WHERE id = $1")
+        .bind(room)
+        .execute(&club.pool)
+        .await
+        .unwrap();
+    let cleo = Talker::sit(&club, room).await;
+    cleo.publish().await;
+    club.state.gateway.refresh_rosters().await;
+    cleo.mute(true).await;
+    cleo.leave().await;
+    until(&mut club.ada_ws, cleo.does("l")).await;
+    let frames = before_marker(&club.state, &mut club.bob_ws, club.own).await;
+    let told = frames
+        .iter()
+        .any(|f| f.to_string().contains(&cleo.user.to_string()));
+    assert!(!told, "{frames:?}");
+}
+
+/// Bob sits in one channel and loses the right to it, and no notice says so.
+/// The next voice frame of the server, here from another channel, finds it
+/// out: his seat is gone before that frame reaches him.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn a_voice_frame_ends_a_lost_seat(pool: PgPool) {
+    let mut club = Club::new(pool).await;
+    let (server, lost) = (
+        club.server,
+        voice_channel(&club.pool, club.server, "Raum").await,
+    );
+    let other = voice_channel(&club.pool, server, "Nebenraum").await;
+    let cleo = Talker::sit(&club, other).await;
+    until(&mut club.bob_ws, cleo.does("j")).await;
+    voice_join(&mut club.bob_ws, server, lost).await;
+    let bob = id(club.bob.user_id());
+    let seated = async |state: &AppState| {
+        let roster = state.gateway.voice_roster(server).await.unwrap();
+        roster.seats.iter().any(|seat| seat.u == bob)
+    };
+    assert!(seated(&club.state).await);
+    sqlx::query("UPDATE channels SET limited = true WHERE id = $1")
+        .bind(lost)
+        .execute(&club.pool)
+        .await
+        .unwrap();
+    cleo.mute(true).await;
+    until(&mut club.bob_ws, cleo.does("m")).await;
+    assert!(!seated(&club.state).await, "the seat outlived the frame");
+}
+
+/// A call's frames, its rosters and messages come in the order they were
+/// sent, though a roster takes a check of the reader's own.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn a_call_stays_in_order(pool: PgPool) {
+    let mut club = Club::new(pool).await;
+    let room = voice_channel(&club.pool, club.server, "Raum").await;
+    // His socket is at this message until all the others wait behind it.
+    let held = club.hold().await;
+    club.write("0").await;
+    common::lock_waiters(&club.pool, 1, || false).await;
+    let cleo = Talker::sit(&club, room).await;
+    club.write("1").await;
+    club.state.gateway.refresh_rosters().await;
+    cleo.publish().await;
+    club.write("2").await;
+    cleo.mute(true).await;
+    cleo.leave().await;
+    club.write("3").await;
+    held.rollback().await.unwrap();
+
+    let (_, frames) = until_skipping(&mut club.bob_ws, says("3")).await;
+    let of_call = |f: &&Value| f["op"] == "sig" && f["u"] == cleo.user.to_string();
+    let got: Vec<&str> = frames
+        .iter()
+        .filter(|f| f["d"]["b"].is_string() || of_call(f))
+        .map(|f| f["d"]["b"].as_str().or(f["t"].as_str()).unwrap())
+        .collect();
+    assert_eq!(got, ["0", "j", "1", "p", "2", "m", "l"]);
 }
