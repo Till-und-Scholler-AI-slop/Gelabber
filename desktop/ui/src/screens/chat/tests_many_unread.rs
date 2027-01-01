@@ -35,6 +35,8 @@ struct Room {
     /// The requests for messages, oldest first: "newest", "around 250",
     /// "before 220", "after 280".
     asked: Vec<String>,
+    /// The messages the channel was marked read up to.
+    marked: Vec<Option<i64>>,
 }
 
 type Shared = Arc<Mutex<Room>>;
@@ -138,6 +140,10 @@ impl Room {
             self.sent.push((self.newest, sent.clone()));
             return Some(Reply::json(sent));
         }
+        if (method, path) == ("PUT", &*format!("/channels/{ALLGEMEIN}/read")) {
+            let body: Value = serde_json::from_str(body).ok()?;
+            self.marked.push(body["message_id"].as_str().map(number));
+        }
         let mut reply = workspace(method, path)?;
         let rights = reply.body.get_mut("permissions");
         if let Some(list) = rights.and_then(|p| p.as_array_mut()) {
@@ -167,6 +173,7 @@ fn room(newest: i64, read: Option<i64>) -> Shared {
         sent: vec![],
         fails: "",
         asked: vec![],
+        marked: vec![],
     }))
 }
 
@@ -361,6 +368,20 @@ fn reading_back_from_there_loads_older_messages() {
     let held = held(&mut harness);
     assert_eq!(held, (held[0]..=280).collect::<Vec<_>>());
     assert_eq!(read_marks(&api), 0);
+}
+
+/// A message the server has and the list does not know of yet stays unread.
+#[test]
+fn the_read_mark_names_the_newest_message_shown() {
+    let _config = TempConfig::new("many-unread-mark");
+    let room = room(400, Some(390));
+    let api = api(&room);
+    let mut harness = open(&api);
+    scroll_until(&mut harness, -400.0, "the newest message", |h| {
+        h.query_by_label("Nachricht 400").is_some()
+    });
+    wait_for(&mut harness, "the read mark", |_| read_marks(&api) > 0);
+    assert!(room.lock().marked.iter().all(|m| *m == Some(400)));
 }
 
 /// The button to the end asks once, and the keys lead back.
