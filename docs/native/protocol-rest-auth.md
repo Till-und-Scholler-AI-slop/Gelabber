@@ -145,7 +145,7 @@ Every answer of the API (v0.17) carries its request's id in the `x-request-id` h
 | `quota_exceeded` | 429 | Daily upload quota reached. | Tageslimit für Uploads erreicht. |
 | `upstream_unavailable` | 502 | The GIF service did not answer. Try again in a moment. | Der GIF-Dienst antwortet gerade nicht. Bitte gleich noch einmal versuchen. |
 | `upstream_quota` | 503 | This server has used up its GIF requests for now. Try again later. | Dieser Server hat sein GIF-Kontingent gerade aufgebraucht. Bitte später noch einmal versuchen. |
-| `internal` | 500 | Something went wrong on our side. | Da ist etwas schiefgelaufen. Bitte noch einmal versuchen. |
+| `internal` | 500; from v0.34 503 while the server's database cannot be reached | Something went wrong on our side. | Da ist etwas schiefgelaufen. Bitte noch einmal versuchen. |
 | `account_disabled` | 403 | This account has been disabled. | v0.10: catalog `auth` `error.accountDisabled` |
 | `account_deactivated` | 403 | This account is deactivated. / v0.22 (GEL-291): This account is scheduled for deletion. (then also `until`: ts, when it is deleted) | v0.22 (GEL-287, §3.4): the sign-in page offers "Restore account", which sends the sign-in again with `"restore": true` |
 | `peer_deleted` | 409 | This account was deleted. | v0.22 (GEL-291, §3.4): writing or reacting in a DM whose other person deleted their account |
