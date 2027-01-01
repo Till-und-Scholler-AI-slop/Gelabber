@@ -323,7 +323,7 @@ Client cursor rules (`web/src/ws/client.ts:467-597`, `protocol.ts:169-196`):
 | `ok` | if `ep` differs from known cursor epoch → mark gap (new epoch). If a gap is pending: gap.ep = ep, gap.cursor = max(gap.cursor, n), headKnown = true, try finish gap. Else set cursor `{ep, n}` if no cursor, or `n` larger, or cursor had no `ep`. |
 | `e` | if `ep` differs → mark gap (headKnown=true). Accept iff `n > cursor` (`nextCursor`); after an epoch change with unknown gap cursor, accept and take `n`. Update cursor (or gap cursor). Dispatch to event listeners **only if accepted** (dedupe). |
 | `gap` | mark gap for topic (ep = frame.ep or old), and set gap.cursor = undefined (head may be below cursor). Triggers REST recovery (§6.4). |
-| `resync` | `resyncVersion++`; for every desired topic: mark gap and **re-send subscribe** with current cursor; fire resync listeners (forces DM/server list rediscovery). |
+| `resync` | `resyncVersion++`; for every desired topic: mark gap and **re-send subscribe** with current cursor; fire resync listeners (forces DM/server list rediscovery). A voice join still unanswered went to a server without its Redis, which answers `internal` without a channel: it is sent again 0 to 1 s later at random, or right before the next frame that needs the seat (v0.34, GEL-1105). |
 
 A gap is "finished" (cursor replaced by gap cursor+epoch) only after REST
 recovery succeeded **and** the head is known (`completeGap` + `finishGap`,
