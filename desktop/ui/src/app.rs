@@ -348,6 +348,8 @@ impl GelabberApp {
         let now = ctx.input(|i| i.time);
         self.session.poll(now);
         self.follow_accounts(&ctx);
+        self.images
+            .connected(self.client.with_state(|s| s.gateway_open_since));
         match poll(&mut self.mail_check) {
             // Unknown, not "no mail" (offline, server restarting): asked
             // again on the session's backoff; "Passwort vergessen?" waits.

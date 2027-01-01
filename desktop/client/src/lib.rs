@@ -26,6 +26,7 @@ mod privacy;
 mod rail;
 pub mod rank;
 mod server_tag;
+mod session_retry;
 pub mod store;
 pub mod version;
 mod voice;
@@ -64,6 +65,7 @@ pub use preview::{Preview, preview_detail};
 pub use privacy::{FriendRequestsFrom, Privacy, PrivacyPatch, SET_PRIVACY};
 pub use rail::{ARRANGE_RAIL, FOLDER_NAME_MAX, RailItem, RailLayout, RailPlace};
 pub use server_tag::{SET_SERVER_TAG, ServerTagChoice, ServerTagChoices};
+pub use session_retry::SessionRetry;
 pub use store::{
     AccountClosed, ChannelMessages, Declined, LivePicture, Notice, Occupancy, OpState,
     OutgoingFile, PendingMessage, PersonCall, ProfileOf, SendError, SendStatus, Session,

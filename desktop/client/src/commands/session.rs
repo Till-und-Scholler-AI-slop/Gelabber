@@ -1,26 +1,18 @@
 use crate::Client;
+use crate::SessionRetry;
 use crate::http::ApiError;
 use crate::models::User;
 use crate::store::{AccountClosed, OpState, Session, SessionEnd, State};
-use std::time::Duration;
-
-/// Session check retries while the server is unreachable (`session.ts`).
-const SESSION_RETRY: [Duration; 4] = [
-    Duration::from_millis(2_000),
-    Duration::from_millis(5_000),
-    Duration::from_millis(15_000),
-    Duration::from_millis(30_000),
-];
 
 impl Client {
     /// App start: `GET /api/auth/session`, then the workspace when signed
-    /// in. While the server is unreachable it retries like the web
-    /// (2, 5, 15, 30 s). Op key `session`.
+    /// in. While the server is unreachable it retries as
+    /// [`SessionRetry`] says. Op key `session`.
     pub fn restore_session(&self) {
-        self.restore_session_attempt(0);
+        self.restore_session_attempt(SessionRetry::default());
     }
 
-    fn restore_session_attempt(&self, failures: usize) {
+    fn restore_session_attempt(&self, mut retry: SessionRetry) {
         let this = self.clone();
         self.spawn(async move {
             this.write(|s| s.ops.insert("session".into(), OpState::Pending));
@@ -33,13 +25,12 @@ impl Client {
                     this.adopt_session(session.user).await;
                 }
                 Err(error) => {
-                    let failures = failures + 1;
+                    let delay = retry.after(&error);
                     this.write(|s| {
                         s.ops
                             .insert("session".into(), OpState::Failed(error.clone()));
                         s.session_error = Some(error);
                     });
-                    let delay = SESSION_RETRY[failures.min(4) - 1];
                     let weak = this.weak();
                     let timer = this.timer();
                     this.runtime().spawn(async move {
@@ -48,7 +39,7 @@ impl Client {
                         if let Some(client) = Client::from_weak(&weak)
                             && client.with_state(|s| s.session == Session::Unknown)
                         {
-                            client.restore_session_attempt(failures);
+                            client.restore_session_attempt(retry);
                         }
                     });
                 }

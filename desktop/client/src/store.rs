@@ -604,6 +604,8 @@ pub struct State {
     /// its data loaded: a call a start would join again stays left.
     pub voice_moved: bool,
     pub gateway: GatewayStatus,
+    /// Since when the gateway is open; `None` while it is not.
+    pub gateway_open_since: Option<std::time::Instant>,
     /// Why the gateway's upgrade is turned down while it retries only
     /// slowly; `None` once it opens.
     pub gateway_refused: Option<Refusal>,

@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use egui::{Color32, Id, Key, Modifiers, Rect, Sense, Ui, Vec2};
-use gelabber_client::Client;
+use gelabber_client::{Client, SessionRetry};
 use gelabber_i18n::{app as texts, common};
 use parking_lot::Mutex;
 
@@ -56,8 +56,9 @@ pub type Prepare = Box<dyn Fn(&Client)>;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// The whole of the request that asks whether Gelabber answers.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
-/// The waits between attempts while the stored instance does not answer at
-/// start; the last one repeats.
+/// The waits between attempts while something else answers for the stored
+/// instance at start; the last one repeats. See [`SessionRetry`] for the
+/// waits while nobody does.
 const RETRY_WAITS: [Duration; 4] = [
     Duration::from_secs(5),
     Duration::from_secs(10),
@@ -74,6 +75,8 @@ pub struct Failure {
     /// The origin another address redirects to: offered as "Use …", never
     /// followed by itself.
     pub redirect: Option<String>,
+    /// Nobody answered, or a proxy for a server that did not.
+    pub away: bool,
 }
 
 impl Failure {
@@ -82,7 +85,12 @@ impl Failure {
             message: message.into(),
             detail,
             redirect: None,
+            away: false,
         }
+    }
+
+    fn away(self) -> Self {
+        Self { away: true, ..self }
     }
 
     /// A failed connection, by what the system reported.
@@ -95,7 +103,7 @@ impl Failure {
             ErrorKind::HostUnreachable => texts::setup_error_host_unreachable(),
             _ => texts::setup_error_unreachable(),
         };
-        Self::new(message, Some(error.to_string()))
+        Self::new(message, Some(error.to_string())).away()
     }
 }
 
@@ -152,8 +160,10 @@ struct Retry {
     origin: String,
     /// Why the last attempt failed.
     failure: Failure,
-    /// Failed attempts so far; the start-up check is the first.
-    failures: usize,
+    /// Failed attempts so far that something answered.
+    refused: usize,
+    /// Those nobody answered.
+    away: SessionRetry,
     /// When the next attempt starts.
     next: Instant,
     probe: Option<Probe>,
@@ -161,13 +171,16 @@ struct Retry {
 
 impl Retry {
     fn new(origin: String, failure: Failure, now: Instant) -> Self {
-        Self {
+        let mut retry = Self {
             origin,
-            failure,
-            failures: 1,
-            next: now + RETRY_WAITS[0],
+            failure: failure.clone(),
+            refused: 0,
+            away: SessionRetry::default(),
+            next: now,
             probe: None,
-        }
+        };
+        retry.failed(failure, now);
+        retry
     }
 
     /// Whether an attempt should start now.
@@ -178,9 +191,20 @@ impl Retry {
     /// Another failed attempt: the next one waits longer.
     fn failed(&mut self, failure: Failure, now: Instant) {
         self.probe = None;
+        self.next = now
+            + if failure.away {
+                self.away.away()
+            } else {
+                self.refused += 1;
+                RETRY_WAITS[(self.refused - 1).min(RETRY_WAITS.len() - 1)]
+            };
         self.failure = failure;
-        self.failures += 1;
-        self.next = now + RETRY_WAITS[(self.failures - 1).min(RETRY_WAITS.len() - 1)];
+    }
+
+    /// Attempts follow each other closely: the page says so, without a
+    /// change at each of them.
+    fn trying(&self) -> bool {
+        self.failure.away && self.away.quick()
     }
 
     /// Whole seconds until the next attempt, rounded up.
@@ -600,7 +624,7 @@ fn check_reachable(origin: &str) -> Result<(), Failure> {
         .host_str()
         .ok_or(Failure::new(texts::setup_error_no_address(), None))?;
     let not_found =
-        |detail: Option<String>| Failure::new(texts::setup_error_not_found(host), detail);
+        |detail: Option<String>| Failure::new(texts::setup_error_not_found(host), detail).away();
     let addrs = url
         .socket_addrs(|| None)
         .map_err(|e| not_found(Some(e.to_string())))?;
@@ -680,7 +704,12 @@ fn check_gelabber(origin: &str) -> Result<String, Failure> {
             });
         }
         if status.is_server_error() {
-            return Err(Failure::new(texts::setup_error_server_trouble(), detail));
+            let failure = Failure::new(texts::setup_error_server_trouble(), detail);
+            return Err(if matches!(status.as_u16(), 502..=504) {
+                failure.away()
+            } else {
+                failure
+            });
         }
         let body = response.bytes().await.map_err(|e| request_failure(&e))?;
         let json = serde_json::from_slice::<serde_json::Value>(&body).unwrap_or_default();
@@ -735,7 +764,12 @@ fn classify(causes: &[String], fallback: String, timeout: bool, connect: bool) -
     } else {
         texts::setup_error_not_gelabber()
     };
-    Failure::new(message, Some(causes.last().cloned().unwrap_or(fallback)))
+    let failure = Failure::new(message, Some(causes.last().cloned().unwrap_or(fallback)));
+    if message == texts::setup_error_timed_out() || message == texts::setup_error_refused() {
+        failure.away()
+    } else {
+        failure
+    }
 }
 
 #[cfg(all(test, unix))]
@@ -977,8 +1011,9 @@ fn retry_page(ui: &mut Ui, retry: &Retry, now: Instant) -> Option<RetryAction> {
             crate::widgets::announce(&shown, egui::Role::Alert, &retry.failure.message);
             what_failed(ui, retry.failure.detail.as_deref());
             ui.add_space(space::S4);
-            let probing = retry.probe.is_some();
-            let status = if probing {
+            let trying = retry.trying();
+            let probing = retry.probe.is_some() && !trying;
+            let status = if probing || trying {
                 texts::setup_connecting().to_owned()
             } else {
                 texts::recovery_retry_in(retry.seconds_left(now))
@@ -1475,8 +1510,10 @@ mod tests {
         let error = harness.get_by_label(texts::setup_error_refused());
         assert_eq!(error.accesskit_node().role(), Role::Alert);
         harness.get_by_role_and_label(Role::Button, "Details");
-        let next = harness.get_by_label_contains("Neuer Versuch in ");
-        assert_eq!(next.accesskit_node().role(), Role::Status);
+        // The first minute's attempts follow each other closely: one status,
+        // not a change at each of them.
+        let trying = harness.get_by_label(texts::setup_connecting());
+        assert_eq!(trying.accesskit_node().role(), Role::Status);
         assert!(harness.query_by_label("Jetzt erneut versuchen").is_some());
         // Another instance: the setup, with the way back to this one.
         click_role(&mut harness, Role::Button, "Andere Adresse verwenden");
@@ -1486,6 +1523,31 @@ mod tests {
             &format!("Erneut verbinden mit 127.0.0.1:{port}"),
         );
         assert!(harness.query_by_label_contains("Zurück zu").is_none());
+    }
+
+    /// The app was started during an outage: it opens by itself within
+    /// moments of the server's return, however long that took (GEL-1102).
+    #[test]
+    fn a_server_that_comes_back_opens_the_app_within_moments() {
+        let start = Instant::now();
+        let gone = || Failure::connect(&std::io::ErrorKind::ConnectionRefused.into());
+        let mut retry = Retry::new("http://127.0.0.1:1".into(), gone(), start);
+        let mut now = start;
+        for _ in 0..30 {
+            assert!(retry.next - now <= Duration::from_millis(2_400));
+            assert!(retry.trying());
+            now = retry.next;
+            retry.failed(gone(), now);
+        }
+        for _ in 0..20 {
+            assert!(retry.next - now <= Duration::from_secs(6));
+            now = retry.next;
+            retry.failed(gone(), now);
+        }
+        // Something else answers there now.
+        retry.failed(Failure::new("x", None), now);
+        assert_eq!(retry.next - now, RETRY_WAITS[0]);
+        assert!(!retry.trying());
     }
 
     /// The update notice paints over the setup and retry pages too: a
@@ -1860,7 +1922,11 @@ mod tests {
             ))
         };
         assert_eq!(at("proxy"), trouble("HTTP 429 Too Many Requests"));
-        assert_eq!(at("broken"), trouble("HTTP 502 Bad Gateway"));
+        // A proxy whose server is restarting: looked for again soon.
+        assert_eq!(
+            at("broken"),
+            trouble("HTTP 502 Bad Gateway").map_err(Failure::away)
+        );
     }
 
     /// Only the same host going from http to https is followed; another

@@ -173,6 +173,9 @@ pub const MAX_PIXELS: u64 = 50_000_000;
 /// with each failure up to [`RETRY_MAX`].
 const RETRY_FIRST: Duration = Duration::from_secs(30);
 const RETRY_MAX: Duration = Duration::from_secs(15 * 60);
+/// Pictures under way at once while those an outage left out are asked for
+/// again, as many as a browser asks one server for.
+const AFTER_OUTAGE: usize = 6;
 
 enum Kind {
     Loading,
@@ -191,6 +194,9 @@ enum Kind {
         /// Why the bytes can never show: not fetched again by itself, only
         /// by [`Images::retry`].
         never: Option<Undecodable>,
+        /// When it was asked for, if no server answered: the next connection
+        /// is worth another try before the wait is over.
+        unanswered: Option<Instant>,
     },
 }
 
@@ -219,6 +225,8 @@ struct Cache {
     evicted: (ViewportId, u64),
     /// When [`Images::drop_unseen`] last looked.
     looked: Instant,
+    /// Since when the gateway is open.
+    connected: Option<Instant>,
 }
 
 impl Default for Cache {
@@ -229,6 +237,7 @@ impl Default for Cache {
             budget: BUDGET,
             evicted: (ViewportId::ROOT, u64::MAX),
             looked: Instant::now(),
+            connected: None,
         }
     }
 }
@@ -279,6 +288,12 @@ impl Images {
         &self.client
     }
 
+    /// Every pass: since when the gateway is open. The pictures asked for
+    /// before that got no answer are asked for again as they are drawn.
+    pub fn connected(&self, since: Option<Instant>) {
+        self.cache.lock().connected = since;
+    }
+
     /// The image behind `url` (a server path like `/api/avatars/…` or an
     /// absolute URL); starts loading it the first time. An animation is
     /// its first frame here; [`Self::frame`] plays it.
@@ -322,6 +337,7 @@ impl Images {
                 cache.evicted = (pass.0, pass.1);
                 _evicted = evict(ctx, &mut cache, &key);
             }
+            let connected = cache.connected;
             let entry = cache.entries.entry(key).or_insert_with(|| Entry {
                 kind: Kind::Evicted,
                 used: used_now(ctx),
@@ -342,9 +358,14 @@ impl Images {
                     at,
                     failures,
                     never,
+                    unanswered,
                 } => {
                     let left = retry_after(*failures).saturating_sub(at.elapsed());
-                    if never.is_some() || !left.is_zero() {
+                    // At the limit this waits for one under way, whose end
+                    // draws the next frame.
+                    let back = unanswered.is_some_and(|asked| Some(asked) < connected)
+                        && self.loading.load(Ordering::Acquire) < AFTER_OUTAGE;
+                    if never.is_some() || !(back || left.is_zero()) {
                         if never.is_none() {
                             ctx.request_repaint_after(left);
                         }
@@ -392,8 +413,12 @@ impl Images {
         let ctx = ctx.clone();
         let url = url.to_owned();
         let http = self.client.http().clone();
+        let asked = Instant::now();
         self.client.spawn(async move {
             let bytes = http.bytes(&url, gelabber_client::Download::Image).await;
+            // Also what a proxy says for a server that is away.
+            let unanswered = matches!(&bytes, Err(e) if e.fault().is_some()
+                || matches!(e.status(), Some(502..=504)));
             // Decoding a large PNG takes tens of milliseconds: not on the
             // UI thread and not on the two runtime workers.
             decode_off_thread(Box::new(move || {
@@ -433,6 +458,7 @@ impl Images {
                         at: Instant::now(),
                         failures: failures + 1,
                         never,
+                        unanswered: unanswered.then_some(asked),
                     },
                     1 => {
                         let (image, _) = frames.into_iter().next().expect("one frame");
@@ -1698,6 +1724,110 @@ pub(crate) mod tests {
         run_until(&ctx, 2048, |ctx| images.get(ctx, "/gone.png"), failed);
         assert_eq!(retry_after(2), RETRY_FIRST * 2);
         assert_eq!(retry_after(30), RETRY_MAX);
+    }
+
+    /// A server that refuses every connection while `away`, and counts the
+    /// pictures asked for and the most asked for at once. None but
+    /// `/there/…` exist.
+    struct Flaky {
+        away: std::sync::atomic::AtomicBool,
+        asked: AtomicUsize,
+        now: AtomicUsize,
+        most: AtomicUsize,
+    }
+
+    fn flaky() -> (Arc<Flaky>, String) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let origin = format!("http://{}", listener.local_addr().expect("addr"));
+        let server = Arc::new(Flaky {
+            away: true.into(),
+            asked: 0.into(),
+            now: 0.into(),
+            most: 0.into(),
+        });
+        let of = server.clone();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                if of.away.load(Ordering::SeqCst) {
+                    continue;
+                }
+                let of = of.clone();
+                std::thread::spawn(move || {
+                    let mut head = [0; 4096];
+                    let read = stream.read(&mut head).unwrap_or(0);
+                    of.asked.fetch_add(1, Ordering::SeqCst);
+                    let now = of.now.fetch_add(1, Ordering::SeqCst) + 1;
+                    of.most.fetch_max(now, Ordering::SeqCst);
+                    // Long enough for the others to come in as well.
+                    std::thread::sleep(Duration::from_millis(30));
+                    of.now.fetch_sub(1, Ordering::SeqCst);
+                    let there = head[..read].starts_with(b"GET /there/");
+                    let (status, body) = match there {
+                        true => (200, png(4, 4)),
+                        false => (404, b"{}".to_vec()),
+                    };
+                    let length = body.len();
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 {status} X\r\nconnection: close\r\ncontent-length: {length}\r\n\r\n"
+                    );
+                    let _ = stream.write_all(&body);
+                });
+            }
+        });
+        (server, origin)
+    }
+
+    /// GEL-1114: pictures an outage left out do not wait out their 30 s once
+    /// the app is connected again, and come a few at a time.
+    #[test]
+    fn pictures_an_outage_left_out_come_back_with_the_connection() {
+        let (server, origin) = flaky();
+        let images = Images::new(Client::new(&origin).expect("client"));
+        let ctx = egui::Context::default();
+        let urls: Vec<_> = (0..20).map(|n| format!("/there/{n}.png")).collect();
+        let draw = |ctx: &egui::Context| -> Vec<ImageState> {
+            urls.iter().map(|url| images.get(ctx, url)).collect()
+        };
+        let failed = |all: &Vec<ImageState>| all.iter().all(|s| matches!(s, ImageState::Failed));
+        run_until(&ctx, 2048, draw, failed);
+        // Reachable again, but not connected yet: the wait goes on.
+        server.away.store(false, Ordering::SeqCst);
+        assert!(failed(&draw(&ctx)));
+
+        images.connected(Some(Instant::now()));
+        run_until(&ctx, 2048, draw, |all| {
+            all.iter().all(|s| matches!(s, ImageState::Ready(_)))
+        });
+        assert_eq!(server.asked.load(Ordering::SeqCst), urls.len());
+        assert!(server.most.load(Ordering::SeqCst) <= AFTER_OUTAGE);
+    }
+
+    /// One more try for each connection, however often the app draws, and
+    /// none for a picture the server said it does not have.
+    #[test]
+    fn a_new_connection_asks_once_and_not_for_a_missing_picture() {
+        let (server, origin) = flaky();
+        let images = Images::new(Client::new(&origin).expect("client"));
+        let ctx = egui::Context::default();
+        let failed = |s: &ImageState| matches!(s, ImageState::Failed);
+        let draw = |ctx: &egui::Context| images.get(ctx, "/gone.png");
+        run_until(&ctx, 2048, draw, failed);
+        // Connected, but this request finds nobody again.
+        images.connected(Some(Instant::now()));
+        assert!(matches!(draw(&ctx), ImageState::Loading));
+        run_until(&ctx, 2048, draw, failed);
+        assert!(failed(&draw(&ctx)));
+
+        server.away.store(false, Ordering::SeqCst);
+        images.connected(Some(Instant::now()));
+        assert!(matches!(draw(&ctx), ImageState::Loading));
+        run_until(&ctx, 2048, draw, failed);
+        // The server answered: 404.
+        images.connected(Some(Instant::now()));
+        assert!(failed(&draw(&ctx)));
+        assert_eq!(server.asked.load(Ordering::SeqCst), 1);
     }
 
     /// A PNG that says it is `width`×`height` and holds no pixels: enough

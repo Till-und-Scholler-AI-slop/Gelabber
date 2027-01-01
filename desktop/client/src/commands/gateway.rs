@@ -80,7 +80,11 @@ impl Client {
                     *self.inner.voice_unseated.lock() = true;
                     self.inner.local.lock().presence.set_connected(false);
                 }
-                self.write(|s| s.gateway = status);
+                let since = (status == GatewayStatus::Open).then(std::time::Instant::now);
+                self.write(|s| {
+                    s.gateway = status;
+                    s.gateway_open_since = since;
+                });
             }
             GatewayEvent::Ready => {
                 // A new socket hears who announces from the server again.

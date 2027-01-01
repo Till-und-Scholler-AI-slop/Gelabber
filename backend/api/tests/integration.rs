@@ -29,6 +29,7 @@ mod chat_workflows;
 mod client_version;
 mod content_warnings;
 mod conversation_calls;
+mod database_away;
 mod device_sign_in;
 mod devices;
 mod directory;

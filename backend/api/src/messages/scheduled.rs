@@ -120,7 +120,7 @@ enum Verdict {
 fn verdict(err: &ApiError) -> Verdict {
     Verdict::Fail(match err {
         ApiError::RateLimited { retry_after } => return Verdict::RetryIn(*retry_after),
-        ApiError::Internal(_) => return Verdict::RetryIn(RETRY_SECS),
+        ApiError::Internal(_) | ApiError::DatabaseAway(_) => return Verdict::RetryIn(RETRY_SECS),
         ApiError::NotFound => Failure::NoAccess,
         ApiError::Forbidden(_)
         | ApiError::TimedOut { .. }
@@ -644,7 +644,7 @@ impl Due {
         match sent.await {
             Ok(_) => Ok(()),
             Err(err) => {
-                if let ApiError::Internal(cause) = &err {
+                if let ApiError::Internal(cause) | ApiError::DatabaseAway(cause) = &err {
                     warn!(scheduled_id = %self.id, %cause, "scheduled message not sent, will retry");
                 }
                 Err(verdict(&err))
