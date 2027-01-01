@@ -318,6 +318,12 @@ impl ChannelMessages {
         self.error = None;
     }
 
+    /// Whether a page after `from` joins the rows [`Self::apart`].
+    pub(crate) fn reaches(&self, from: (Timestamp, Uuid)) -> bool {
+        let start = self.start().is_some_and(|start| start.0 <= from.0);
+        start && self.apart.as_ref().is_some_and(|a| from <= a.end)
+    }
+
     /// The page after `from`, read since events were last missed: rows in
     /// its range that it lacks were deleted meanwhile. The last one joins
     /// the rows with what came live.
@@ -421,6 +427,12 @@ impl ChannelMessages {
         }
         let first = page.messages.first().map(Message::order_key);
         let last = page.messages.last().map(Message::order_key);
+        let held = self.messages.first().map(Message::order_key);
+        if self.loaded && self.joined.is_none() && last.is_some() && last.max(self.heard) < held {
+            // A later answer came first: with this one, nobody would see
+            // the hole between.
+            return;
+        }
         let joined = self.joined.take().or_else(|| self.newest());
         let overlaps = self.loaded && first.is_some() && first <= joined;
         if !overlaps {

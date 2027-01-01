@@ -160,3 +160,51 @@ fn a_newest_page_from_before_missed_events_is_read_again() {
     client.write(|s| s.apply_message(serde_json::from_value(message(91, "")).unwrap()));
     assert_eq!(room.settled(), (82..=91).collect::<Vec<_>>());
 }
+
+/// The list goes to another place while the rows it held are read again:
+/// the answer does not put them among the new ones.
+#[test]
+fn rows_read_again_do_not_join_the_ones_that_took_their_place() {
+    let room = room(|_, _| page(rows(10..=40)));
+    let client = room.client.clone();
+    client.write(|s| s.channel_mut(ROOM).set_apart(read(rows(10..=15)), 90));
+    room.miss_events();
+    room.wait_for("after=");
+    client.write(|s| s.channel_mut(ROOM).set_apart(read(rows(50..=55)), 90));
+    assert_eq!(room.settled(), (50..=55).collect::<Vec<_>>());
+}
+
+/// The newest page was read before the list went to another place, and what
+/// came live in between is in neither: it is read again.
+#[test]
+fn a_newest_page_from_before_the_list_went_away_is_read_again() {
+    let room = room(|_, count| match count {
+        1 => page(rows(55..=60)),
+        _ => page(rows(65..=70)),
+    });
+    let client = room.client.clone();
+    client.write(|s| s.channel_mut(ROOM).set_apart(read(rows(10..=15)), 60));
+    client.load_newest(ROOM);
+    room.wait_for("newest");
+    client.write(|s| s.channel_mut(ROOM).set_apart(read(rows(20..=25)), 70));
+    assert_eq!(room.settled(), (65..=70).collect::<Vec<_>>());
+}
+
+/// The reader reached the newest message while the rows were read again,
+/// and then went to the first unread one: the list stays there.
+#[test]
+fn rows_read_again_do_not_take_the_list_to_the_newest() {
+    let room = room(|side, _| match side {
+        "newest" => page(rows(25..=30)),
+        _ => page(rows(10..=15)),
+    });
+    let client = room.client.clone();
+    client.write(|s| s.channel_mut(ROOM).set_apart(read(rows(10..=15)), 30));
+    room.miss_events();
+    room.wait_for("after=");
+    client.write(|s| s.channel_mut(ROOM).merge_latest(read(rows(25..=30))));
+    room.answer.send(()).unwrap();
+    room.wait_for("newest");
+    client.write(|s| s.channel_mut(ROOM).set_apart(read(rows(10..=15)), 30));
+    assert_eq!(room.settled(), (10..=15).collect::<Vec<_>>());
+}

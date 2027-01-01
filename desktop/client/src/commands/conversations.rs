@@ -275,16 +275,26 @@ impl Client {
     /// The newest page, for the account of `epoch`: nothing once it
     /// signed out, also when that happened before this started.
     async fn load_latest(&self, channel: Uuid, epoch: u64) {
-        let started = self.write_in(epoch, |s| {
-            let h = s.channel_mut(channel);
-            h.loading = true;
-            h.error = None;
-        });
-        if started.is_none() {
-            return;
-        }
-        let query = HistoryQuery::latest(PAGE_SIZE);
-        let result = self.page(channel, &query, epoch, |_| true).await;
+        let newest = |h: &ChannelMessages| h.apart.as_ref().map(|apart| apart.newest);
+        let result = loop {
+            let started = self.write_in(epoch, |s| {
+                let h = s.channel_mut(channel);
+                h.loading = true;
+                h.error = None;
+                newest(h)
+            });
+            let Some(asked) = started else {
+                return;
+            };
+            let query = HistoryQuery::latest(PAGE_SIZE);
+            let result = self.page(channel, &query, epoch, |_| true).await;
+            // Rows went apart meanwhile: what came live before that is not
+            // held any more, and may not be in the page.
+            let apart = self.with_state(|s| s.messages(channel).and_then(newest));
+            if result.is_err() || apart.is_none() || apart == asked {
+                break result;
+            }
+        };
         self.write_in(epoch, |s| {
             let h = s.channel_mut(channel);
             match result {
@@ -334,7 +344,12 @@ impl Client {
     /// while the newest page was on its way: it would take their place.
     pub(super) async fn read_again(&self, channel: Uuid, epoch: u64) -> Result<(), ApiError> {
         let apart = |h: &ChannelMessages| h.apart.is_some();
-        if !self.with_state(|s| s.messages(channel).is_some_and(apart)) {
+        // The reader may go from one to the other meanwhile.
+        loop {
+            let apart_now = self.with_state(|s| s.messages(channel).is_some_and(apart));
+            if apart_now && !self.reread_apart(channel, epoch).await? {
+                return Ok(());
+            }
             let query = HistoryQuery::latest(PAGE_SIZE);
             let page = self.page(channel, &query, epoch, |h| !apart(h)).await?;
             let apart = self.write_in(epoch, |s| {
@@ -349,7 +364,6 @@ impl Client {
                 return self.recheck(channel, epoch).await;
             }
         }
-        self.reread_apart(channel, epoch).await
     }
 
     /// Reads the rows before the newest page again, page by page, when
@@ -374,8 +388,9 @@ impl Client {
         Ok(())
     }
 
-    /// Reads the rows apart from the newest again, page by page.
-    async fn reread_apart(&self, channel: Uuid, epoch: u64) -> Result<(), ApiError> {
+    /// Reads the rows apart from the newest again, page by page. True when
+    /// the reader reached the newest meanwhile.
+    async fn reread_apart(&self, channel: Uuid, epoch: u64) -> Result<bool, ApiError> {
         let range = self.with_state(|s| {
             let h = s.messages(channel)?;
             let (first, last) = (h.messages.first()?, h.messages.last()?);
@@ -385,11 +400,22 @@ impl Client {
             let mut from = (first, Uuid::nil());
             while from < last {
                 let query = HistoryQuery::after(cursor(from), PAGE_SIZE);
-                let page = self.page(channel, &query, epoch, |_| true).await?;
+                let page = self
+                    .page(channel, &query, epoch, |h| h.reaches(from))
+                    .await?;
                 let end = page.messages.last().map(|m| m.order_key());
-                self.write_in(epoch, |s| {
-                    s.channel_mut(channel).take_newer(page, from);
+                let same = self.write_in(epoch, |s| {
+                    let h = s.channel_mut(channel);
+                    let same = h.reaches(from);
+                    if same {
+                        h.take_newer(page, from);
+                    }
+                    same
                 });
+                if same != Some(true) {
+                    // Other rows took their place, just read.
+                    break;
+                }
                 let Some(end) = end else { break };
                 from = end;
             }
@@ -405,12 +431,7 @@ impl Client {
             h.stale = false;
             h.apart.is_none()
         });
-        if joined == Some(true) {
-            // The reader reached the newest meanwhile.
-            self.load_latest(channel, epoch).await;
-            self.recheck(channel, epoch).await?;
-        }
-        Ok(())
+        Ok(joined == Some(true))
     }
 
     /// Shows the conversation around its first unread message instead of at

@@ -3077,3 +3077,15 @@ fn rows_past_a_waiting_message_are_read_again_too() {
         left.map(|n| n as i64).collect::<Vec<_>>()
     );
 }
+
+/// Two newest pages after missed events: when the one read first comes
+/// last, it does not go below the other with a hole between.
+#[test]
+fn a_late_newest_page_hides_no_hole() {
+    let mut c = ChannelMessages::default();
+    c.replace(more(rows(20..=25)));
+    c.missed();
+    c.merge_latest(more(rows(40..=45)));
+    c.merge_latest(more(rows(20..=25)));
+    assert_eq!(orders(&c.messages), (40..=45).collect::<Vec<_>>());
+}
