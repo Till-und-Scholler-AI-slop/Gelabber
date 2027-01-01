@@ -816,6 +816,7 @@ impl Task {
                 }
                 _ = watchdog.tick() => {
                     if last_server.elapsed() >= self.config.dead {
+                        self.http.line_lost();
                         let _ = sink.close().await;
                         return Closed::Dropped;
                     }
@@ -832,6 +833,7 @@ impl Task {
                 _ = tokio::time::sleep_until(due.unwrap_or_else(tokio::time::Instant::now)), if due.is_some() => {
                     if last_server.elapsed() >= self.config.probe {
                         tracing::debug!("gateway socket silent after a network change");
+                        self.http.line_lost();
                         return Closed::Dropped;
                     }
                     // Other frames came: a busy line, or what had arrived
@@ -1912,6 +1914,7 @@ mod tests {
     /// or stays silent; `route` is the network under it.
     struct Asked {
         runtime: tokio::runtime::Runtime,
+        http: Http,
         gateway: Gateway,
         frames: std::sync::mpsc::Receiver<(usize, String)>,
         events: std::sync::mpsc::Receiver<GatewayEvent>,
@@ -1946,9 +1949,10 @@ mod tests {
                 }
             });
             let (seen, events) = std::sync::mpsc::channel();
+            let http = Http::new(&format!("http://{addr}")).unwrap();
             let gateway = Gateway::start(
                 runtime.handle(),
-                Http::new(&format!("http://{addr}")).unwrap(),
+                http.clone(),
                 GatewayConfig {
                     heartbeat: Duration::from_millis(50),
                     probe: Duration::from_millis(300),
@@ -1962,6 +1966,7 @@ mod tests {
             gateway.set_topics(vec![Topic::server(id(1))]);
             Self {
                 runtime,
+                http,
                 gateway,
                 frames,
                 events,
@@ -1994,6 +1999,8 @@ mod tests {
         assert_eq!(nr, 1);
         let (_, first) = asked.frame(|nr, _| nr == 2);
         assert!(first.contains(r#""op":"s""#), "subscribed again: {first}");
+        // Requests leave their connections, which went the same way.
+        assert!(asked.http.times_lost() > 0);
         asked.gateway.stop();
         drop(asked.runtime);
     }
@@ -2008,6 +2015,7 @@ mod tests {
             let (nr, text) = asked.frame(|_, _| true);
             assert_eq!((nr, text.as_str()), (1, r#"{"op":"h"}"#));
         }
+        assert_eq!(asked.http.times_lost(), 0);
         asked.gateway.stop();
         drop(asked.runtime);
         let seen: Vec<_> = asked.events.try_iter().collect();

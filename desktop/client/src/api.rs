@@ -1784,20 +1784,19 @@ impl Http {
     }
 
     pub async fn create_message(&self, channel: Uuid, body: &NewMessage) -> Result<Sent> {
-        self.send(Method::POST, &format!("/channels/{channel}/messages"), body)
-            .await
+        let path = format!("/channels/{channel}/messages");
+        if body.nonce.is_some() {
+            return self.send_once(&path, body).await;
+        }
+        self.send(Method::POST, &path, body).await
     }
 
     /// Posts a copy of the message `of` in `channel` (GEL-151). The same
     /// `nonce` posts it once, however often it is sent.
     pub async fn forward_message(&self, channel: Uuid, of: Uuid, nonce: Uuid) -> Result<Sent> {
         let body = json!({"forward_of": of, "nonce": nonce});
-        self.send(
-            Method::POST,
-            &format!("/channels/{channel}/messages"),
-            &body,
-        )
-        .await
+        self.send_once(&format!("/channels/{channel}/messages"), &body)
+            .await
     }
 
     pub async fn edit_message(&self, id: Uuid, content: &str, files: &FileEdit) -> Result<Sent> {
