@@ -14,7 +14,8 @@ use crate::widgets::{Button, Link};
 
 pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     let now = ui.input(|i| i.time);
-    let checking = app.session.checking();
+    let trying = app.session.trying();
+    let checking = app.session.checking() && !trying;
     let seconds = app.session.retry_in(now).map_or(0, |s| s.ceil() as u64);
     if seconds > 0 {
         ui.ctx()
@@ -25,7 +26,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         layout::heading(ui, app::recovery_no_answer());
         layout::lead(ui, app::recovery_no_answer_lead());
         ui.add_space(space::S3);
-        let status = if checking {
+        let status = if checking || trying {
             app::recovery_checking().to_owned()
         } else if seconds > 0 {
             app::recovery_retry_in(seconds)
