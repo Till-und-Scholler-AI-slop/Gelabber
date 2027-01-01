@@ -126,8 +126,9 @@ the elements by id. `n` is a frame's revision.
 
 ### 4.2 A board of many pages
 
-The web app shows the first page of a read at once, and what came since when
-the board has twice as many elements or after 2 s.
+Both apps show the first page of a read at once. The desktop app shows each
+later page as it comes; the web app shows what came since when the board has
+twice as many elements or after 2 s.
 
 - While more is coming, a small turning ring stands at the top left, from 400 ms
   on, without words; screen readers hear "Der Rest des Whiteboards wird geladen
@@ -138,6 +139,6 @@ the board has twice as many elements or after 2 s.
   plus the newest revision heard of minus `have` are below `limit`.
 - A page that fails is asked for again after 3 s. Only when the first one fails
   the page says that the board did not load.
-- A board that is read from `since=0` again (§4.1, 3) keeps showing what it held
-  until that read is done, without what was removed meanwhile. After a `reset`
-  nothing stays.
+- In the web app, a board that is read from `since=0` again (§4.1, 3) keeps
+  showing what it held until that read is done, without what was removed
+  meanwhile. After a `reset` nothing stays.
