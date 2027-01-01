@@ -65,7 +65,8 @@ pub(crate) struct Probing {
 
 impl Probing {
     pub(crate) const CALL: Self = Self {
-        silence: Duration::from_millis(2500),
+        // A round trip that grows to 5 s at once is silent for 2.5 s.
+        silence: Duration::from_millis(3000),
         look: Duration::from_millis(500),
     };
 }
