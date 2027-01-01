@@ -670,8 +670,12 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
             let _ = state.gateway.publish_notifiers(user.id).await;
         }
     }
-    let wait = place.map(|place| (place, state.ws_offline_wait));
-    state.gateway.leave(conn, wait).await;
+    if person {
+        let wait = place.map(|place| (place, state.ws_offline_wait));
+        state.gateway.leave(conn, wait).await;
+    } else {
+        state.gateway.detach(conn).await;
+    }
     debug!(user_id = %user.id, "ws disconnected");
 }
 

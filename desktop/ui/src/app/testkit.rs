@@ -891,6 +891,24 @@ pub fn launcher_with(
     client: gelabber_client::Client,
     route: &str,
 ) -> Harness<'static, Launcher> {
+    launcher_on(api, client, route, gpu_renderer())
+}
+
+/// [`launcher_with`] that also draws the pictures of calls and videos: the
+/// app finds its graphics device when it starts, where [`gpu_renderer`]
+/// makes one only for the first image.
+pub fn launcher_with_video(api: &FakeApi, route: &str) -> Harness<'static, Launcher> {
+    let client = gelabber_client::Client::new(&api.origin).expect("client");
+    let renderer = egui_kittest::wgpu::WgpuTestRenderer::from_render_state(gpu());
+    launcher_on(api, client, route, renderer)
+}
+
+fn launcher_on(
+    api: &FakeApi,
+    client: gelabber_client::Client,
+    route: &str,
+    renderer: impl egui_kittest::TestRenderer + 'static,
+) -> Harness<'static, Launcher> {
     api.watch();
     let route = route.to_owned();
     Harness::builder()
@@ -902,7 +920,7 @@ pub fn launcher_with(
         // (GEL-425). The waits below step it from here on.
         .with_max_steps(4)
         .with_step_dt(1.0 / 60.0)
-        .renderer(gpu_renderer())
+        .renderer(renderer)
         .build_eframe(move |cc| Launcher::with_app(cc, client.clone(), Some(route.clone())))
 }
 

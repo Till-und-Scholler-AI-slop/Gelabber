@@ -842,6 +842,13 @@ async fn a_bot_hears_its_server_on_the_gateway_and_nothing_else(pool: PgPool) {
     })
     .await;
     assert_eq!(online, None);
+    // Nor does anyone see it go.
+    socket.close(None).await.ok();
+    let gone = ws::within(&mut hers, std::time::Duration::from_millis(300), |f| {
+        f["op"] == "p" && f.to_string().contains(&bot.id)
+    })
+    .await;
+    assert_eq!(gone, None);
 }
 
 /// A bot has no route to the events (GEL-280), so it hears nothing of them,
