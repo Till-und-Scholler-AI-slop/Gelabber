@@ -108,6 +108,7 @@ mod subscribe_snapshots;
 mod themes;
 mod thumbnail_access;
 mod two_factor;
+mod typing_stop;
 mod upgrade;
 mod usernames;
 mod voice_afk;
