@@ -13,6 +13,12 @@ import type { MediaConnection } from "./mediasoupConnection.ts";
 
 const OUTBOUND_CAP = 64;
 export const MEDIA_REQUEST_DEADLINE_MS = 10_000;
+/** How long a connection in doubt may bring nothing at all before its socket is
+ * given up; twice the last answer's round trip where that is more. A line whose
+ * round trip grows to 5 s all at once is silent for 2.5 s. */
+export const MEDIA_PROBE_MS = 3_000;
+/** How often the connection is looked at meanwhile. */
+const PROBE_LOOK_MS = 500;
 
 /** Rebuilds of a seat that never connected in this join: about 16 s. */
 const NEW_SEAT_ATTEMPTS = 7;
@@ -90,6 +96,23 @@ type PendingRequest = {
   reject(error: Error): void;
   timer: ReturnType<typeof setTimeout>;
   deadline: number;
+  askedAt: number;
+};
+
+/** A connection whose path is in doubt. */
+type Probe = {
+  /** The newest question and when it was asked. */
+  id: number;
+  askedAt: number;
+  /** The path came in doubt again: the next look asks once more. */
+  again: boolean;
+  /** How long nothing came, neither on the socket nor as media. */
+  silentMs: number;
+  /** When the connection was looked at last. */
+  lookedAt: number;
+  /** The media bytes received by then; `null` before the first count. */
+  received: number | null;
+  timer: ReturnType<typeof setTimeout>;
 };
 
 /** Each seat/watch owns its correlated socket, SDK connection and generation. */
@@ -104,6 +127,107 @@ export class MediaPeer {
   private unbind: (() => void) | null = null;
   private unbindClose: (() => void) | null = null;
   private transportLive = false;
+  private probing: Probe | null = null;
+  /** How long the newest answer took. */
+  private roundTripMs = 0;
+
+  /**
+   * The network changed, or ICE lost its path: a socket whose network went
+   * away still looks open. One that stays silent is closed, which rebuilds the
+   * seat; `onDead` runs right before. One that answers is left alone, and so
+   * is one on a slow line for as long as sound or a picture arrives.
+   */
+  probe(onDead?: () => void): void {
+    const socket = this.socket;
+    if (!socket || !this.isOpen() || !this.accepted) return;
+    if (this.probing) {
+      this.probing.again = true;
+      return;
+    }
+    const id = this.ask(socket);
+    if (id === null) return;
+    const now = Date.now();
+    const probe: Probe = {
+      id,
+      askedAt: now,
+      again: false,
+      silentMs: 0,
+      lookedAt: now,
+      received: null,
+      timer: setTimeout(() => void look(), PROBE_LOOK_MS),
+    };
+    this.probing = probe;
+    void this.countReceived(probe);
+    const look = async () => {
+      const at = Date.now();
+      // A page that was frozen hears what arrived meanwhile only now.
+      probe.silentMs += Math.min(at - probe.lookedAt, 2 * PROBE_LOOK_MS);
+      probe.lookedAt = at;
+      await this.countReceived(probe);
+      if (this.probing !== probe) return;
+      if (probe.silentMs >= this.probeLimit()) {
+        this.endProbe();
+        onDead?.();
+        socket.close();
+        return;
+      }
+      if (probe.again) {
+        probe.again = false;
+        probe.id = this.ask(socket) ?? probe.id;
+        probe.askedAt = at;
+      }
+      probe.timer = setTimeout(() => void look(), PROBE_LOOK_MS);
+    };
+  }
+
+  private ask(socket: MediaSocket): number | null {
+    if (this.nextId > 0xffffffff) return null;
+    const id = this.nextId++;
+    try {
+      socket.send({ op: "?", id });
+    } catch {
+      return null;
+    }
+    return id;
+  }
+
+  private probeLimit(): number {
+    return Math.min(
+      Math.max(MEDIA_PROBE_MS, 2 * this.roundTripMs),
+      MEDIA_REQUEST_DEADLINE_MS,
+    );
+  }
+
+  /** Media that arrives shows the connection works, however slow its socket. */
+  private async countReceived(probe: Probe): Promise<void> {
+    await this.connection
+      ?.getStats()
+      .then((rows) => {
+        const received = rows.reduce(
+          (sum, row) => sum + (row.bytesReceived ?? 0),
+          0,
+        );
+        if (probe.received !== null && received > probe.received)
+          probe.silentMs = 0;
+        probe.received = received;
+      })
+      .catch(() => undefined);
+  }
+
+  /** Something came on the socket; `id`: the answer to that request. */
+  private heard(id: number | undefined): void {
+    const probe = this.probing;
+    if (!probe) return;
+    probe.silentMs = 0;
+    if (id !== probe.id) return;
+    this.roundTripMs = Date.now() - probe.askedAt;
+    if (!probe.again) this.endProbe();
+  }
+
+  private endProbe(): void {
+    clearTimeout(this.probing?.timer);
+    this.probing = null;
+  }
 
   isOpen(): boolean {
     return this.socket !== null && this.transportLive;
@@ -139,7 +263,14 @@ export class MediaPeer {
         },
         Math.max(0, deadline - Date.now()),
       );
-      this.pending.set(requestId, { resolve, reject, timer, deadline });
+      const askedAt = Date.now();
+      this.pending.set(requestId, {
+        resolve,
+        reject,
+        timer,
+        deadline,
+        askedAt,
+      });
       try {
         this.socket!.send({
           op: method,
@@ -191,6 +322,7 @@ export class MediaPeer {
     this.accepted = false;
     this.unbind = socket.onFrame((frame) => {
       if (this.socket !== socket) return;
+      this.heard("id" in frame ? frame.id : undefined);
       if (
         frame.op === "result" ||
         (frame.op === "err" && frame.id !== undefined)
@@ -199,6 +331,7 @@ export class MediaPeer {
         if (request) {
           clearTimeout(request.timer);
           this.pending.delete(frame.id!);
+          this.roundTripMs = Date.now() - request.askedAt;
           if (Date.now() >= request.deadline)
             request.reject(new MediaError("request_timeout"));
           else if (frame.op === "err") request.reject(new MediaError(frame.e));
@@ -223,6 +356,7 @@ export class MediaPeer {
   }
 
   private cancelPending(): void {
+    this.endProbe();
     for (const request of this.pending.values()) {
       clearTimeout(request.timer);
       request.reject(new MediaError("connection_closed"));

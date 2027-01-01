@@ -43,6 +43,8 @@ export type VoiceGateway = Pick<
   | "onErr"
   | "onReady"
   | "onResync"
+  | "onPathDoubt"
+  | "check"
   | "onAccount"
   | "silent"
   | "reconnect"

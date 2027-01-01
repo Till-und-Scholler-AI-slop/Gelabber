@@ -84,11 +84,15 @@ export type MediaResults = {
   l: Record<string, never>;
 };
 export type MediaMethod = keyof MediaRequests;
-export type MediaClientFrame = {
-  [K in MediaMethod]: K extends "l"
-    ? { op: K; id: number }
-    : MediaRequests[K] & { op: K; id: number };
-}[MediaMethod];
+export type MediaClientFrame =
+  | {
+      [K in MediaMethod]: K extends "l"
+        ? { op: K; id: number }
+        : MediaRequests[K] & { op: K; id: number };
+    }[MediaMethod]
+  /** Unknown to every server, which refuses it by its `id` and does nothing
+   * else: a sign of life (`MediaPeer.probe`). */
+  | { op: "?"; id: number };
 export type ConsumerAnnouncement = {
   op: "consumer";
   consumerId: string;
