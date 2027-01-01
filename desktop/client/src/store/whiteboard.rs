@@ -32,7 +32,13 @@ pub struct Whiteboard {
     open: bool,
     /// The server turned the last opening down, or a read failed.
     failed: bool,
+    /// What came so far shows, and more of it is on its way.
+    partial: bool,
     loaded: bool,
+    /// The whole board was here once.
+    whole: bool,
+    /// The newest revision heard of.
+    newest: u64,
     /// How many elements fit, once read.
     limit: Option<usize>,
     /// Another one after every change of what is shown.
@@ -96,8 +102,14 @@ pub(crate) enum BoardWriteKind {
 }
 
 impl Whiteboard {
+    /// It shows: read, or the first of its pages.
     pub fn loaded(&self) -> bool {
         self.loaded
+    }
+
+    /// More of what shows is still to come.
+    pub fn partial(&self) -> bool {
+        self.partial
     }
 
     pub fn failed(&self) -> bool {
@@ -145,8 +157,20 @@ impl Whiteboard {
             .chain(own)
     }
 
+    /// No new element fits, or while the board is [`Self::partial`], maybe
+    /// none: each element still to come has a revision of its own over `have`.
     pub fn full(&self) -> bool {
-        self.limit.is_some_and(|limit| self.all().count() >= limit)
+        let to_come = match self.whole {
+            true => 0,
+            false => self.newest.saturating_sub(self.have) as usize,
+        };
+        self.limit
+            .is_some_and(|limit| self.all().count() + to_come >= limit)
+    }
+
+    /// A frame said that the board is at revision `n`.
+    pub(crate) fn heard_of(&mut self, n: u64) {
+        self.newest = self.newest.max(n);
     }
 
     pub(crate) fn set_failed(&mut self, failed: bool) {
@@ -189,11 +213,16 @@ impl Whiteboard {
             self.remove(removal.id, removal.revision);
         }
         self.advance(page.revision);
+        self.heard_of(self.have);
+        self.version += 1;
+        self.partial = page.more;
+        self.loaded |= page.more;
         if page.more || std::mem::take(&mut self.read_again) {
             return Some(self.have);
         }
         self.reading = false;
         self.loaded = true;
+        self.whole = true;
         None
     }
 

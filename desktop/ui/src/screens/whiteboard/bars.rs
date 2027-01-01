@@ -96,7 +96,7 @@ pub fn show(
         top = zoom.top();
     }
     page.covered = area.bottom() - top;
-    if page.scene.full && !rights.held {
+    if page.scene.full && !page.scene.partial && !rights.held {
         top = notice(ui, theme, area, top - GAP).top();
     }
     if let Some(tool) = in_hand {
