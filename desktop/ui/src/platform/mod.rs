@@ -11,6 +11,7 @@ pub mod autostart;
 pub mod call_control;
 pub mod contrast;
 pub mod files;
+pub mod graphics;
 pub mod idle;
 pub mod inhibit;
 pub mod instance;
