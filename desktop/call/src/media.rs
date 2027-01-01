@@ -3440,7 +3440,7 @@ impl Session {
             }
             if let Some(inner) = session.inner().filter(|_| session.live()) {
                 tracing::debug!("media connection silent, a new seat");
-                inner.client().http().forget_connections();
+                inner.client().http().line_lost();
                 inner.client().check_gateway();
                 session.schedule_rebuild(seat.generation);
             }

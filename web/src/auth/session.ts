@@ -72,16 +72,54 @@ export const useSessionProblems = create<{
   retryAt: number | null;
 }>(() => ({ bootstrap: null, logout: null, checking: false, retryAt: null }));
 
-/** Waits between automatic session checks: quick at first, then calm. */
-export const SESSION_RETRY_MS = [2_000, 5_000, 15_000, 30_000] as const;
+/** Waits between automatic session checks that a server answered with an
+ * error, or that nobody looks at. */
+const SESSION_RETRY_MS = [2_000, 5_000, 15_000, 30_000] as const;
+/** While no server answers someone who looks at the page: as often as an
+ * open app looks for its gateway, as a restart takes seconds; calmer after
+ * the first minute. */
+const AWAY_RETRY_MS = 2_000;
+const AWAY_RETRIES = 30;
+const AWAY_LONG_RETRY_MS = 5_000;
 
-export function sessionRetryDelay(failures: number): number {
-  return SESSION_RETRY_MS[
-    Math.min(Math.max(failures, 1), SESSION_RETRY_MS.length) - 1
-  ];
+/** Up to this wait the next check is a moment away: the notice says that it
+ * is trying, not each start and end of a check. */
+export const TRYING_MS = 3_000;
+
+/** Failed checks in a row, apart by whether a server answered. */
+let silentChecks = 0;
+let refusedChecks = 0;
+
+/** No answer, or a proxy's that the server behind it gave none. */
+function serverAway(error: unknown): boolean {
+  if (!(error instanceof ApiError) || error.retryAfter !== null) return false;
+  return (
+    error.code === "network" ||
+    error.code === "timeout" ||
+    (error.status >= 502 && error.status <= 504)
+  );
 }
 
-let failedChecks = 0;
+function nextSessionCheck(error: unknown): number {
+  const away = serverAway(error);
+  const failures = away ? (silentChecks += 1) : (refusedChecks += 1);
+  const hidden =
+    typeof document !== "undefined" && document.visibilityState === "hidden";
+  const step =
+    away && !hidden
+      ? failures <= AWAY_RETRIES
+        ? AWAY_RETRY_MS
+        : AWAY_LONG_RETRY_MS
+      : SESSION_RETRY_MS[Math.min(failures, SESSION_RETRY_MS.length) - 1]!;
+  // Spread out, so that waiting apps do not all ask at the same moment, and
+  // never before the server allows it.
+  const asked = error instanceof ApiError ? (error.retryAfter ?? 0) * 1000 : 0;
+  return Math.max(
+    step * (0.8 + Math.random() * 0.4),
+    asked + Math.min(asked, AWAY_LONG_RETRY_MS) * Math.random() * 0.2,
+  );
+}
+
 let retryTimer: ReturnType<typeof setTimeout> | undefined;
 let watchingConnection = false;
 
@@ -109,19 +147,18 @@ function watchConnection(watch: boolean): void {
 function stopSessionRetry(): void {
   clearTimeout(retryTimer);
   retryTimer = undefined;
-  failedChecks = 0;
+  silentChecks = 0;
+  refusedChecks = 0;
   watchConnection(false);
   useSessionProblems.setState({ retryAt: null });
 }
 
 /**
- * After a failed check, tries again by itself: on a timer that backs off
- * to 30 s, and at once when the browser is back online or the app is
- * looked at again. A down server sees at most one request per 30 s.
+ * After a failed check, tries again by itself: on a timer, and at once when
+ * the browser is back online or the app is looked at again.
  */
-function scheduleSessionRetry(): void {
-  failedChecks += 1;
-  const delay = sessionRetryDelay(failedChecks);
+function scheduleSessionRetry(error: unknown): void {
+  const delay = nextSessionCheck(error);
   clearTimeout(retryTimer);
   retryTimer = setTimeout(() => void retrySession(), delay);
   watchConnection(true);
@@ -297,14 +334,14 @@ export function ensureSession(): Promise<void> {
       if (useSession.getState().status === "unknown" && canFallback())
         applySession(null);
     })
-    .catch(() => {
+    .catch((error: unknown) => {
       if (canFallback()) {
         // Keep the identity unresolved: no authenticated content and no false
         // logout redirect while the API or network is unavailable.
         useSessionProblems.setState({
           bootstrap: translate(auth, "session.checkFailed"),
         });
-        scheduleSessionRetry();
+        scheduleSessionRetry(error);
       }
     })
     .finally(() => {

@@ -39,7 +39,6 @@ import {
   resetSessionForTests,
   retrySession,
   sessionEndReason,
-  sessionRetryDelay,
   setPassword,
   signInForDesktop,
   signInMethods,
@@ -202,27 +201,70 @@ describe("session store", () => {
     expect(useSession.getState().status).toBe("authenticated");
   });
 
-  it("retries by itself, backing off to 30 s", async () => {
-    expect([1, 2, 3, 4, 5, 9].map(sessionRetryDelay)).toEqual([
-      2_000, 5_000, 15_000, 30_000, 30_000, 30_000,
-    ]);
+  /** The waits between session checks that all end in `answer`. */
+  async function waits(answer: () => Promise<Response>, checks: number) {
     vi.useFakeTimers();
     try {
-      const fetch = vi.fn(() => Promise.reject(new TypeError("offline")));
-      vi.stubGlobal("fetch", fetch);
+      const at: number[] = [];
+      const ask = vi.fn(() => {
+        at.push(Date.now());
+        return answer();
+      });
+      vi.stubGlobal("fetch", ask);
       await ensureSession();
-      expect(fetch).toHaveBeenCalledTimes(1);
-      await vi.advanceTimersByTimeAsync(1_999);
-      expect(fetch).toHaveBeenCalledTimes(1);
-      await vi.advanceTimersByTimeAsync(1);
-      expect(fetch).toHaveBeenCalledTimes(2);
-      await vi.advanceTimersByTimeAsync(5_000);
-      expect(fetch).toHaveBeenCalledTimes(3);
-      await vi.advanceTimersByTimeAsync(14_999);
-      expect(fetch).toHaveBeenCalledTimes(3);
+      while (at.length <= checks) await vi.advanceTimersToNextTimerAsync();
+      return at.slice(1).map((time, i) => (time - at[i]!) / 1000);
     } finally {
       vi.useRealTimers();
     }
+  }
+  const within = (wait: number, step: number) => {
+    expect(wait).toBeGreaterThanOrEqual(step * 0.8 - 0.001);
+    expect(wait).toBeLessThanOrEqual(step * 1.2 + 0.001);
+  };
+
+  // GEL-1102: whoever opens the app during a restart is in within moments.
+  it.each([
+    ["nobody answers", () => Promise.reject(new TypeError("offline"))],
+    [
+      "a proxy answers",
+      () => Promise.resolve(new Response("", { status: 502 })),
+    ],
+  ])(
+    "looks for an absent server every 2 s, then every 5 s: %s",
+    async (_, answer) => {
+      const seen = await waits(answer, 40);
+      seen.slice(0, 30).forEach((wait) => within(wait, 2));
+      seen.slice(30).forEach((wait) => within(wait, 5));
+      // Apps that wait together do not ask together.
+      expect(new Set(seen).size).toBeGreaterThan(1);
+    },
+  );
+
+  it("asks a server that answers with an error less and less often", async () => {
+    const seen = await waits(
+      () => Promise.resolve(json(500, { error: "internal" })),
+      5,
+    );
+    [2, 5, 15, 30, 30].forEach((step, i) => within(seen[i]!, step));
+  });
+
+  it("does not ask again before a limit has passed", async () => {
+    const limited = { error: "rate_limited", retry_after: 47 };
+    const seen = await waits(() => Promise.resolve(json(429, limited)), 3);
+    for (const wait of seen) {
+      expect(wait).toBeGreaterThanOrEqual(47);
+      expect(wait).toBeLessThanOrEqual(48);
+    }
+  });
+
+  it("lets a page nobody looks at wait longer", async () => {
+    vi.stubGlobal(
+      "document",
+      Object.assign(new EventTarget(), { visibilityState: "hidden" }),
+    );
+    const seen = await waits(() => Promise.reject(new TypeError("offline")), 5);
+    [2, 5, 15, 30, 30].forEach((step, i) => within(seen[i]!, step));
   });
 
   it("retries at once when the browser is back online", async () => {

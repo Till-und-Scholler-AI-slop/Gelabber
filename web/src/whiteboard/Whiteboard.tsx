@@ -44,6 +44,7 @@ export function Whiteboard({
   const [board] = useState(() => new Board(server.id, me));
   useEffect(() => board.open(), [board]);
   const status = useStore(board.view, (view) => view.status);
+  const partial = useStore(board.view, (view) => view.partial);
   const manages = can(server, "manage_server");
   const readOnly = useReadOnly(server);
   const clear = async () => {
@@ -55,7 +56,10 @@ export function Whiteboard({
     if (confirmed) await board.clear();
   };
   const more = manages ? (
-    <BoardMenu ready={status === "ready"} onClear={() => void clear()} />
+    <BoardMenu
+      ready={status === "ready" && !partial}
+      onClear={() => void clear()}
+    />
   ) : null;
   const body =
     status === "failed" ? (

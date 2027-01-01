@@ -427,6 +427,44 @@ async fn moderators_hear_the_count_and_the_reporter_hears_it_was_handled(pool: P
     assert_ne!(res.body["id"], flag_id.as_str());
 }
 
+/// Telling the moderators the new count asks what they see once per channel,
+/// however many flags are open in it.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn the_count_does_not_cost_more_with_every_open_flag(pool: PgPool) {
+    // The same answers as migration 0073 gives, and how often it was asked.
+    sqlx::raw_sql(
+        "CREATE SEQUENCE asked; \
+         CREATE OR REPLACE FUNCTION flag_visible_to(p_channel UUID, p_server UUID, p_user UUID) \
+         RETURNS BOOLEAN LANGUAGE sql VOLATILE AS $$ \
+           SELECT nextval('asked') > 0 AND COALESCE(channel_visible_to(p_channel, p_user), \
+             EXISTS (SELECT 1 FROM servers WHERE id = p_server AND owner_id = p_user)) $$",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let state = common::ws_state(pool);
+    let mut w = world(&state).await;
+    let mut costs = Vec::new();
+    for text in ["eins", "zwei", "drei", "vier"] {
+        let message = post(&mut w.ali, &w.text, text).await;
+        let asked = "SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM asked";
+        let before: i64 = sqlx::query_scalar(asked)
+            .fetch_one(&w.tom.db)
+            .await
+            .unwrap();
+        let id = message["id"].as_str().unwrap();
+        let res = flag(&mut w.ben, id, json!({ "reason": "spam" })).await;
+        assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+        let after: i64 = sqlx::query_scalar(asked)
+            .fetch_one(&w.tom.db)
+            .await
+            .unwrap();
+        costs.push(after - before);
+    }
+    assert!(costs[0] > 0);
+    assert_eq!(costs, vec![costs[0]; 4]);
+}
+
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn moderators_see_only_the_flags_of_channels_they_see(pool: PgPool) {
     let state = common::ws_state(pool);

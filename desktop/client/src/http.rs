@@ -440,15 +440,23 @@ pub struct Start {
     pub length: u64,
 }
 
+/// The HTTP clients, each with the connections it keeps open.
 #[derive(Clone)]
-pub struct Http {
-    base: url::Url,
+struct Lines {
     /// Asks for compressed answers; a file goes through [`Http::file`].
-    client: Arc<RwLock<reqwest::Client>>,
+    client: reqwest::Client,
     /// Without cookies: presigned uploads go to another origin (MinIO).
     plain: reqwest::Client,
     /// Downloads from other origins: no cookies, no redirects.
     foreign: reqwest::Client,
+}
+
+#[derive(Clone)]
+pub struct Http {
+    base: url::Url,
+    lines: Arc<RwLock<Lines>>,
+    /// Counts the [`Http::line_lost`] calls.
+    lost: Arc<tokio::sync::watch::Sender<u64>>,
     jar: Arc<reqwest::cookie::Jar>,
     csrf: Arc<RwLock<Option<String>>>,
     /// Server clock minus local clock in ms, from each `Date` header.
@@ -515,14 +523,27 @@ impl reqwest::cookie::CookieStore for Cookies {
     }
 }
 
-impl Http {
-    pub fn new(server: &str) -> Result<Self, ApiError> {
-        let base =
-            url::Url::parse(server).map_err(|e| ApiError::network(NetworkFault::Unreachable, e))?;
-        let jar = Arc::new(reqwest::cookie::Jar::default());
-        let signing_out = Arc::new(AtomicUsize::new(0));
+impl Lines {
+    fn open(
+        jar: &Arc<reqwest::cookie::Jar>,
+        signing_out: &Arc<AtomicUsize>,
+    ) -> Result<Self, ApiError> {
+        let mut headers = header::HeaderMap::new();
+        headers.insert(
+            header::ACCEPT,
+            header::HeaderValue::from_static("application/json"),
+        );
         let user_agent = USER_AGENT;
-        let client = Self::client(&jar, &signing_out)
+        let client = reqwest::Client::builder()
+            .cookie_provider(Arc::new(Cookies {
+                jar: jar.clone(),
+                signing_out: signing_out.clone(),
+            }))
+            .default_headers(headers)
+            .user_agent(user_agent)
+            .timeout(REQUEST_TIMEOUT)
+            .gzip(true)
+            .build()
             .map_err(|e| ApiError::network(NetworkFault::Unreachable, e))?;
         let plain = reqwest::Client::builder()
             .user_agent(user_agent)
@@ -538,10 +559,24 @@ impl Http {
             .build()
             .map_err(|e| ApiError::network(NetworkFault::Unreachable, e))?;
         Ok(Self {
-            base,
-            client: Arc::new(RwLock::new(client)),
+            client,
             plain,
             foreign,
+        })
+    }
+}
+
+impl Http {
+    pub fn new(server: &str) -> Result<Self, ApiError> {
+        let base =
+            url::Url::parse(server).map_err(|e| ApiError::network(NetworkFault::Unreachable, e))?;
+        let jar = Arc::new(reqwest::cookie::Jar::default());
+        let signing_out = Arc::new(AtomicUsize::new(0));
+        let lines = Lines::open(&jar, &signing_out)?;
+        Ok(Self {
+            base,
+            lines: Arc::new(RwLock::new(lines)),
+            lost: Arc::default(),
             jar,
             csrf: Arc::new(RwLock::new(None)),
             clock_offset: Arc::new(AtomicI64::new(0)),
@@ -551,38 +586,6 @@ impl Http {
             held: Arc::new(RwLock::new(None)),
             signing_out,
         })
-    }
-
-    fn client(
-        jar: &Arc<reqwest::cookie::Jar>,
-        signing_out: &Arc<AtomicUsize>,
-    ) -> reqwest::Result<reqwest::Client> {
-        let mut headers = header::HeaderMap::new();
-        headers.insert(
-            header::ACCEPT,
-            header::HeaderValue::from_static("application/json"),
-        );
-        reqwest::Client::builder()
-            .cookie_provider(Arc::new(Cookies {
-                jar: jar.clone(),
-                signing_out: signing_out.clone(),
-            }))
-            .default_headers(headers)
-            .user_agent(USER_AGENT)
-            .timeout(REQUEST_TIMEOUT)
-            .gzip(true)
-            .build()
-    }
-
-    /// The network took a connection to the server away without a word. The
-    /// ones kept for the next request went with it, and a request on one
-    /// waits out its whole time: the next ones open their own (GEL-1108).
-    /// Requests under way go on.
-    pub fn forget_connections(&self) {
-        match Self::client(&self.jar, &self.signing_out) {
-            Ok(client) => *self.client.write() = client,
-            Err(error) => tracing::warn!(%error, "no new HTTP client"),
-        }
     }
 
     pub fn base(&self) -> &url::Url {
@@ -598,7 +601,51 @@ impl Http {
     }
 
     pub fn reqwest(&self) -> reqwest::Client {
-        self.client.read().clone()
+        self.lines.read().client.clone()
+    }
+
+    /// The gateway's socket, or a call's, fell silent: the connections kept open for
+    /// requests went the same way, and one of them would swallow a request
+    /// for the whole of [`REQUEST_TIMEOUT`] (GEL-1104). New requests open new
+    /// ones. What is under way keeps its own: it goes on if that one lives,
+    /// and [`Self::head`] asks again for what had no answer yet.
+    pub fn line_lost(&self) {
+        match Lines::open(&self.jar, &self.signing_out) {
+            Ok(lines) => *self.lines.write() = lines,
+            Err(e) => return tracing::warn!("new connections: {e}"),
+        }
+        self.lost.send_modify(|n| *n += 1);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn times_lost(&self) -> u64 {
+        *self.lost.borrow()
+    }
+
+    /// Sends `request` and waits for the answer's head. When the line is
+    /// lost meanwhile, a `repeatable` one goes out once more, on a new
+    /// connection; never a third time, however often the network changes.
+    async fn head(
+        &self,
+        of: fn(&Lines) -> &reqwest::Client,
+        request: reqwest::RequestBuilder,
+        repeatable: bool,
+    ) -> Result<reqwest::Response, ApiError> {
+        let mut lost = self.lost.subscribe();
+        let request = request.build().map_err(ApiError::from_reqwest)?;
+        let again = repeatable.then(|| request.try_clone()).flatten();
+        let client = of(&self.lines.read()).clone();
+        let first = client.execute(request);
+        let Some(again) = again else {
+            return first.await.map_err(ApiError::from_reqwest);
+        };
+        tokio::select! {
+            biased;
+            answer = first => return answer.map_err(ApiError::from_reqwest),
+            _ = lost.changed() => {}
+        }
+        let client = of(&self.lines.read()).clone();
+        client.execute(again).await.map_err(ApiError::from_reqwest)
     }
 
     /// The gateway URL: `ws(s)://<host>/ws` on the same origin.
@@ -801,7 +848,7 @@ impl Http {
                 req = req.header(header::COOKIE, cookies.as_str());
             }
             match &body {
-                Some(Body::Json(json)) => {
+                Some(Body::Json(json) | Body::Once(json)) => {
                     req = req
                         .header(header::CONTENT_TYPE, "application/json")
                         .body(json.clone());
@@ -813,7 +860,8 @@ impl Http {
                 }
                 None => {}
             }
-            let res = req.send().await.map_err(ApiError::from_reqwest)?;
+            let repeatable = !write || matches!(body, Some(Body::Once(_)));
+            let res = self.head(|l| &l.client, req, repeatable).await?;
             self.track_clock(&res);
             let status = res.status();
             let wait = retry_after_header(res.headers());
@@ -879,6 +927,20 @@ impl Http {
         self.request(method, path, Some(body)).await
     }
 
+    /// [`Self::send`] of a POST whose body carries a nonce by which the
+    /// server takes it once, however often it arrives.
+    pub async fn send_once<B: Serialize, T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> Result<T, ApiError> {
+        let json = serde_json::to_vec(body).map_err(|e| ApiError::Decode(e.to_string()))?;
+        let bytes = self
+            .execute(Method::POST, path, Some(Body::Once(json)))
+            .await?;
+        decode(path, &bytes)
+    }
+
     /// A write without a body (leave, join, logout, deletes, …).
     pub async fn send_empty<T: DeserializeOwned>(
         &self,
@@ -936,10 +998,11 @@ impl Http {
         mut progress: impl FnMut(usize) + Send + 'static,
     ) -> Result<(), ApiError> {
         let same_origin = upload_url.starts_with('/');
+        let lines = self.lines.read().clone();
         let client = if same_origin {
-            self.reqwest()
+            lines.client
         } else {
-            self.plain.clone()
+            lines.plain
         };
         let target = if same_origin {
             self.url(upload_url)
@@ -984,12 +1047,8 @@ impl Http {
 
     /// GET /auth/session; keeps its CSRF token for later writes.
     pub async fn session(&self) -> Result<serde_json::Value, ApiError> {
-        let res = self
-            .reqwest()
-            .get(self.url("/api/auth/session"))
-            .send()
-            .await
-            .map_err(ApiError::from_reqwest)?;
+        let request = self.reqwest().get(self.url("/api/auth/session"));
+        let res = self.head(|l| &l.client, request, true).await?;
         self.track_clock(&res);
         let status = res.status();
         let bytes = read_answer(res).await?;
@@ -1133,18 +1192,17 @@ impl Http {
             self.url(path_or_url)
         };
         let same_origin = url::Url::parse(&url).is_ok_and(|u| u.origin() == self.base.origin());
-        let request = if same_origin {
-            self.file(url)
+        let (request, of): (_, fn(&Lines) -> &reqwest::Client) = if same_origin {
+            (self.file(url), |l| &l.client)
         } else {
-            self.foreign.get(url)
+            (self.lines.read().foreign.get(url), |l| &l.foreign)
         };
         // Attachments can be large (up to 1 GiB, GEL-614): as in
         // `download_to`, the whole may take long, a pause may not.
-        let request = request.timeout(DOWNLOAD_TOTAL).send();
+        let request = self.head(of, request.timeout(DOWNLOAD_TOTAL), true);
         let mut res = tokio::time::timeout(DOWNLOAD_IDLE, request)
             .await
-            .map_err(ApiError::timeout)?
-            .map_err(ApiError::from_reqwest)?;
+            .map_err(ApiError::timeout)??;
         let status = res.status();
         let max = kind.max_bytes();
         let too_large = || ApiError::Decode(texts::error_too_large(max));
@@ -1179,10 +1237,9 @@ impl Http {
         if let Some(cookies) = &cookies {
             req = req.header(header::COOKIE, cookies.as_str());
         }
-        let mut res = tokio::time::timeout(DOWNLOAD_IDLE, req.send())
+        let mut res = tokio::time::timeout(DOWNLOAD_IDLE, self.head(|l| &l.client, req, true))
             .await
-            .map_err(ApiError::timeout)?
-            .map_err(ApiError::from_reqwest)?;
+            .map_err(ApiError::timeout)??;
         let status = res.status();
         // "bytes 0-1023/4096" of a part, else the length of the whole.
         let whole = match status {
@@ -1239,7 +1296,7 @@ impl Http {
         if let Some(cookies) = &cookies {
             req = req.header(header::COOKIE, cookies.as_str());
         }
-        let mut res = req.send().await.map_err(ApiError::from_reqwest)?;
+        let mut res = self.head(|l| &l.client, req, true).await?;
         self.track_clock(&res);
         let status = res.status();
         if !status.is_success() {
@@ -1415,7 +1472,12 @@ pub(crate) async fn read_answer(mut res: reqwest::Response) -> Result<Vec<u8>, A
 
 enum Body {
     Json(Vec<u8>),
-    Raw { content_type: String, data: Vec<u8> },
+    /// JSON with a nonce: see [`Http::send_once`].
+    Once(Vec<u8>),
+    Raw {
+        content_type: String,
+        data: Vec<u8>,
+    },
 }
 
 fn decode<T: DeserializeOwned>(path: &str, bytes: &[u8]) -> Result<T, ApiError> {
@@ -1577,6 +1639,9 @@ pub fn query(pairs: &[(&str, Option<String>)]) -> String {
         String::new()
     }
 }
+
+#[cfg(test)]
+mod tests_line;
 
 #[cfg(test)]
 pub(crate) mod tests {
@@ -2566,41 +2631,5 @@ pub(crate) mod tests {
         assert_eq!(error.code(), "timeout");
         let answer = upload(Duration::from_secs(5)).unwrap();
         assert_eq!(answer["image"], "00000000-0000-0000-0000-000000000005");
-    }
-
-    /// A connection kept from before the network changed swallows a request;
-    /// once forgotten, the next request opens its own and is answered.
-    #[test]
-    fn a_request_after_a_dead_network_opens_its_own_connection() {
-        use std::io::{Read, Write};
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
-        std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                let mut stream = stream.unwrap();
-                std::thread::spawn(move || {
-                    let mut buffer = [0; 4096];
-                    // Answers one request, and then reads in silence.
-                    let _ = stream.read(&mut buffer);
-                    let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}");
-                    while stream.read(&mut buffer).is_ok_and(|n| n > 0) {}
-                });
-            }
-        });
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        let http = Http::new(&base).unwrap();
-        let ask = || {
-            let request = http.reqwest().get(http.url("/api/health"));
-            runtime.block_on(async {
-                tokio::time::timeout(Duration::from_millis(500), async {
-                    request.send().await.unwrap().bytes().await.unwrap()
-                })
-                .await
-            })
-        };
-        assert!(ask().is_ok());
-        assert!(ask().is_err(), "goes out on the connection kept");
-        http.forget_connections();
-        assert!(ask().is_ok());
     }
 }

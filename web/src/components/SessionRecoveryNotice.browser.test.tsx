@@ -59,6 +59,34 @@ describe("the card while the server does not answer", () => {
       .toHaveAttribute("href", STATUS);
   });
 
+  // GEL-1102: a check every 2 s must not read as news every 2 s.
+  it("says that it is trying once, over checks that follow closely", async () => {
+    const wait = (ms: number | null) =>
+      useSessionProblems.setState({
+        checking: ms === null,
+        retryAt: ms === null ? null : Date.now() + ms,
+      });
+    wait(2_000);
+    await show();
+    const status = page.getByRole("status");
+    const button = page.getByRole("button", { name: "Jetzt erneut versuchen" });
+    await expect.element(status).toHaveTextContent("Wird geprüft …");
+    const changes: string[] = [];
+    const card = document.querySelector(".lr-auth-card")!;
+    const seen = new MutationObserver(() => changes.push(card.textContent));
+    seen.observe(card, { subtree: true, childList: true, characterData: true });
+    for (const ms of [null, 2_300, null, 1_700, null]) {
+      wait(ms);
+      await expect.element(button).toBeEnabled();
+    }
+    seen.disconnect();
+    expect(changes).toEqual([]);
+    wait(15_000);
+    await expect
+      .element(status)
+      .toHaveTextContent("Neuer Versuch in 15 Sekunden");
+  });
+
   it("has no such link without a status address", async () => {
     await show();
     await expect.element(heading()).toBeVisible();

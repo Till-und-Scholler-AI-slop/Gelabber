@@ -25,13 +25,17 @@ import {
   hasHole,
   type BoardCopy,
 } from "./copy.ts";
-import { parseNews, type Shape } from "./elements.ts";
+import { parseNews, type BoardElement, type Shape } from "./elements.ts";
 import type { Point } from "./geometry.ts";
 import { undo, withStep, type Kept, type Step, type Write } from "./undo.ts";
 
 /** How long a missing change may still come by itself. */
 const HOLE_MS = 300;
 const READ_AGAIN_MS = 3_000;
+/** A board that is still coming is drawn again once twice as much is there, or
+ * after this long: on a fast line its pages come faster than a slow device
+ * draws them. */
+const PART_EVERY_MS = 2_000;
 const CURSOR_EVERY_MS = 120;
 /** How long a cursor shows without a new frame. */
 const CURSOR_LIFE_MS = 30_000;
@@ -41,9 +45,11 @@ export type Drawn = Kept & { author_id: string };
 
 export type BoardView = {
   status: "loading" | "ready" | "failed";
+  /** More of the board is on its way; what came shows already. */
+  partial: boolean;
   /** By `z`: a later one covers an earlier one. */
   elements: readonly Drawn[];
-  /** No new element fits. */
+  /** No new element fits, or while the board is `partial`, maybe none. */
   full: boolean;
   canUndo: boolean;
 };
@@ -51,6 +57,7 @@ export type BoardView = {
 export class Board {
   readonly view: StoreApi<BoardView> = createStore(() => ({
     status: "loading",
+    partial: false,
     elements: [],
     full: false,
     canUndo: false,
@@ -62,6 +69,15 @@ export class Board {
 
   private copy: BoardCopy = EMPTY;
   private limit = Infinity;
+  /** The newest revision heard of. */
+  private newest = 0;
+  /** The whole board was here once. */
+  private whole = false;
+  /** When a part was last shown, and how many elements it had. */
+  private part = { at: 0, size: 0 };
+  private partLater: ReturnType<typeof setTimeout> | undefined;
+  /** What a read from the start still has to bring again. */
+  private before: Map<string, BoardElement> | null = null;
   /** The own changes on their way. */
   private wanted = new Map<string, Write>();
   private writing = new Set<string>();
@@ -109,6 +125,7 @@ export class Board {
       this.reading = false;
       this.stopHole();
       clearTimeout(this.retry);
+      clearTimeout(this.partLater);
       clearTimeout(this.pointed);
       this.pointed = undefined;
       for (const timer of this.expiry.values()) clearTimeout(timer);
@@ -130,10 +147,12 @@ export class Board {
   private onNews(frame: WhiteboardFrame): void {
     const news = parseNews(frame);
     if (!news) return;
+    this.newest = Math.max(this.newest, news.n);
     if ("on" in news) return void this.read();
     this.copy = applyChange(this.copy, news);
     if ("reset" in news) {
       this.steps = [];
+      this.before = null;
       void this.read();
     }
     this.publish();
@@ -179,44 +198,80 @@ export class Board {
           const page = await readBoard(this.serverId, since, signal);
           if (signal.aborted) return;
           this.limit = page.limit;
+          this.newest = Math.max(this.newest, page.revision);
+          const was = this.copy;
           ({ copy: this.copy, next: since } = applyPage(
             this.copy,
             asked,
             page,
           ));
+          if (since === 0 && asked.resets === was.resets)
+            this.before = new Map([...(this.before ?? []), ...was.elements]);
+          if (since) this.showPart();
         }
       } while (this.readAgain);
       this.reading = false;
-      this.view.setState({ status: "ready" });
-      this.publish();
+      clearTimeout(this.partLater);
+      this.before = null;
+      this.whole = true;
+      this.publish({ status: "ready", partial: false });
       this.watchHole();
     } catch (error) {
       if (signal.aborted) return;
       this.reading = false;
-      if (this.view.getState().status === "ready")
+      if (this.view.getState().status === "ready") {
         this.retry = setTimeout(() => void this.read(), READ_AGAIN_MS);
-      else {
+      } else {
         console.warn("[gelabber] the whiteboard did not load", error);
         this.view.setState({ status: "failed" });
       }
     }
   }
 
-  private publish(): void {
+  /** Shows the pages that came, before the last one is here. */
+  private showPart(): void {
+    const { status } = this.view.getState();
+    if (status === "failed") return;
+    const { size } = this.held();
+    const wait = this.part.at + PART_EVERY_MS - performance.now();
+    if (status === "ready" && size < 2 * this.part.size && wait > 0) {
+      this.view.setState({ partial: true });
+      clearTimeout(this.partLater);
+      this.partLater = setTimeout(() => this.showPart(), wait);
+      return;
+    }
+    this.part = { at: performance.now(), size };
+    this.publish({ status: "ready", partial: true });
+  }
+
+  /** The elements known of, the own changes aside. */
+  private held(): ReadonlyMap<string, BoardElement> {
+    if (!this.before) return this.copy.elements;
+    const held = new Map([...this.before, ...this.copy.elements]);
+    for (const id of this.copy.removed.keys())
+      if (!this.copy.elements.has(id)) held.delete(id);
+    return held;
+  }
+
+  private publish(part: Partial<BoardView> = {}): void {
+    const held = this.held();
     const elements: Drawn[] = [];
-    let size = this.copy.elements.size;
-    for (const { id, author_id, z, shape } of this.copy.elements.values()) {
+    let size = held.size;
+    for (const { id, author_id, z, shape } of held.values()) {
       const wanted = this.wanted.get(id);
       if (wanted?.shape === null) size -= 1;
       const shown = wanted ? wanted.shape : shape;
       if (shown) elements.push({ id, author_id, z, shape: shown });
     }
     for (const wanted of this.wanted.values())
-      if (wanted.shape && !this.copy.elements.has(wanted.id)) {
+      if (wanted.shape && !held.has(wanted.id)) {
         size += 1;
         elements.push({ ...wanted, author_id: this.userId });
       }
+    // Every element still to come has a revision of its own over `have`.
+    if (!this.whole) size += Math.max(0, this.newest - this.copy.have);
     this.view.setState({
+      ...part,
       elements: elements.sort((a, b) => a.z - b.z),
       full: size >= this.limit,
       canUndo: this.steps.length > 0,
@@ -243,7 +298,7 @@ export class Board {
         if (!wanted || wanted === sent) break;
         sent = wanted;
         if (wanted.shape) {
-          const method = this.copy.elements.has(id) ? "PATCH" : "PUT";
+          const method = this.held().has(id) ? "PATCH" : "PUT";
           const element = await writeElement(
             this.serverId,
             id,
@@ -253,6 +308,7 @@ export class Board {
           this.copy = applyAnswer(this.copy, element);
         } else {
           await removeElement(this.serverId, id);
+          this.before?.delete(id);
           this.copy = applyRemoval(this.copy, id);
         }
       }
@@ -275,7 +331,11 @@ export class Board {
 
   /** Puts new elements on top, as one step; answers their ids. */
   add(shapes: readonly Shape[]): string[] {
-    const top = this.view.getState().elements.at(-1)?.z ?? 0;
+    // Over what is still to come as well.
+    const top = Math.max(
+      this.newest,
+      this.view.getState().elements.at(-1)?.z ?? 0,
+    );
     const ids = shapes.map((shape, index) => {
       const id = randomUuid();
       this.want({ id, shape, z: top + 1 + index });

@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use egui::{
-    CursorIcon, Event, Id, Key, Modifiers, PointerButton, Pos2, Rect, Response, Role, Sense, Ui,
-    UiBuilder, Vec2, pos2, vec2,
+    CursorIcon, Event, Id, Key, Modifiers, PointerButton, Pos2, Rect, Response, Role, Sense,
+    Stroke, Ui, UiBuilder, Vec2, pos2, vec2,
 };
 use gelabber_client::{BOARD_POINTS_MAX, BoardElement, BoardShape, Client};
 use gelabber_i18n::whiteboard as texts;
@@ -15,6 +15,7 @@ use super::shapes::{self, NOTE_FONT, NOTE_TEXT, NOTE_WIDTH};
 use super::view::View;
 use super::{Focus, Page, Rights, Shift, Tool, bars, cursors, moved, notes, on_board};
 use crate::app::AppCtx;
+use crate::screens::chat::row::paint_spinner;
 use crate::screens::shell::overlays;
 use crate::screens::voice::page::dialog_over;
 use crate::theme::Theme;
@@ -25,6 +26,8 @@ const POINT_GAP: f32 = 2.0;
 const ERASER_REACH: f32 = 8.0;
 const DRAG_START: f32 = 4.0;
 const DOUBLE_TAP: f64 = 0.5;
+/// Seconds until a board that is still coming says so.
+const MORE_AFTER: f64 = 0.4;
 
 /// What the pressed pointer does.
 pub struct Gesture {
@@ -71,6 +74,13 @@ pub fn show(
     let ui = &mut ui.new_child(UiBuilder::new().max_rect(area));
     ui.set_clip_rect(area.intersect(ui.clip_rect()));
     page.follow(ui, client);
+    let pressed = ui.input(|i| i.pointer.any_pressed()) && ui.rect_contains_pointer(area);
+    if pressed || page.fitted.is_none() || page.writing.is_some() || page.at_note.is_some() {
+        page.follows = None;
+    }
+    if page.follows.is_some() && page.follows != page.scene.version() {
+        page.show_all(area);
+    }
     if page.view.is_some()
         && page
             .fitted
@@ -119,11 +129,35 @@ pub fn show(
     }
     notes::stops(ui, client, theme, area, rights, page);
     notes::field(ui, client, theme, area, page);
+    still_coming(ui, theme, area, page);
     bars::show(ui, client, theme, area, rights, page);
     if page.view.is_none() {
         page.show_all(area);
         ui.ctx().request_repaint();
     }
+}
+
+/// A small turning ring while more of the board is on its way. A fast one is
+/// whole before it shows.
+fn still_coming(ui: &Ui, theme: &Theme, area: Rect, page: &mut Page) {
+    if !page.scene.partial {
+        page.partial_since = None;
+        return;
+    }
+    let now = ui.input(|i| i.time);
+    let wait = *page.partial_since.get_or_insert(now) + MORE_AFTER - now;
+    if wait > 0.0 {
+        let wait = std::time::Duration::from_secs_f64(wait);
+        return ui.ctx().request_repaint_after(wait);
+    }
+    let rect = Rect::from_min_size(area.min + Vec2::splat(12.0), Vec2::splat(28.0));
+    let border = Stroke::new(1.0, theme.c.border);
+    let painter = ui.painter();
+    painter.circle(rect.center(), 14.0, theme.c.elevated, border);
+    paint_spinner(ui, rect.center() - Vec2::splat(5.0), theme.c.muted);
+    let id = Id::unique("gelabber-whiteboard-more");
+    let ring = ui.interact(rect, id, Sense::hover());
+    crate::widgets::announce(&ring, Role::Status, texts::rest());
 }
 
 /// All of the board in `area`, without anything to press.
@@ -159,6 +193,7 @@ impl Page {
         let room = everything.map_or(area, |_| self.free(area));
         self.view = Some(View::all(everything, room.size()));
         self.fitted = Some(self.free(area).size());
+        self.follows = self.scene.version().filter(|_| self.scene.partial);
     }
 
     pub(super) fn zoom_around(&mut self, scale: f32, area: Rect) {

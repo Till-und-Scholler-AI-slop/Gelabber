@@ -6,6 +6,7 @@ use crate::{Locale, get};
 crate::strings! {
     title = "Whiteboard" | "Whiteboard";
     load_failed = "Whiteboard nicht geladen" | "Whiteboard not loaded";
+    rest = "Der Rest des Whiteboards wird geladen …" | "Loading the rest of the whiteboard…";
     clear = "Leeren" | "Clear";
     clear_title = "Whiteboard leeren?" | "Clear the whiteboard?";
     clear_message = "Löscht alles für alle. Lässt sich nicht rückgängig machen."

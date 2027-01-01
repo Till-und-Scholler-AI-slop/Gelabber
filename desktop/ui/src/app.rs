@@ -222,14 +222,8 @@ impl GelabberApp {
             return;
         }
         let textures = self.images.drop_unseen(ctx, away, now);
-        // egui frees textures with the next frame, and a window that is not
-        // visible draws none.
-        let drawn = ctx.input(|i| i.viewport().visible()) != Some(false);
-        if let Some(renderer) = renderer.filter(|_| !drawn && !textures.is_empty()) {
-            let mut renderer = renderer.renderer.write();
-            for id in &textures {
-                renderer.free_texture(id);
-            }
+        if let Some(renderer) = renderer {
+            crate::platform::graphics::free(renderer, &textures);
         }
     }
 
@@ -354,6 +348,8 @@ impl GelabberApp {
         let now = ctx.input(|i| i.time);
         self.session.poll(now);
         self.follow_accounts(&ctx);
+        self.images
+            .connected(self.client.with_state(|s| s.gateway_open_since));
         match poll(&mut self.mail_check) {
             // Unknown, not "no mail" (offline, server restarting): asked
             // again on the session's backoff; "Passwort vergessen?" waits.

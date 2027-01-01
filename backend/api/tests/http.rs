@@ -423,7 +423,7 @@ async fn a_server_fault_names_its_request_in_body_header_and_log() {
         )
         .await
         .unwrap();
-    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     let id = request_id(&response);
     let bytes = to_bytes(response.into_body(), 1 << 16).await.unwrap();
     let body: Value = serde_json::from_slice(&bytes).unwrap();
@@ -440,7 +440,7 @@ async fn a_server_fault_names_its_request_in_body_header_and_log() {
     assert!(
         lines
             .iter()
-            .any(|line| line["span"]["request_id"] == id.as_str() && line["status"] == 500),
+            .any(|line| line["span"]["request_id"] == id.as_str() && line["status"] == 503),
         "no access line with {id}: {lines:?}"
     );
 
