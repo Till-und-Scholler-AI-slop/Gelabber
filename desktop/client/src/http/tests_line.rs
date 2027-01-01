@@ -255,6 +255,24 @@ fn another_write_on_a_dead_line_is_not_repeated() {
     });
 }
 
+/// Connections that died while nobody used them: only the first try to get
+/// back into a call waits in vain, not one for each of them.
+#[test]
+fn a_call_that_got_no_answer_tries_again_on_a_new_connection() {
+    run(async {
+        let server = Server::start();
+        let (a, b) = tokio::join!(server.http.get::<()>("/a"), server.http.get::<()>("/b"));
+        a.and(b).unwrap();
+        server.cut();
+        let ticket = |timeout| server.http.post_or_line_lost::<()>("/ticket", timeout);
+        let error = ticket(Duration::from_millis(200)).await.unwrap_err();
+        assert_eq!(error.code(), "timeout");
+        ticket(SOON).await.unwrap();
+        assert_eq!(server.count("POST /api/ticket dead"), 1);
+        assert_eq!(server.count("POST /api/ticket alive"), 1);
+    });
+}
+
 /// A network that comes and goes: one repeat, however many changes.
 #[test]
 fn many_network_changes_do_not_multiply_requests() {

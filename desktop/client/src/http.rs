@@ -604,12 +604,12 @@ impl Http {
         self.lines.read().client.clone()
     }
 
-    /// The gateway's socket fell silent: the connections kept open for
+    /// The gateway's socket, or a call's, fell silent: the connections kept open for
     /// requests went the same way, and one of them would swallow a request
     /// for the whole of [`REQUEST_TIMEOUT`] (GEL-1104). New requests open new
     /// ones. What is under way keeps its own: it goes on if that one lives,
     /// and [`Self::head`] asks again for what had no answer yet.
-    pub(crate) fn line_lost(&self) {
+    pub fn line_lost(&self) {
         match Lines::open(&self.jar, &self.signing_out) {
             Ok(lines) => *self.lines.write() = lines,
             Err(e) => return tracing::warn!("new connections: {e}"),
@@ -948,6 +948,23 @@ impl Http {
         path: &str,
     ) -> Result<T, ApiError> {
         self.request::<(), T>(method, path, None).await
+    }
+
+    /// [`Self::send_empty`] of a POST that a call waits for. Without an answer
+    /// within `timeout` the line counts as lost: of the connections opened
+    /// while the network was away, each would swallow one more try (GEL-1108).
+    pub(crate) async fn post_or_line_lost<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        timeout: Duration,
+    ) -> Result<T, ApiError> {
+        let answer = self
+            .execute_keeping(Method::POST, path, None, None, Some(timeout), &mut None)
+            .await;
+        if answer.as_ref().is_err_and(|e| e.code() == "timeout") {
+            self.line_lost();
+        }
+        decode(path, &answer?)
     }
 
     /// Raw bytes as the body (avatar, banner, server icon).

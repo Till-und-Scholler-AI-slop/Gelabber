@@ -131,6 +131,7 @@ pub(super) fn seat(
         codecs: Mutex::new(None),
         states: Mutex::default(),
         closed: AtomicBool::new(false),
+        heard: Mutex::default(),
         runtime: tokio::runtime::Handle::current(),
     })
 }
