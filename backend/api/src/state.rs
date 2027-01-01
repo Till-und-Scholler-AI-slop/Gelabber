@@ -21,6 +21,11 @@ use crate::metrics::HttpMetrics;
 use crate::previews::LinkPreviews;
 use crate::storage::ObjectStore;
 
+/// How long someone whose last socket closed still shows as they did
+/// (GEL-1080). A reload or a phone that changes networks is back within it,
+/// and nobody hears of either; who really left goes offline that much later.
+pub const OFFLINE_WAIT: Duration = Duration::from_secs(5);
+
 /// One subscribe's replay, gap and `ok` together. They are written after the
 /// frame's transaction has ended (GEL-42), so no row or pool connection waits
 /// on them; a client that reads too slowly for them loses the socket instead
@@ -66,6 +71,8 @@ pub struct AppState {
     pub ws_heartbeat: Duration,
     pub ws_dead: Duration,
     pub ws_idle: Duration,
+    /// [`OFFLINE_WAIT`].
+    pub ws_offline_wait: Duration,
     /// How long one subscribe's replay may take to write ([`REPLAY_DEADLINE`]).
     pub ws_replay_deadline: Duration,
     /// How long a typing stop waits for the message it comes with
@@ -468,6 +475,7 @@ impl AppState {
             ws_heartbeat: config.ws_heartbeat,
             ws_dead: config.ws_dead,
             ws_idle: config.ws_idle,
+            ws_offline_wait: OFFLINE_WAIT,
             ws_replay_deadline: REPLAY_DEADLINE,
             ws_stop_wait: STOP_WAIT,
             ice_servers: config.ice_servers.clone(),

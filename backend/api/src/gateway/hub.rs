@@ -69,6 +69,9 @@ pub(super) struct Inner {
     media_sessions: Mutex<HashMap<String, (Uuid, std::time::Instant)>>,
     /// Sockets per account on this process, upgrades in flight included.
     per_account: std::sync::Mutex<HashMap<Uuid, usize>>,
+    /// Sockets that ended moments ago and still count as connected
+    /// ([`Gateway::wait_to_leave`]).
+    leaving: std::sync::Mutex<HashMap<ConnId, Leaving>>,
     /// Set once the process shuts down ([`Gateway::drain`]).
     shutdown: tokio::sync::watch::Sender<bool>,
     /// How long a voice seat lives without a refresh, in ms
@@ -79,6 +82,12 @@ pub(super) struct Inner {
 pub(crate) type VoiceTime = HashMap<(Uuid, chrono::NaiveDate), u64>;
 
 impl Inner {
+    fn leaving(&self) -> std::sync::MutexGuard<'_, HashMap<ConnId, Leaving>> {
+        self.leaving
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     fn voice_time(&self) -> std::sync::MutexGuard<'_, VoiceTime> {
         self.voice_time
             .lock()
@@ -110,6 +119,56 @@ impl Drop for SocketSlot {
                 counts.remove(&self.user_id);
             }
         }
+    }
+}
+
+/// A socket that ended, while its account still counts as connected.
+struct Leaving {
+    user_id: Uuid,
+    /// [`Socket::session`]'s fingerprint.
+    session: String,
+    now: Arc<tokio::sync::Notify>,
+}
+
+impl Leaving {
+    /// Whether `target` names it: an account or session that is cut off does
+    /// not come back in a moment, and one that is back needs no wait.
+    fn named_by(&self, target: &Recheck) -> bool {
+        match target {
+            Recheck::User(user_id) => self.user_id == *user_id,
+            Recheck::Session(session) => self.session == *session,
+            Recheck::Server(_) | Recheck::Channel(_) => false,
+        }
+    }
+}
+
+/// Sockets that may wait at once on this process. One more leaves without a
+/// wait, so a flood of short connections cannot pile up tasks.
+pub(super) const MAX_LEAVING: usize = 4096;
+
+/// A place among the [`Leaving`], given back on drop.
+pub(super) struct LeaveWait {
+    inner: Arc<Inner>,
+    id: ConnId,
+    now: Arc<tokio::sync::Notify>,
+}
+
+impl LeaveWait {
+    /// Resolves after `wait`, or as soon as [`ConnTable::end_waits`] names
+    /// it or the process shuts down.
+    pub(super) async fn over(&self, wait: Duration) {
+        let mut shutdown = self.inner.shutdown.subscribe();
+        tokio::select! {
+            _ = tokio::time::sleep(wait) => {}
+            _ = self.now.notified() => {}
+            _ = shutdown.wait_for(|on| *on) => {}
+        }
+    }
+}
+
+impl Drop for LeaveWait {
+    fn drop(&mut self) {
+        self.inner.leaving().remove(&self.id);
     }
 }
 
@@ -282,6 +341,7 @@ impl ConnTable {
                 voice_time: std::sync::Mutex::default(),
                 media_sessions: Mutex::new(HashMap::new()),
                 per_account: std::sync::Mutex::new(HashMap::new()),
+                leaving: std::sync::Mutex::new(HashMap::new()),
                 shutdown: tokio::sync::watch::channel(false).0,
                 voice_lease_ms: AtomicU64::new(super::leases::VOICE_LEASE_MS),
             }),
@@ -457,7 +517,7 @@ impl ConnTable {
     /// Drop the topic and, with the last topic of its server, the server.
     /// A voice seat on that server keeps it: signaling and the membership
     /// recheck still need it. Presence keys stay; the user is still online
-    /// and `clear_conn` reads the user's Redis server set on detach.
+    /// and [`Gateway::leave`] reads the user's Redis server set on detach.
     pub async fn unsubscribe(&self, id: ConnId, topic: Topic) {
         if let Some(socket) = self.inner.sockets.write().await.get_mut(&id) {
             socket.topics.remove(&topic);
@@ -500,6 +560,15 @@ impl ConnTable {
                     socket.voice_rosters.remove(server_id);
                 }
                 socket.recheck.notify_one();
+            }
+        }
+    }
+
+    /// Ends the waits of the [`Leaving`] that `target` names.
+    pub(super) fn end_waits(&self, target: &Recheck) {
+        for socket in self.inner.leaving().values() {
+            if socket.named_by(target) {
+                socket.now.notify_one();
             }
         }
     }
@@ -741,14 +810,41 @@ impl Gateway {
         *self.connections.inner.shutdown.borrow()
     }
 
+    /// Lets a socket that is about to detach count as connected for a while
+    /// (GEL-1080). Registered before the detach, so a revocation finds it
+    /// either among the sockets or here. `None` once too many wait.
+    pub(super) fn wait_to_leave(
+        &self,
+        id: ConnId,
+        user_id: Uuid,
+        session: String,
+    ) -> Option<LeaveWait> {
+        let inner = self.connections.inner.clone();
+        let now = Arc::new(tokio::sync::Notify::new());
+        let mut leaving = inner.leaving();
+        if leaving.len() >= MAX_LEAVING {
+            return None;
+        }
+        let entry = Leaving {
+            user_id,
+            session,
+            now: now.clone(),
+        };
+        leaving.insert(id, entry);
+        drop(leaving);
+        Some(LeaveWait { inner, id, now })
+    }
+
     /// Close every socket of this process with 1012 and wait, at most
-    /// `timeout`, until they ran their cleanup. HTTP graceful shutdown does
+    /// `timeout`, until they ran their cleanup and those that ended just
+    /// before told the others. HTTP graceful shutdown does
     /// not wait for upgraded sockets, so the caller runs this first.
     pub async fn drain(&self, timeout: Duration) {
         self.connections.inner.shutdown.send_replace(true);
         let deadline = tokio::time::Instant::now() + timeout;
         while tokio::time::Instant::now() < deadline
-            && !self.connections.inner.sockets.read().await.is_empty()
+            && !(self.connections.inner.sockets.read().await.is_empty()
+                && self.connections.inner.leaving().is_empty())
         {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
