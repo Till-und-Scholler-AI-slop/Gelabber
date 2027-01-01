@@ -361,3 +361,80 @@ fn without_the_right_to_write_only_the_move_tool_shows() {
     wait_until_idle(&mut h);
     assert_eq!(writes.lock().len(), 0);
 }
+
+/// The board of [`home`] in two pages; the second waits for `go`.
+fn in_two_pages(go: Arc<std::sync::atomic::AtomicBool>) -> FakeApi {
+    FakeApi::with_gateway(true, move |method, path, _| {
+        if path != format!("/servers/{HOME}/whiteboard") {
+            let mut reply = workspace(method, path)?;
+            let server = match path {
+                "/servers" => &mut reply.body[0],
+                _ => &mut reply.body,
+            };
+            if server["id"] == HOME {
+                server["permissions"] = json!(OWNER);
+            }
+            return Some(reply);
+        }
+        let first = crate::app::testkit::query() == "since=0";
+        while !first && !go.load(std::sync::atomic::Ordering::Relaxed) {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let (revision, x) = if first { (1, 0) } else { (2, 2000) };
+        let mut element = note_by_jonas(revision, 0, "Kaffee")["set"].take();
+        element["data"]["x"] = json!(x);
+        Some(Reply::json(json!({
+            "revision": revision, "floor": 0, "more": first, "limit": 5000,
+            "elements": [element], "removed": []
+        })))
+    })
+}
+
+const MORE: &str = "Der Rest des Whiteboards wird geladen …";
+
+/// The first page of [`in_two_pages`] shows.
+fn first_page(api: &FakeApi) -> Harness<'static, Launcher> {
+    let mut h = launcher(api, &path());
+    wait_for_label(&mut h, "Whiteboard, 1 Element");
+    wait_for_label(&mut h, MORE);
+    h
+}
+
+fn notes_right_edge(h: &Harness<'static, Launcher>) -> f32 {
+    let notes = h.query_all_by_label_contains("Kaffee");
+    notes.map(|note| note.rect().right()).fold(0.0, f32::max)
+}
+
+#[test]
+fn a_board_shows_its_first_page_and_takes_in_the_rest() {
+    let _config = TempConfig::new("whiteboard-pages");
+    let go = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let api = in_two_pages(go.clone());
+    let mut h = first_page(&api);
+
+    go.store(true, std::sync::atomic::Ordering::Relaxed);
+    wait_for_label(&mut h, "Whiteboard, 2 Elemente");
+    wait_until_idle(&mut h);
+    assert!(h.query_by_label(MORE).is_none());
+    let board = h.get_by_label("Whiteboard, 2 Elemente").rect();
+    assert!(notes_right_edge(&h) <= board.right());
+}
+
+#[test]
+fn a_hand_on_the_board_keeps_the_view_while_the_rest_comes() {
+    let _config = TempConfig::new("whiteboard-pages-hand");
+    let go = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let api = in_two_pages(go.clone());
+    let mut h = first_page(&api);
+    let middle = h.get_by_label("Whiteboard, 1 Element").rect().center();
+    let at = middle + vec2(0.0, 120.0);
+    drag(&mut h, &[at, at]);
+    let before = notes_right_edge(&h);
+
+    go.store(true, std::sync::atomic::Ordering::Relaxed);
+    wait_for_label(&mut h, "Whiteboard, 2 Elemente");
+    wait_until_idle(&mut h);
+    let lowest = h.query_all_by_label_contains("Kaffee");
+    let left = lowest.map(|n| n.rect().right()).fold(f32::MAX, f32::min);
+    assert_eq!(left, before);
+}

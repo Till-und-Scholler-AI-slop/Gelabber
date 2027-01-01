@@ -42,8 +42,10 @@ pub struct Scene {
     version: Option<u64>,
     /// The lowest first.
     pub elements: Vec<Drawn>,
-    /// No new element fits.
+    /// No new element fits, or maybe none while it is `partial`.
     pub full: bool,
+    /// More of the board is on its way.
+    pub partial: bool,
 }
 
 impl Scene {
@@ -53,6 +55,7 @@ impl Scene {
         }
         self.version = Some(board.version());
         self.full = board.full();
+        self.partial = board.partial();
         let mut before: HashMap<Uuid, Drawn> = std::mem::take(&mut self.elements)
             .into_iter()
             .map(|drawn| (drawn.element.id, drawn))
@@ -65,6 +68,11 @@ impl Scene {
                 _ => Drawn::of(ui, element),
             })
             .collect();
+    }
+
+    /// Another one after every change of what is shown.
+    pub fn version(&self) -> Option<u64> {
+        self.version
     }
 
     pub fn find(&self, id: Uuid) -> Option<&Drawn> {

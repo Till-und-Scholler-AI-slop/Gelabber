@@ -108,7 +108,10 @@ impl Client {
         else {
             return;
         };
-        let read = self.with_whiteboard(s, |board| on || board.apply(n, set, del, reset));
+        let read = self.with_whiteboard(s, |board| {
+            board.heard_of(n);
+            on || board.apply(n, set, del, reset)
+        });
         if read == Some(true) {
             self.read_whiteboard(s);
         } else {
