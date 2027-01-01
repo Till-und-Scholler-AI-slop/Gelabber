@@ -208,3 +208,20 @@ fn rows_read_again_do_not_take_the_list_to_the_newest() {
     client.write(|s| s.channel_mut(ROOM).set_apart(read(rows(10..=15)), 30));
     assert_eq!(room.settled(), (10..=15).collect::<Vec<_>>());
 }
+
+/// The first page failed while another is on its way: a message that comes
+/// live before that one arrives is not lost.
+#[test]
+fn a_live_message_outlives_a_page_that_failed() {
+    let room = room(|_, _| page(rows(10..=15)));
+    let client = room.client.clone();
+    client.write(|s| s.channel_mut(ROOM).loaded = false);
+    client.load_newest(ROOM);
+    room.wait_for("newest");
+    client.write(|s| {
+        let h = s.channel_mut(ROOM);
+        h.loading = false;
+        s.apply_message(serde_json::from_value(message(16, "")).unwrap());
+    });
+    assert_eq!(room.settled(), (10..=16).collect::<Vec<_>>());
+}

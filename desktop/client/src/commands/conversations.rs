@@ -494,9 +494,13 @@ impl Client {
         read: impl Fn() -> F,
     ) -> Result<MessagePage, ApiError> {
         loop {
-            let gaps = self.with_state(|s| s.messages(channel).map_or(0, |h| h.gaps));
+            let gaps = self.write_in(epoch, |s| {
+                let h = s.channel_mut(channel);
+                h.asked = true;
+                h.gaps
+            });
             let page = read().await;
-            let missed = |h: &ChannelMessages| h.gaps != gaps && fits(h);
+            let missed = |h: &ChannelMessages| Some(h.gaps) != gaps && fits(h);
             let missed = self.with_state(|s| s.messages(channel).is_some_and(missed));
             if page.is_err() || !missed || self.epoch() != epoch {
                 return page;

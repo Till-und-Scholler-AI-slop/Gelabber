@@ -1316,7 +1316,7 @@ impl State {
         };
         // While the first page loads, live rows are kept: they may be newer
         // than the page, and `replace` merges them in.
-        if !channel.loaded && !channel.loading {
+        if !channel.loaded && !channel.loading && !channel.asked {
             if let Some(nonce) = message.nonce {
                 channel.pending.retain(|p| p.nonce != nonce);
             }

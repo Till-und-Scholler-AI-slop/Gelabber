@@ -17,6 +17,9 @@ pub struct ChannelMessages {
     /// Where the oldest page began: older ones come before it, also once
     /// its messages were deleted.
     pub(super) start: Option<(Timestamp, Uuid)>,
+    /// A page was asked for: what comes live from then on is kept, also when
+    /// that fails, for another one may be on its way.
+    pub(crate) asked: bool,
     pub loaded: bool,
     pub loading: bool,
     pub loading_older: bool,
