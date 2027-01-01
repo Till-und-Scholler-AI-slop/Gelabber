@@ -264,3 +264,130 @@ it("lays an own element over what is still to come", async () => {
   await answer(2, { revision: 4, elements: [el("c", 3), el("d", 4)] });
   expect(shows()).toEqual(["a", "b", "c", "d", own]);
 });
+
+/** The same numbers for the same `seed`, from 0 up to `below`. */
+function dice(seed: number) {
+  let state = seed + 1;
+  return (below: number) => {
+    state = (state * 48_271) % 2_147_483_647;
+    return state % below;
+  };
+}
+
+/** The server's side of a board that others change all the time. */
+class Others {
+  revision = 0;
+  private floor = 0;
+  private rows = new Map<string, { revision: number; gone: boolean }>();
+
+  live = () =>
+    [...this.rows]
+      .filter(([, { gone }]) => !gone)
+      .map(([id, { revision }]) => `${id} ${revision}`)
+      .sort();
+
+  /** One change, and the frame that tells of it. */
+  change(roll: (below: number) => number): Partial<WhiteboardFrame> {
+    const n = ++this.revision;
+    const live = [...this.rows].filter(([, { gone }]) => !gone);
+    const kind = roll(20);
+    const [id] = live[roll(live.length || 1)] ?? [];
+    if (kind === 0) {
+      this.rows.clear();
+      this.floor = n;
+      return { n, reset: true };
+    }
+    if (kind < 8 && id) {
+      // An hour went by: removals are forgotten, as an erase does.
+      if (kind === 1)
+        for (const [old, { gone, revision }] of this.rows)
+          if (gone) {
+            this.rows.delete(old);
+            this.floor = Math.max(this.floor, revision);
+          }
+      this.rows.set(id, { revision: n, gone: true });
+      return { n, del: id };
+    }
+    const changed = kind < 11 && id ? id : `e${n}`;
+    this.rows.set(changed, { revision: n, gone: false });
+    return { n, set: { ...el(changed, n), ...shape } as never };
+  }
+
+  read(since: number, size: number): BoardPage {
+    const all = [...this.rows]
+      .filter(([, { revision }]) => revision > since)
+      .sort(([, a], [, b]) => a.revision - b.revision);
+    const rows = all.slice(0, size);
+    const more = all.length > size;
+    return page({
+      revision: more ? rows.at(-1)![1].revision : this.revision,
+      floor: this.floor,
+      more,
+      elements: rows
+        .filter(([, { gone }]) => !gone)
+        .map(([id, { revision }]) => el(id, revision)),
+      removed: rows
+        .filter(([, { gone }]) => gone)
+        .map(([id, { revision }]) => ({ id, revision })),
+    });
+  }
+}
+
+it("ends as the server's board, whatever happens while it comes", async () => {
+  for (let seed = 0; seed < 300; seed += 1) {
+    close();
+    http.reads = [];
+    board = new Board("s1", "lena");
+    close = board.open();
+    const roll = dice(seed);
+    const server = new Others();
+    for (let n = 0; n < 40; n += 1) server.change((below) => 11 + roll(below));
+    /** Frames on their way, which may cross or get lost. */
+    let frames: Partial<WhiteboardFrame>[] = [];
+    const connect = () => {
+      frames = [];
+      gateway.ready();
+      frame({ n: server.revision, on: true });
+    };
+    const deliver = () => {
+      const [next] = frames.splice(roll(frames.length), 1);
+      if (next) frame(next);
+    };
+    /** Answers the read on its way as the board is now. */
+    const reply = async () => {
+      const asked = http.reads.shift() as Read | undefined;
+      asked?.answer(server.read(asked.since, 1 + roll(8)));
+      await settled();
+    };
+    connect();
+    for (let step = 0; step < 60; step += 1) {
+      const kind = roll(24);
+      if (kind < 8) frames.push(server.change(roll));
+      else if (kind < 14) deliver();
+      else if (kind < 15) frames.splice(roll(4), 1);
+      else if (kind < 22) await reply();
+      else if (kind < 23) connect();
+      else if (board.view.getState().status === "ready") {
+        (http.reads.shift() as Read | undefined)?.fail(new Error("line down"));
+        await settled();
+      }
+      await vi.advanceTimersByTimeAsync(roll(3) * 200);
+    }
+    connect();
+    for (let idle = 0; idle < 3; idle += 1) {
+      while (http.reads.length > 0) await reply();
+      await vi.advanceTimersByTimeAsync(3_000);
+    }
+    const { status, partial, elements } = board.view.getState();
+    expect({ seed, status, partial }).toEqual({
+      seed,
+      status: "ready",
+      partial: false,
+    });
+    const text = server.live().map((row) => row.split(" ")[0]);
+    expect({ seed, shows: elements.map(({ id }) => id).sort() }).toEqual({
+      seed,
+      shows: text.sort(),
+    });
+  }
+});
