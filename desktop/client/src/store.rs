@@ -1314,19 +1314,13 @@ impl State {
             }
             return;
         }
-        // An edit or reaction of a message older than the loaded window
-        // would hide everything between it and the window: paging fetches
-        // it (the web drops it too).
-        let below = channel.loaded
-            && channel.has_more
-            && channel.get(message.id).is_none()
-            && channel
-                .start()
-                .is_some_and(|start| message.order_key() < start);
-        if below {
-            return;
+        // An edit or reaction of it: paging fetches it (the web drops it too).
+        // Or my own, sent before all that is held came.
+        if channel.is_below(&message) {
+            channel.confirm(&message);
+        } else {
+            channel.upsert(message);
         }
-        channel.upsert(message);
     }
 
     /// Whether "Rückgängig" still brings back the deleted message `id`.

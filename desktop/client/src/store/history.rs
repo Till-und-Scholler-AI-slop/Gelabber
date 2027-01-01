@@ -103,8 +103,22 @@ impl ChannelMessages {
             return false;
         };
         let message = self.withheld.remove(at).message;
-        self.upsert(message);
+        // The list went elsewhere meanwhile: paging brings it.
+        if !self.is_below(&message) {
+            self.upsert(message);
+        }
         true
+    }
+
+    /// Whether `message` is older than the rows while more messages lie
+    /// between: as a row it would hide them.
+    pub(super) fn is_below(&self, message: &Message) -> bool {
+        self.loaded
+            && self.has_more
+            && self.get(message.id).is_none()
+            && self
+                .start()
+                .is_some_and(|start| message.order_key() < start)
     }
 
     /// The withheld messages whose delete has not left yet.
@@ -119,12 +133,17 @@ impl ChannelMessages {
         held.is_some_and(|w| std::mem::take(&mut w.undoable))
     }
 
-    /// Inserts or updates by id; a stale copy never replaces a newer one.
-    /// Clears the pending row its nonce names.
-    pub fn upsert(&mut self, message: Message) {
+    /// Clears the pending row that `message` is.
+    pub(super) fn confirm(&mut self, message: &Message) {
         if let Some(nonce) = message.nonce {
             self.pending.retain(|p| p.nonce != nonce);
         }
+    }
+
+    /// Inserts or updates by id; a stale copy never replaces a newer one.
+    /// Clears the pending row its nonce names.
+    pub fn upsert(&mut self, message: Message) {
+        self.confirm(&message);
         if self.deleted.contains(&message.id) {
             return;
         }

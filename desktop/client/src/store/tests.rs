@@ -2996,3 +2996,38 @@ fn a_page_deleted_whole_on_its_way_hides_no_hole() {
     c.upsert(message(23, 230, 0));
     assert_eq!(orders(&c.messages), [23]);
 }
+
+/// Taken back after the list went elsewhere: as a row it would hide the
+/// messages between.
+#[test]
+fn a_delete_taken_back_hides_no_hole() {
+    let mut c = ChannelMessages::default();
+    c.replace(more(rows(10..=15)));
+    c.withhold(id(12));
+    c.merge_latest(more(rows(30..=35)), c.gaps);
+    assert!(c.give_back(id(12)));
+    assert_eq!(orders(&c.messages), (30..=35).collect::<Vec<_>>());
+
+    // The last of rows apart from the newest is one of them again.
+    let mut c = apart();
+    c.withhold(id(15));
+    assert!(c.give_back(id(15)));
+    assert_eq!(orders(&c.messages), (10..=15).collect::<Vec<_>>());
+}
+
+/// The answer to my message comes when the list begins after it: it is
+/// sent, and no row.
+#[test]
+fn a_message_sent_before_all_the_rows_is_not_still_sending() {
+    let mut s = State::default();
+    let c = s.channel_mut(id(100));
+    c.replace(more(rows(10..=15)));
+    let sending = PendingMessage::new(id(100), "x".into(), chrono::Utc::now());
+    let mut sent = message(5, 50, 0);
+    sent.nonce = Some(sending.nonce);
+    c.pending.push(sending);
+    s.apply_message(sent);
+    let c = s.channel_mut(id(100));
+    assert!(c.pending.is_empty());
+    assert_eq!(orders(&c.messages), (10..=15).collect::<Vec<_>>());
+}
