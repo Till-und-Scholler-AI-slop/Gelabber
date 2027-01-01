@@ -1,12 +1,12 @@
 //! One access check for all sockets that wait to write frames of the same
 //! server.
 //!
-//! A message, a typing line or a presence change reaches everyone online on a
-//! server in the same moment, and each of them asks the same about it. So
-//! they ask together: a socket takes its frames off its queue, joins the
-//! check of their server that has not begun, and waits for it. Nobody joins
-//! a check that is reading, and no answer is kept: for everyone in it, the
-//! check began after their frames were queued.
+//! A message, a typing line, a presence change or someone joining a call
+//! reaches everyone online on a server in the same moment, and each of them
+//! asks the same about it. So they ask together: a socket takes its frames off
+//! its queue, joins the check of their server that has not begun, and waits
+//! for it. Nobody joins a check that is reading, and no answer is kept: for
+//! everyone in it, the check began after their frames were queued.
 //!
 //! The answer is only "all of this is as the socket holds it". For anything
 //! else, an error included, the socket runs the check of its own, which
@@ -193,7 +193,7 @@ INSERT INTO server_timeouts (server_id, user_id, until)
 INSERT INTO channels (server_id, name, kind, limited)
     SELECT s.id, c.name, c.kind, c.limited FROM servers s JOIN (VALUES
         ('A', 'open', 'text', false), ('A', 'crew', 'text', true), ('A', 'nobody', 'text', true),
-        ('A', 'guest', 'text', true), ('A', 'voice', 'voice', false), ('A', 'forum', 'forum', false),
+        ('A', 'guest', 'text', true), ('A', 'voice', 'voice', false), ('A', 'crew-voice', 'voice', true), ('A', 'forum', 'forum', false),
         ('A', 'crew-forum', 'forum', true), ('B', 'other', 'text', false)) c (server, name, kind, limited)
         ON c.server = s.name;
 -- A post follows its forum, whatever its own row says.
@@ -201,7 +201,7 @@ INSERT INTO channels (server_id, parent_id, name, kind, limited)
     SELECT server_id, id, name || '-post', 'post', NOT limited FROM channels WHERE kind = 'forum';
 INSERT INTO channel_roles (server_id, channel_id, role_id)
     SELECT c.server_id, c.id, r.id FROM channels c JOIN server_roles r USING (server_id)
-    WHERE c.name IN ('crew', 'crew-forum') AND r.name = 'crew';
+    WHERE c.name IN ('crew', 'crew-voice', 'crew-forum') AND r.name = 'crew';
 INSERT INTO channel_access_members (server_id, channel_id, user_id)
     SELECT c.server_id, c.id, u.id FROM channels c, users u WHERE c.name = 'guest' AND u.name = 'guest';
 INSERT INTO channels (name, kind, pair_key) VALUES ('dm', 'dm', 'pair');
@@ -305,6 +305,7 @@ DELETE FROM sessions WHERE user_id = (SELECT id FROM users WHERE name = 'signed-
             "nobody",
             "guest",
             "voice",
+            "crew-voice",
             "forum",
             "forum-post",
             "crew-forum",
@@ -341,8 +342,8 @@ DELETE FROM sessions WHERE user_id = (SELECT id FROM users WHERE name = 'signed-
             assert_eq!(got, want, "{who}, scope {scope}");
         }
         let passed = expected.iter().filter(|ok| **ok).count();
-        // Owner and admin 10 each, crew 8, guest 6, plain and muted 5 each.
-        assert_eq!(passed, 44, "the kinds do not differ as they should");
+        // Owner and admin 11 each, crew 9, guest 6, plain and muted 5 each.
+        assert_eq!(passed, 47, "the kinds do not differ as they should");
         assert!(checks.waiting().is_empty(), "nobody waits any more");
     }
 
