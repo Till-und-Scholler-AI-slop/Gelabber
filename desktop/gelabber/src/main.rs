@@ -186,8 +186,11 @@ fn native_options(viewport: egui::ViewportBuilder, software: bool) -> eframe::Na
         renderer: eframe::Renderer::Wgpu,
         ..Default::default()
     };
-    if software && let WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup {
-        setup.native_adapter_selector = Some(Arc::new(software_adapter));
+    if let WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup {
+        platform::graphics::lend_small_blocks(setup);
+        if software {
+            setup.native_adapter_selector = Some(Arc::new(software_adapter));
+        }
     }
     options
 }
