@@ -160,6 +160,7 @@ import {
   type RecoverySlot,
   reportStreamOnce,
   sendPub,
+  sendSeatFrame,
   setPub,
   stopTracks,
   syncMicState,
@@ -171,6 +172,7 @@ import {
 
 import { keepCallIntent, takeCallIntent } from "./callIntent.ts";
 import { PageReturn } from "./pageReturn.ts";
+import { seatElsewhere, type Seat } from "./seatElsewhere.ts";
 import { STATUS_REFUSED } from "./callStatus.ts";
 import { SEAT_REFUSED } from "./roomSeat.ts";
 export { retryMicrophone } from "./callMicrophone.ts";
@@ -274,6 +276,7 @@ function ensureBound(): void {
   gateway.onSig(onSig);
   gateway.onErr(onErr);
   gateway.onReady(onReady);
+  gateway.onResync(onResync);
   gateway.onAccount(onAccount);
   onMediaSettingsChange(handleSettingsChange);
   voice.unsubscribeFilterRetry?.();
@@ -889,6 +892,11 @@ function onErr(err: ErrFrame): void {
   // (roomSeat.ts), not the call.
   if (err.r === STATUS_REFUSED || err.r === SEAT_REFUSED) return;
   const pending = voice.awaitingJoin;
+  // A frame the server failed on comes back without its channel.
+  if (pending && err.e === "internal" && !err.s) {
+    joinLost(pending);
+    return;
+  }
   const refusal =
     CALL_REFUSALS.find((code) => code === err.r) ??
     JOIN_REFUSALS.find((code) => code === err.e);
@@ -930,6 +938,47 @@ function onReady(): void {
   voice.soundOnJoin = false;
   stopCallSounds();
   if (!voice.pageReturn?.gatewayReady()) joinAgain();
+}
+
+/** The join `pending` may have got lost in the server: see `repeatJoin`. It
+ * goes again only for the call it was sent for, so never after leaving,
+ * moving or joining anew. */
+function joinLost(pending: NonNullable<VoiceSession["awaitingJoin"]>): void {
+  voice.repeatJoin = () => {
+    // The page's return joins by itself once it knows the account's place.
+    if (voice.pageReturn?.holds) return;
+    voice.repeatJoin = null;
+    if (voice.awaitingJoin === pending) joinAgain();
+  };
+}
+
+/** The joins that got lost with the server's Redis go again over this time,
+ * not all at the same moment. */
+const REJOIN_SPREAD_MS = 1_000;
+
+/** The server lost its Redis, with every seat in it, and has it back. */
+function onResync(): void {
+  const pending = voice.awaitingJoin;
+  if (!pending) return;
+  joinLost(pending);
+  const before = seatedElsewhere(pending);
+  const random = voice.deps?.random ?? Math.random;
+  setTimeout(() => {
+    if (voice.awaitingJoin !== pending || voice.pageReturn?.holds) return;
+    if (!before && seatedElsewhere(pending)) {
+      // Joined on another device meanwhile, which only the roster tells.
+      endCall(false);
+      notify(translate(texts, "call.movedAway"));
+      return;
+    }
+    voice.repeatJoin?.();
+  }, random() * REJOIN_SPREAD_MS);
+}
+
+function seatedElsewhere(here: Seat): boolean {
+  const self = currentUserId();
+  const { byServer } = useVoiceRoster.getState();
+  return self !== null && seatElsewhere(byServer, self, here) !== null;
 }
 
 /** The gateway is back: the call's seat again, and its media connection
@@ -1588,7 +1637,7 @@ function sendFlag(
   channelId: string,
   on: boolean,
 ): void {
-  voice.deps?.gateway.send({
+  sendSeatFrame({
     op: "sig",
     t: kind,
     s: serverId,
@@ -1618,7 +1667,7 @@ function retractAnnouncedMedia(): void {
   for (const kind of kinds) {
     if (self) setPub(self, kind, false);
     if (!state.serverId || !state.channelId) continue;
-    voice.deps?.gateway.send({
+    sendSeatFrame({
       op: "sig",
       t: "u",
       s: state.serverId,
@@ -1653,7 +1702,7 @@ function reannounceActive(): void {
 function sendWatch(owner: string, on: boolean): void {
   const state = useVoice.getState();
   if (state.status !== "joined" || !state.serverId || !state.channelId) return;
-  voice.deps?.gateway.send({
+  sendSeatFrame({
     op: "sig",
     t: "w",
     s: state.serverId,
@@ -2596,7 +2645,7 @@ async function startPeer(
     }
     applyLocalAudio();
     voice.announced.add("a");
-    voice.deps?.gateway.send({
+    sendSeatFrame({
       op: "sig",
       t: "p",
       s: serverId,
