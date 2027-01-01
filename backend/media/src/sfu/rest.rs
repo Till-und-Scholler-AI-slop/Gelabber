@@ -127,7 +127,26 @@ async fn take_turn(engine: &Arc<Engine>, sub: &Arc<Subscription>) -> Result<(), 
     prefer(engine, sub, FULL_LAYER).await
 }
 
+/// A camera's full layer dried up, or comes again (dry.rs).
+pub(super) async fn full_layer_changed(
+    engine: &Arc<Engine>,
+    sub: &Arc<Subscription>,
+    dry: bool,
+) -> Result<(), SfuError> {
+    if !dry {
+        return sharpen(engine, sub, false).await;
+    }
+    let _gate = sub.gate.lock().await;
+    prefer(engine, sub, sub.layer.load(Ordering::SeqCst)).await
+}
+
 async fn prefer(engine: &Arc<Engine>, sub: &Arc<Subscription>, layer: u8) -> Result<(), SfuError> {
+    let dry = sub.publication.full_layer.dry.load(Ordering::SeqCst);
+    let layer = if dry {
+        layer.min(FULL_LAYER - 1)
+    } else {
+        layer
+    };
     // The layer before goes on until the next key frame.
     engine
         .native(sub.clone(), move |s| async move {

@@ -21,7 +21,13 @@ const SWEEP: Duration = Duration::from_secs(5);
 /// Whether anybody wants a publication's full layer. `tell` runs under the
 /// lock, so that the sender hears of changes in their order.
 #[derive(Default)]
-pub(super) struct FullLayer(StdMutex<Demand>);
+pub(super) struct FullLayer {
+    demand: StdMutex<Demand>,
+    /// It dried up, so viewers get the layer below (dry.rs).
+    pub(super) dry: AtomicBool,
+    /// Its packets are counted now.
+    pub(super) watched: AtomicBool,
+}
 #[derive(Default)]
 struct Demand {
     unwanted: Option<Instant>,
@@ -29,9 +35,17 @@ struct Demand {
     spared: Option<Instant>,
 }
 impl FullLayer {
+    #[cfg(test)]
+    pub(super) fn is_watched(&self) -> bool {
+        self.watched.load(Ordering::SeqCst)
+    }
+    /// The sender was told that it may leave the layer out.
+    pub(super) fn is_spared(&self) -> bool {
+        self.demand.lock().unwrap().spared.is_some()
+    }
     /// A viewer wants it; tells a sender that left it out.
     fn ask(&self, tell: impl FnOnce()) {
-        let mut demand = self.0.lock().unwrap();
+        let mut demand = self.demand.lock().unwrap();
         demand.unwanted = None;
         if demand.spared.take().is_some() {
             tell();
@@ -39,7 +53,7 @@ impl FullLayer {
     }
     /// No viewer wants it at `now`; tells the sender once that has lasted.
     fn spare(&self, now: Instant, tell: impl FnOnce()) {
-        let mut demand = self.0.lock().unwrap();
+        let mut demand = self.demand.lock().unwrap();
         let since = *demand.unwanted.get_or_insert(now);
         if now.duration_since(since) >= PATIENCE
             && demand
@@ -53,7 +67,7 @@ impl FullLayer {
 }
 
 impl Subscription {
-    fn wants_full_layer(&self) -> bool {
+    pub(super) fn wants_full_layer(&self) -> bool {
         !self.unseen.load(Ordering::SeqCst) && self.layer.load(Ordering::SeqCst) == rest::FULL_LAYER
     }
 }
@@ -61,7 +75,10 @@ impl Subscription {
 impl Sfu {
     /// A viewer is about to take a camera's full layer.
     pub(super) fn ask_full_layer(self: &Arc<Self>, camera: &Arc<Publication>) {
-        camera.full_layer.ask(|| self.tell_full_layer(camera, true));
+        camera.full_layer.ask(|| {
+            self.tell_full_layer(camera, true);
+            self.watch_full_layer(camera);
+        });
     }
     fn tell_full_layer(self: &Arc<Self>, camera: &Arc<Publication>, wanted: bool) {
         self.emit(

@@ -36,6 +36,7 @@ use uuid::Uuid;
 mod attach;
 mod authority;
 mod codecs;
+mod dry;
 mod estimate;
 mod layers;
 mod recover;
