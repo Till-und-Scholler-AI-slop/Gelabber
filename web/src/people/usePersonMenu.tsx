@@ -37,8 +37,6 @@ export function usePersonMenu(person: MenuPerson, place: PersonPlace) {
       };
   return {
     trigger,
-    open: menu.open,
-    show: menu.show,
     menu: menu.open ? (
       <PersonRowMenu
         person={person}

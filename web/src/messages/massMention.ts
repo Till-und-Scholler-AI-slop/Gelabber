@@ -11,6 +11,18 @@ export const ASKS_ABOVE = 25;
  * that many. */
 export type Reach = { count: number; exact: boolean };
 
+const crowds = (text: string) => {
+  const kinds = splitMentions(text, []).map((part) => part.kind);
+  return { everyone: kinds.includes("everyone"), here: kinds.includes("here") };
+};
+
+/** The same where all that is known is that a large server has `others`
+ * members beside the author. */
+export function massMentionUpTo(text: string, others: number): Reach | null {
+  const { everyone, here } = crowds(text);
+  return everyone || here ? { count: others, exact: false } : null;
+}
+
 /** Whom sending `text` would notify all at once; null where nobody asks:
  * without `@everyone` or `@here`, in a small server and where it reaches
  * nobody. `online` is who is there, undefined while that is not known. */
@@ -30,9 +42,8 @@ export function massMentionReach(
   },
 ): Reach | null {
   if (memberCount <= ASKS_ABOVE) return null;
-  const kinds = splitMentions(text, []).map((part) => part.kind);
-  const everyone = kinds.includes("everyone");
-  if (!everyone && !kinds.includes("here")) return null;
+  const { everyone, here } = crowds(text);
+  if (!everyone && !here) return null;
   const others = audience.filter(({ id, bot }) => id !== me && !bot);
   const reached =
     everyone || !online ? others : others.filter(({ id }) => online[id]);

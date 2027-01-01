@@ -1,5 +1,4 @@
-// Words many surfaces share. Extraction batches only read this namespace;
-// a batch that needs another shared word keeps it in its own namespace.
+// Words many surfaces share.
 import { defineCatalog } from "../catalog.ts";
 
 export const common = defineCatalog(
@@ -13,16 +12,13 @@ export const common = defineCatalog(
     back: "Zurück",
     next: "Weiter",
     done: "Fertig",
+    more: "Mehr",
     copy: "Kopieren",
     copied: "Kopiert",
     tryAgain: "Erneut versuchen",
     saved: "Gespeichert.",
-    notSaved: "Nicht gespeichert – erneut versuchen",
-    loading: "Wird geladen…",
-    "scope.account": "Für dein Konto",
-    "scope.device": "Nur dieses Gerät",
-    online: "Online",
-    offline: "Offline",
+    notSaved: "Nicht gespeichert. Versuche es noch einmal.",
+    loading: "Wird geladen …",
     deletedPerson: "Gelöschtes Konto",
     apply: "Anwenden",
     // components/ImageCropDialog.tsx
@@ -45,16 +41,13 @@ export const common = defineCatalog(
     back: "Back",
     next: "Next",
     done: "Done",
+    more: "More",
     copy: "Copy",
     copied: "Copied",
     tryAgain: "Try again",
     saved: "Saved.",
-    notSaved: "Not saved – try again",
+    notSaved: "Not saved. Try again.",
     loading: "Loading…",
-    "scope.account": "For your account",
-    "scope.device": "This device only",
-    online: "Online",
-    offline: "Offline",
     deletedPerson: "Deleted user",
     apply: "Apply",
     "crop.title": "Crop image",

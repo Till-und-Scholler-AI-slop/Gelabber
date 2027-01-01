@@ -42,11 +42,9 @@ use webauthn_rs::{Webauthn, WebauthnBuilder};
 use self::ceremony::Ceremony;
 use super::oidc::routes::{MethodsResponse, methods_of};
 use super::session::{CurrentSession, CurrentUser};
-use super::user::User;
-use super::{Outgoing, Redacted, confirm_owner, send_mail, two_factor, validate};
+use super::{Outgoing, Redacted, confirm_owner, notify_owner, two_factor, validate};
 use crate::error::{ApiError, FieldErrors};
 use crate::json::Body;
-use crate::limits::{self, MailBudget};
 use crate::state::AppState;
 
 /// Passkeys per account.
@@ -391,7 +389,7 @@ async fn register_finish(
     }
     tx.commit().await?;
     info!(user_id = %user.id, passkey = %id, "passkey added");
-    notify_added(&state, &user);
+    notify_owner(&state, &user, Outgoing::PasskeyAdded);
     Ok((
         StatusCode::CREATED,
         Json(methods_of(&state, user.id).await?),
@@ -426,23 +424,4 @@ async fn remove(
     tx.commit().await?;
     info!(%user_id, passkey = %id, "passkey removed");
     Ok(Json(methods_of(&state, user_id).await?))
-}
-
-/// Tells the account's owner that a passkey can now sign in to it, when
-/// account mail is on and the address has mail left this hour.
-fn notify_added(state: &AppState, account: &User) {
-    let Some(mailer) = state.mail.as_ref() else {
-        return;
-    };
-    let email = validate::canonical(&account.email);
-    if limits::mail_allowed(state, MailBudget::Registration, &email) {
-        send_mail(
-            state,
-            mailer,
-            MailBudget::Registration,
-            account.id,
-            &email,
-            Outgoing::PasskeyAdded,
-        );
-    }
 }

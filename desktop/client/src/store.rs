@@ -22,12 +22,11 @@ mod whiteboard;
 pub use active_calls::{ActiveCall, ActiveRow, CallPerson, PersonCall, fresh_rows, held_rows};
 pub use arrivals::Arrivals;
 pub use dm_list::{dm_list_order, dm_recency_order};
-pub use history::{ChannelMessages, excerpt, plain_excerpt};
+pub use history::{Apart, ChannelMessages, excerpt, plain_excerpt};
 pub use live::{LIVE_NOTICE_COOLDOWN_MS, LIVE_ROSTER_GRACE_MS, LiveStart, LiveStarts};
 pub(crate) use live_previews::LiveKey;
 pub use live_previews::{LivePicture, PREVIEW_KEPT};
 pub use mentions::{MentionRead, Mentions};
-pub use operator::OperatorArrival;
 pub use outgoing::{
     OutgoingFile, PendingMessage, SendError, SendStage, SendStatus, StoredSend, UploadState,
     connection_lost, rejected_uploads,
@@ -41,12 +40,13 @@ pub use whiteboard::{BoardCursor, CURSOR_KEPT, Whiteboard};
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use gelabber_i18n::{chat, dms, forums, friends, polls, servers, settings, shell};
 use uuid::Uuid;
 
-use crate::gateway::GatewayStatus;
+use crate::gateway::{GatewayStatus, Refusal};
 use crate::http::ApiError;
 use crate::models::*;
 use crate::preview::Preview;
@@ -74,6 +74,8 @@ pub struct Typist {
 pub const TYPING_TTL: Duration = Duration::from_millis(6_000);
 /// First page and every older page (`messages/rules.ts`).
 pub const PAGE_SIZE: u32 = 50;
+/// The server counts unread messages up to this many.
+pub const UNREAD_COUNTED: i64 = 100;
 /// Deleted ids kept per conversation, so a page read before the delete
 /// does not bring the message back (the web's revision floors).
 const TOMBSTONES: usize = 256;
@@ -139,7 +141,6 @@ pub fn failure_text(op: &str) -> Option<&'static str> {
         "accept_rules" => servers::error_rules_not_accepted(),
         "acknowledge" => servers::error_content_not_confirmed(),
         "ask_rules_again" => servers::error_rules_not_asked_again(),
-        "server_picture" => servers::error_picture_not_saved(),
         "delete_server" => servers::error_server_not_deleted(),
         "leave" => servers::error_server_not_left(),
         "create_category" => servers::error_category_not_created(),
@@ -220,7 +221,7 @@ pub fn form_fields(op: &str) -> &'static [&'static str] {
 }
 
 /// What a `not_found` means for a failed write by op key, where the
-/// generic "Das gibt es nicht (mehr)." says too little
+/// generic "Das gibt es nicht mehr." says too little
 /// (`notifyError(error, failed, gone)`).
 pub fn gone_text(op: &str) -> Option<&'static str> {
     let kind = op.split_once(':').map_or(op, |(kind, _)| kind);
@@ -335,6 +336,21 @@ pub enum Undo {
     /// A DM closed (GEL-282): its peer, with whom `POST /api/dms` opens it
     /// again.
     ClosedDm { peer: Uuid },
+    /// An own message deleted (GEL-913), until its delete leaves.
+    Deleted(Uuid),
+    /// A message pinned (GEL-913).
+    Pinned { channel: Uuid, message: Uuid },
+    /// A request declined in the list: it goes out once the notice is gone.
+    Declined(Declined),
+}
+
+/// A request the user declined whose answer is not sent yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Declined {
+    /// The friend request of this person.
+    Friend(Uuid),
+    /// The message request in this DM.
+    Message(Uuid),
 }
 
 /// A one-off message for a toast.
@@ -471,6 +487,8 @@ pub(crate) type UploadedFile = (Arc<Vec<u8>>, Uuid);
 
 #[derive(Debug, Default)]
 pub struct State {
+    /// See [`Self::revision`].
+    revision: u64,
     pub session: Session,
     /// The last failed session check (network, 5xx): retry later.
     pub session_error: Option<ApiError>,
@@ -489,6 +507,9 @@ pub struct State {
     pub friends: Option<FriendList>,
     /// Incoming message requests (#563), newest first; `None` until read.
     pub dm_requests: Option<Vec<DirectMessage>>,
+    /// Requests declined but still listed: "Rückgängig" is offered, or the
+    /// answer is on its way. They count no more.
+    pub declined: Vec<Declined>,
     /// Whom the user blocks (#565), newest first; `None` until read.
     pub blocks: Option<Vec<BlockedUser>>,
     /// The account's nicknames by person (GEL-313); empty until read.
@@ -553,7 +574,6 @@ pub struct State {
     /// The newest revision of them the gateway told of (GEL-220), or may
     /// have told of while the socket was down.
     pub(crate) themes_announced: i64,
-    pub mail: Option<MailStatus>,
     pub gifs: Option<GifStatus>,
     /// The account's favourite GIFs; `None` until read, and from a server
     /// that keeps none.
@@ -584,10 +604,11 @@ pub struct State {
     /// its data loaded: a call a start would join again stays left.
     pub voice_moved: bool,
     pub gateway: GatewayStatus,
-    /// Why the gateway's upgrade is turned down (`HTTP 403`, `TLS: …`,
-    /// `too_many_connections`) while it retries only slowly; `None` once
-    /// it opens.
-    pub gateway_refused: Option<String>,
+    /// Since when the gateway is open; `None` while it is not.
+    pub gateway_open_since: Option<std::time::Instant>,
+    /// Why the gateway's upgrade is turned down while it retries only
+    /// slowly; `None` once it opens.
+    pub gateway_refused: Option<Refusal>,
     pub view: View,
     pub ops: HashMap<String, OpState>,
     /// Roles the user just picked (`true`) or handed back, by role, until
@@ -703,10 +724,10 @@ pub struct State {
     /// The official messages the gateway announced (`om` with `m`), oldest
     /// first, for the popup and the system notification; each consumer
     /// keeps the last `seq` it handled.
-    pub operator_arrived: Vec<OperatorArrival>,
+    pub operator_arrived: Arrivals<OperatorMessageArrived>,
     /// The friend and message requests the gateway announced (`fr`, `mr`
     /// with `n`, GEL-242), oldest first, as `operator_arrived`.
-    pub request_arrived: Vec<RequestArrival>,
+    pub request_arrived: Arrivals<RequestArrival>,
     /// The reactions to the account's messages the gateway announced
     /// (`rx`, GEL-231), oldest first, for the popup and the system
     /// notification; each consumer keeps the last `seq` it handled.
@@ -994,10 +1015,18 @@ impl State {
         self.relens();
     }
 
-    /// Makes the running preview's detail afresh from the server's, after
-    /// every write; it ends when the server, one of its roles or the
-    /// account is gone.
+    /// Another number after every write, and never one of another client's:
+    /// what a screen worked out from the state holds while it is the same.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// After every write: a new [`Self::revision`], and the running
+    /// preview's detail made afresh from the server's; it ends when the
+    /// server, one of its roles or the account is gone.
     pub(crate) fn relens(&mut self) {
+        static LAST: AtomicU64 = AtomicU64::new(0);
+        self.revision = LAST.fetch_add(1, Ordering::Relaxed) + 1;
         let Some(preview) = self.preview.as_ref() else {
             return;
         };
@@ -1245,21 +1274,40 @@ impl State {
 
     /// Clears all account data (sign-out, other account).
     pub fn reset_account(&mut self) {
-        let mail = self.mail;
         let public_pages = self.public_pages.take();
         let epoch = self.epoch + 1;
         *self = State {
-            mail,
             public_pages,
             epoch,
             ..State::default()
         };
     }
 
-    // ----------------------------------------------------------- badges
+    /// Whether the conversation may have more unread messages than counted.
+    pub fn many_unread(&self, channel: Uuid) -> bool {
+        let read = self.read.get(&channel);
+        read.is_some_and(|r| r.unread_count >= UNREAD_COUNTED)
+    }
 
     pub fn channel_mut(&mut self, channel: Uuid) -> &mut ChannelMessages {
         self.channels.entry(channel).or_default()
+    }
+
+    /// Events of `channel` were missed, or of every one.
+    pub(crate) fn events_missed(&mut self, channel: Option<Uuid>) {
+        for (id, history) in &mut self.channels {
+            if channel.is_none_or(|c| c == *id) {
+                history.missed();
+            }
+        }
+    }
+
+    /// A message of mine, with the server's answer.
+    pub fn apply_sent(&mut self, message: Message) {
+        if let Some(channel) = self.channels.get_mut(&message.channel_id) {
+            channel.note_answer(&message);
+        }
+        self.apply_message(message);
     }
 
     /// A message from a REST answer or a create/edit event. Histories not
@@ -1270,26 +1318,42 @@ impl State {
         };
         // While the first page loads, live rows are kept: they may be newer
         // than the page, and `replace` merges them in.
-        if !channel.loaded && !channel.loading {
+        if !channel.loaded && !channel.loading && !channel.asked {
             if let Some(nonce) = message.nonce {
                 channel.pending.retain(|p| p.nonce != nonce);
             }
             return;
         }
-        // An edit or reaction of a message older than the loaded window
-        // would hide everything between it and the window: paging fetches
-        // it (the web drops it too).
-        let below = channel.loaded
-            && channel.has_more
-            && channel.get(message.id).is_none()
-            && channel
-                .messages
-                .first()
-                .is_some_and(|oldest| message.order_key() < oldest.order_key());
-        if below {
-            return;
+        // An edit or reaction of it: paging fetches it (the web drops it too).
+        // Or my own, sent before all that is held came.
+        if channel.is_below(&message) {
+            channel.confirm(&message);
+        } else {
+            channel.upsert(message);
         }
-        channel.upsert(message);
+    }
+
+    /// Whether "Rückgängig" still brings back the deleted message `id`.
+    pub fn can_undo_delete(&self, id: Uuid) -> bool {
+        self.undoable_deletes().any(|held| held == id)
+    }
+
+    pub(crate) fn undoable_deletes(&self) -> impl Iterator<Item = Uuid> + '_ {
+        self.channels.values().flat_map(|c| c.undoable())
+    }
+
+    pub(crate) fn withhold(&mut self, id: Uuid) -> bool {
+        self.channels.values_mut().any(|c| c.withhold(id))
+    }
+
+    pub(crate) fn give_back(&mut self, id: Uuid) -> bool {
+        self.channels.values_mut().any(|c| c.give_back(id))
+    }
+
+    /// The delete of `id` leaves now: its channel, unless it was taken back.
+    pub(crate) fn send_delete(&mut self, id: Uuid) -> Option<Uuid> {
+        let mut channels = self.channels.iter_mut();
+        channels.find_map(|(channel, c)| c.send_delete(id).then_some(*channel))
     }
 
     pub fn apply_delete(&mut self, channel: Uuid, id: Uuid) {
@@ -1312,6 +1376,12 @@ impl State {
                     // Someone who just wrote stopped typing.
                     if let Some(typers) = self.typing.get_mut(&message.channel_id) {
                         typers.remove(&message.author.id);
+                    }
+                    if let Some(history) = self.channels.get_mut(&message.channel_id) {
+                        match event.t {
+                            EventKind::E => history.note_edit(&message),
+                            _ => history.note_event(&message),
+                        }
                     }
                     self.apply_message(message);
                 }
@@ -1469,7 +1539,7 @@ impl State {
             }
         }
         for history in self.channels.values_mut() {
-            for message in &mut history.messages {
+            for message in history.held_mut() {
                 if message.author.id == user {
                     message.author.name.clone_from(&profile.name);
                     message.author.avatar_url.clone_from(&profile.avatar_url);
@@ -1708,8 +1778,6 @@ impl State {
         true
     }
 
-    // ----------------------------------------------------------- presence
-
     /// The gateway topics the web subscribes (`useGateway.ts`): the open
     /// server and channel, every channel of the open (or last) server (a
     /// voice channel has a chat too, GEL-211) but its forums, which only
@@ -1758,7 +1826,7 @@ impl State {
     }
 }
 
-/// `"{name} tippt…"` and friends, as web/src/ws/live.ts.
+/// `"{name} tippt …"` and friends, as web/src/ws/live.ts.
 pub fn typing_text(names: &[String]) -> String {
     match names {
         [] => String::new(),

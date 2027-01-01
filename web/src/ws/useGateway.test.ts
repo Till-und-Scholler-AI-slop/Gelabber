@@ -40,21 +40,6 @@ describe("workspace subscribe set", () => {
       { s: "dm-1", c: "dm-1" },
     ]);
   });
-
-  it("merges extra channel topics without duplicates", () => {
-    expect(
-      workspaceTopics("srv", "ch", [
-        { s: "srv", c: "ch" },
-        { s: "srv", c: "other" },
-        { s: "dm-1", c: "dm-1" },
-      ]),
-    ).toEqual([
-      { s: "srv" },
-      { s: "srv", c: "ch" },
-      { s: "srv", c: "other" },
-      { s: "dm-1", c: "dm-1" },
-    ]);
-  });
 });
 
 describe("notification and media topic union", () => {

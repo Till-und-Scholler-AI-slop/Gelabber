@@ -21,7 +21,6 @@ export function RowActionButton({
   children,
   small,
   tabIndex,
-  describedBy,
   expanded,
 }: {
   label: string;
@@ -30,7 +29,6 @@ export function RowActionButton({
   small?: boolean;
   /** -1 for a row item that is not its row's Tab stop right now. */
   tabIndex?: number;
-  describedBy?: string;
   /** Set on a button that opens a menu: whether it is open. */
   expanded?: boolean;
 }) {
@@ -39,7 +37,6 @@ export function RowActionButton({
       type="button"
       title={label}
       aria-label={label}
-      aria-describedby={describedBy}
       aria-haspopup={expanded === undefined ? undefined : "menu"}
       aria-expanded={expanded}
       tabIndex={tabIndex}

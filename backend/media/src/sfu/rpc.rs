@@ -75,7 +75,7 @@ impl Sfu {
                 drop(data);
                 self.announce_video_codecs(changed);
                 self.schedule_attach(channel, id).await;
-                Ok(json!({ "codecs": codecs }))
+                Ok(json!({ "codecs": codecs, "pausesConsumers": true, "prefersLayers": true }))
             }
             ClientFrame::CreateTransport { direction, .. } => {
                 let send = direction == TransportDirection::Send;
@@ -111,7 +111,8 @@ impl Sfu {
                     .detach();
                 if !send {
                     let taken_back = self.counters.estimates_taken_back.clone();
-                    estimate::steady_estimate(&room.engine, &transport, taken_back).await;
+                    let line = &peer.line;
+                    estimate::steady_estimate(&room.engine, &transport, line, taken_back).await;
                 }
                 let result = json!({"id":transport.id(),"iceParameters":transport.ice_parameters(),"iceCandidates":transport.ice_candidates(),"dtlsParameters":transport.dtls_parameters()});
                 let mut data = room.data.lock().await;
@@ -147,6 +148,8 @@ impl Sfu {
             }
             ClientFrame::RestartIce { transport_id, .. } => {
                 let t = self.transport(&room, id, &transport_id).await?;
+                // Perhaps another network: what the old one carried says nothing.
+                peer.line.forget();
                 let ice = room
                     .engine
                     .native(t, |t| async move { t.restart_ice().await })
@@ -232,6 +235,10 @@ impl Sfu {
                 let s = self
                     .own_consumer(&room, id, &consumer_id, generation)
                     .await?;
+                if s.layer.load(Ordering::SeqCst) == rest::FULL_LAYER {
+                    self.ask_full_layer(&s.publication);
+                }
+                rest::wake(&room, &s, |s| &s.unseen).await;
                 let _gate = s.gate.lock().await;
                 if !s.valid() {
                     return Err(SfuError::Forbidden);
@@ -265,6 +272,24 @@ impl Sfu {
                         paused: s.consumer.paused() || s.consumer.producer_paused(),
                     },
                 );
+                Ok(json!({}))
+            }
+            ClientFrame::PauseConsumer {
+                consumer_id,
+                generation,
+                ..
+            } => {
+                let s = self
+                    .own_consumer(&room, id, &consumer_id, generation)
+                    .await?;
+                if s.publication.kind != SourceKind::Camera {
+                    return Err(SfuError::Forbidden);
+                }
+                rest::rest(&room, &s, |s| &s.unseen).await;
+                let _gate = s.gate.lock().await;
+                room.engine
+                    .native(s.clone(), |s| async move { s.consumer.pause().await })
+                    .await?;
                 Ok(json!({}))
             }
             ClientFrame::ConsumerFailed {
@@ -331,6 +356,28 @@ impl Sfu {
                     None => {
                         p.view_modes.remove(&u);
                     }
+                }
+                Ok(json!({}))
+            }
+            ClientFrame::PreferLayer {
+                consumer_id,
+                generation,
+                layer,
+                ..
+            } => {
+                let s = self
+                    .own_consumer(&room, id, &consumer_id, generation)
+                    .await?;
+                if s.publication.kind != SourceKind::Camera {
+                    return Err(SfuError::Forbidden);
+                }
+                if s.consumer.layered() {
+                    let layer = layer.unwrap_or(rest::FULL_LAYER);
+                    if layer == rest::FULL_LAYER {
+                        // Before its turn: the sender needs a moment.
+                        self.ask_full_layer(&s.publication);
+                    }
+                    rest::resize(&room.engine, &s, layer).await?;
                 }
                 Ok(json!({}))
             }
@@ -440,6 +487,7 @@ impl Sfu {
                 gate: Mutex::new(()),
                 packet_samples: StdMutex::new(HashMap::new()),
                 sharp: AtomicBool::new(false),
+                full_layer: Default::default(),
             });
             let verdict = match self.authorize(&peer.authority).await {
                 Ok(()) if !pubn.valid() => Err(SfuError::Revoked),
@@ -658,7 +706,7 @@ pub(super) fn gateway_transport_options(server: WebRtcServer) -> WebRtcTransport
     opts.prefer_udp = true;
     // mediasoup's 600 kbit/s default starts every video consumer on a low
     // layer; its estimate climbs from here instead.
-    opts.initial_available_outgoing_bitrate = 8_000_000;
+    opts.initial_available_outgoing_bitrate = estimate::INITIAL;
     // Last sample belongs to the native transport lifetime, keeping
     // historical totals without retaining an unbounded ID cache.
     opts.app_data = AppData::new(AtomicU64::new(0));

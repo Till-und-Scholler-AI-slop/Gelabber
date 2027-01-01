@@ -2,7 +2,7 @@
 //! throw-away database per test from `DATABASE_URL` and applies
 //! `api/migrations`). Requests are driven in-process via `common::Client`.
 
-use crate::common;
+use crate::common::{self, create_server};
 
 use axum::http::header::CONTENT_TYPE;
 use axum::http::{Method, StatusCode};
@@ -20,7 +20,7 @@ fn assert_session_cookie_attributes(raw: &str) {
     assert!(!raw.contains("Secure"), "Secure is opt-in via env: {raw}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn session_bootstrap_issues_csrf_cookie_without_user(pool: PgPool) {
     let mut client = Client::new(pool);
 
@@ -41,7 +41,7 @@ async fn session_bootstrap_issues_csrf_cookie_without_user(pool: PgPool) {
     assert!(second.set_cookie(CSRF).is_none());
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn register_signs_in_and_sets_httponly_lax_cookies(pool: PgPool) {
     let mut client = Client::new(pool.clone());
     client.bootstrap().await;
@@ -90,7 +90,7 @@ async fn register_signs_in_and_sets_httponly_lax_cookies(pool: PgPool) {
     assert_eq!(hashes[0].len(), 32);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn register_validates_inline(pool: PgPool) {
     let mut client = Client::new(pool);
     client.bootstrap().await;
@@ -118,7 +118,7 @@ async fn register_validates_inline(pool: PgPool) {
 
 /// Display-name and quoted forms all reach one inbox; registration takes
 /// only the bare address, sign-in still looks such a string up.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn register_takes_only_a_bare_address(pool: PgPool) {
     let mut client = Client::new(pool);
     client.bootstrap().await;
@@ -145,7 +145,7 @@ async fn register_takes_only_a_bare_address(pool: PgPool) {
 
 /// Sign-in looks the address up through the `lower(email)` index, so a row
 /// stored with capitals (before addresses were normalised) is found too.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn login_finds_the_address_through_the_lower_case_index(pool: PgPool) {
     let mut client = Client::new(pool.clone());
     client.bootstrap().await;
@@ -165,7 +165,7 @@ async fn login_finds_the_address_through_the_lower_case_index(pool: PgPool) {
 
 /// Two spellings of one domain are one account: it is stored with the
 /// ASCII form of its domain, and either spelling signs in.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_domain_in_two_spellings_is_one_account(pool: PgPool) {
     let mut client = Client::new(pool);
     client.bootstrap().await;
@@ -186,7 +186,7 @@ async fn a_domain_in_two_spellings_is_one_account(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn fullwidth_letters_name_the_same_domain(pool: PgPool) {
     let mut client = Client::new(pool);
     client.bootstrap().await;
@@ -206,7 +206,7 @@ async fn fullwidth_letters_name_the_same_domain(pool: PgPool) {
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn register_rejects_duplicate_email_case_insensitively(pool: PgPool) {
     let mut client = Client::new(pool);
     client.bootstrap().await;
@@ -223,7 +223,7 @@ async fn register_rejects_duplicate_email_case_insensitively(pool: PgPool) {
     assert_eq!(dup.body["fields"]["email"], "taken");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn schema_enforces_email_uniqueness_case_insensitively(pool: PgPool) {
     let mut client = Client::new(pool.clone());
     client.bootstrap().await;
@@ -246,7 +246,7 @@ async fn schema_enforces_email_uniqueness_case_insensitively(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn signing_in_again_revokes_the_previous_session(pool: PgPool) {
     let mut client = Client::new(pool.clone());
     client.bootstrap().await;
@@ -293,7 +293,7 @@ async fn signing_in_again_revokes_the_previous_session(pool: PgPool) {
     assert_eq!(rows, 1);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn login_rejects_overlong_passwords_as_invalid_credentials(pool: PgPool) {
     let mut client = Client::new(pool);
     client.bootstrap().await;
@@ -313,7 +313,7 @@ async fn login_rejects_overlong_passwords_as_invalid_credentials(pool: PgPool) {
     assert_eq!(res.body["error"], "invalid_credentials");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn login_logout_round_trip(pool: PgPool) {
     let mut client = Client::new(pool.clone());
     client.bootstrap().await;
@@ -370,7 +370,7 @@ async fn login_logout_round_trip(pool: PgPool) {
     assert_eq!(rows, 0);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn mutations_require_matching_csrf_header(pool: PgPool) {
     let mut client = Client::new(pool);
     client.bootstrap().await;
@@ -436,7 +436,7 @@ async fn mutations_require_matching_csrf_header(pool: PgPool) {
     assert_eq!(res.status, StatusCode::OK);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn profile_name_and_avatar_are_readable_and_editable(pool: PgPool) {
     let mut client = Client::new(pool);
     client.bootstrap().await;
@@ -500,7 +500,7 @@ async fn profile_name_and_avatar_are_readable_and_editable(pool: PgPool) {
     assert_eq!(session.body["user"]["name"], "Ada Lovelace");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn profile_requires_a_session(pool: PgPool) {
     let mut client = Client::new(pool);
     client.bootstrap().await;
@@ -525,7 +525,7 @@ async fn profile_requires_a_session(pool: PgPool) {
     assert_eq!(res.status, StatusCode::UNAUTHORIZED);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn malformed_json_is_a_json_error(pool: PgPool) {
     let mut client = Client::new(pool);
     client.bootstrap().await;
@@ -599,9 +599,9 @@ async fn server_invite(founder: &mut Client, server: &str, body: Value) -> Strin
     res.body["code"].as_str().unwrap().to_owned()
 }
 
-async fn register_with(client: &mut Client, email: &str, codes: Value) -> common::Response {
+async fn register_with(client: &mut Client, email: &str, extra: Value) -> common::Response {
     let mut body = json!({ "email": email, "password": INVITED_PASSWORD, "name": "Neu", "username": common::unused_username("Neu") });
-    for (key, value) in codes.as_object().unwrap() {
+    for (key, value) in extra.as_object().unwrap() {
         body[key] = value.clone();
     }
     client
@@ -615,7 +615,7 @@ async fn fresh(state: &gelabber_api::AppState) -> Client {
     client
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn registration_mode_is_public(pool: PgPool) {
     let mut client = Client::new(pool.clone());
     let res = client
@@ -631,7 +631,7 @@ async fn registration_mode_is_public(pool: PgPool) {
     assert_eq!(res.body, json!({ "mode": "invitation", "min_age": null }));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn open_registration_ignores_invitation_codes(pool: PgPool) {
     let mut client = Client::new(pool.clone());
     client.bootstrap().await;
@@ -663,7 +663,7 @@ async fn open_registration_ignores_invitation_codes(pool: PgPool) {
     assert!(!used);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn invitation_only_registration_needs_a_code(pool: PgPool) {
     let state = invitation_state(pool.clone());
     // An address that has an account answers alike: the code is checked
@@ -701,7 +701,7 @@ async fn invitation_only_registration_needs_a_code(pool: PgPool) {
     assert_eq!(users, 1);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn invalid_invitations_answer_alike(pool: PgPool) {
     let state = invitation_state(pool.clone());
     beta_invitation(&pool, "aaaaaaaaaaaa", None, Some(-60), false, false).await;
@@ -742,7 +742,7 @@ async fn invalid_invitations_answer_alike(pool: PgPool) {
     assert_eq!(users, 0);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_valid_invitation_admits_once(pool: PgPool) {
     let state = invitation_state(pool.clone());
     let id = beta_invitation(
@@ -788,7 +788,7 @@ async fn a_valid_invitation_admits_once(pool: PgPool) {
     assert_eq!(res.status, StatusCode::GONE, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn two_registrations_racing_for_one_invitation_admit_one(pool: PgPool) {
     let state = invitation_state(pool.clone());
     let id = beta_invitation(&pool, "k7m2p9qrs4tx", None, None, false, false).await;
@@ -822,7 +822,7 @@ async fn two_registrations_racing_for_one_invitation_admit_one(pool: PgPool) {
     assert_eq!(used_by, Some(users[0]));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_server_invite_admits_unless_its_server_is_blocked(pool: PgPool) {
     let state = invitation_state(pool.clone());
     beta_invitation(&pool, "k7m2p9qrs4tx", None, None, false, false).await;
@@ -834,15 +834,8 @@ async fn a_server_invite_admits_unless_its_server_is_blocked(pool: PgPool) {
     )
     .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let res = founder
-        .send(
-            Method::POST,
-            "/api/servers",
-            Some(json!({ "name": "Runde" })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let server = res.body["id"].as_str().unwrap().to_owned();
+    let res = create_server(&mut founder, "Runde").await;
+    let server = res["id"].as_str().unwrap().to_owned();
     let open = server_invite(&mut founder, &server, json!({})).await;
     let single = server_invite(&mut founder, &server, json!({ "max_uses": 1 })).await;
     sqlx::query("UPDATE invites SET uses = 1 WHERE code = $1")
@@ -924,7 +917,7 @@ fn register_bodies_print_their_codes_redacted() {
 
 /// GEL-251: a password from the list of the most common ones, in any case,
 /// is refused where a new one is chosen; one that is not passes.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn common_passwords_are_refused_at_registration_and_change(pool: PgPool) {
     let mut client = Client::new(pool);
     client.bootstrap().await;
@@ -960,23 +953,13 @@ async fn consent_of(pool: &PgPool, email: &str) -> (bool, bool) {
     .unwrap()
 }
 
-async fn register_agreeing(client: &mut Client, email: &str, agreed: Value) -> common::Response {
-    let mut body = json!({ "email": email, "password": INVITED_PASSWORD, "name": "Neu", "username": common::unused_username("Neu") });
-    for (key, value) in agreed.as_object().unwrap() {
-        body[key] = value.clone();
-    }
-    client
-        .send(Method::POST, "/api/auth/register", Some(body))
-        .await
-}
-
 /// GEL-251: the account stores when it accepted the published terms; a
 /// client that showed no such line records nothing.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn registration_records_when_the_terms_were_accepted(pool: PgPool) {
     let mut client = Client::new(pool.clone());
     client.bootstrap().await;
-    let res = register_agreeing(
+    let res = register_with(
         &mut client,
         "ada@example.com",
         json!({ "accept_terms": true, "age_confirmed": false }),
@@ -991,7 +974,7 @@ async fn registration_records_when_the_terms_were_accepted(pool: PgPool) {
     ] {
         let mut client = Client::new(pool.clone());
         client.bootstrap().await;
-        let res = register_agreeing(&mut client, email, agreed).await;
+        let res = register_with(&mut client, email, agreed).await;
         assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
         assert_eq!(consent_of(&pool, email).await, (false, false), "{email}");
     }
@@ -999,7 +982,7 @@ async fn registration_records_when_the_terms_were_accepted(pool: PgPool) {
 
 /// GEL-251: with `API_MIN_AGE` the instance names the age, refuses an
 /// unconfirmed one and stores when it was confirmed.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_minimum_age_must_be_confirmed(pool: PgPool) {
     let state = common::state_with(pool.clone(), &[("API_MIN_AGE", "16")]);
     let mut client = fresh(&state).await;
@@ -1012,12 +995,12 @@ async fn a_minimum_age_must_be_confirmed(pool: PgPool) {
         json!({ "accept_terms": true, "age_confirmed": false }),
         json!({}),
     ] {
-        let res = register_agreeing(&mut client, "ada@example.com", unconfirmed).await;
+        let res = register_with(&mut client, "ada@example.com", unconfirmed).await;
         assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
         assert_eq!(res.body["fields"], json!({ "age_confirmed": "required" }));
     }
 
-    let res = register_agreeing(
+    let res = register_with(
         &mut client,
         "ada@example.com",
         json!({ "accept_terms": true, "age_confirmed": true }),
@@ -1029,7 +1012,7 @@ async fn a_minimum_age_must_be_confirmed(pool: PgPool) {
 
 /// A bot (GEL-292) has an account row but no way in as a person: its
 /// address signs in nowhere, gets no reset mail and cannot be registered.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn bots_cannot_sign_in_with_a_password(pool: PgPool) {
     let mut ada = Client::new(pool.clone());
     ada.bootstrap().await;

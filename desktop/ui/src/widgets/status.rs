@@ -116,7 +116,14 @@ fn copy_button_at(
     } else {
         (label, Icon::Copy)
     };
-    let button = |label| Button::new(label).variant(variant).small().icon(icon);
+    let button = |label| {
+        let button = Button::new(label).variant(variant).icon(icon);
+        if super::modal::in_footer(ui) {
+            button
+        } else {
+            button.small()
+        }
+    };
     let w = button(label)
         .natural_width(ui)
         .max(button(gelabber_i18n::common::copied()).natural_width(ui));
@@ -266,7 +273,7 @@ mod tests {
     /// without a reference there is no button.
     #[test]
     fn a_form_line_copies_its_reference() {
-        let message = "Auf dem Server ist etwas schiefgelaufen. Referenz: 9f2c41d07ab3e815";
+        let message = "Etwas ist schiefgelaufen. Referenz: 9f2c41d07ab3e815";
         let mut harness = egui_kittest::Harness::builder()
             .with_size(egui::vec2(480.0, 300.0))
             .build_ui(|ui| {

@@ -73,14 +73,14 @@ describe("a scanned QR code", () => {
     expect(scannedDeviceCode("hello")).toBeNull();
   });
 
-  it("opens Sicherheit with the code, and the sign-in says where it goes on", () => {
+  it("opens the devices with the code, and the sign-in says where it goes on", () => {
     const target = approvalTarget(code("ABCD2345"));
-    expect(target).toBe("/settings/security#device=ABCD2345");
+    expect(target).toBe("/settings/devices#device=ABCD2345");
     expect(approvalCodeOf(new URL(target, "https://x").hash)).toBe("ABCD2345");
     expect(approvesDevice(target)).toBe(true);
-    // A link without a usable code still opens Sicherheit, plainly.
-    expect(approvalTarget(null)).toBe("/settings/security");
-    expect(approvesDevice("/settings/security")).toBe(false);
+    // A link without a usable code still opens the devices, plainly.
+    expect(approvalTarget(null)).toBe("/settings/devices");
+    expect(approvesDevice("/settings/devices")).toBe(false);
     expect(approvesDevice(undefined)).toBe(false);
     expect(approvalCodeOf("#devices")).toBeNull();
   });

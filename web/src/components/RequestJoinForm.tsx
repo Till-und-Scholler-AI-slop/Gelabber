@@ -13,7 +13,7 @@ import { common } from "../i18n/catalogs/common.ts";
 import { discovery } from "../i18n/catalogs/discovery.ts";
 import { Field } from "./Field.tsx";
 import { FormError } from "./FormError.tsx";
-import { GhostButton } from "./Modal.tsx";
+import { GhostButton } from "./ui/Button.tsx";
 import { SubmitButton } from "./SubmitButton.tsx";
 import "./requestJoinForm.css";
 
@@ -21,7 +21,8 @@ export function RequestJoinForm({
   asks,
   request,
   lead,
-  onClose,
+  onCancel,
+  onSent,
 }: {
   asks: Pick<Listing, "request_prompt" | "message_required">;
   /** Sends the message: `useRequestJoin` or `useRequestInvite`. */
@@ -33,9 +34,9 @@ export function RequestJoinForm({
     ) => void;
   };
   lead: ReactNode;
-  /** The dialog's: what "Abbrechen" and a sent request do. On a page the
-   * form is all there is, and what shows next is the page's to say. */
-  onClose?: () => void;
+  onCancel: () => void;
+  /** Without it the form stays; what shows next is its owner's to say. */
+  onSent?: () => void;
 }) {
   const t = useT(discovery);
   const tc = useT(common);
@@ -52,7 +53,7 @@ export function RequestJoinForm({
       setFields({ message: fieldMessage("message", code) });
       return;
     }
-    request.mutate(message, { onSuccess: onClose, onError: fromError });
+    request.mutate(message, { onSuccess: onSent, onError: fromError });
   };
 
   return (
@@ -76,7 +77,7 @@ export function RequestJoinForm({
         required={required}
         type="text"
         autoComplete="off"
-        autoFocus={onClose !== undefined}
+        autoFocus
         maxLength={MESSAGE_MAX}
         value={message}
         onChange={(event) => {
@@ -86,17 +87,15 @@ export function RequestJoinForm({
         error={errors.fields.message}
       />
       <FormError message={errors.form} reference={errors.reference} />
-      <div className={onClose ? "flex justify-end gap-2" : "flex flex-col"}>
-        {onClose ? (
-          <GhostButton onClick={onClose}>{tc("cancel")}</GhostButton>
-        ) : null}
+      <div className="flex justify-end gap-2">
+        <GhostButton onClick={onCancel}>{tc("cancel")}</GhostButton>
         <SubmitButton
-          size={onClose ? "md" : "lg"}
           pending={request.isPending}
           pendingLabel={t("request.sending")}
           cooldown={cooldown}
+          aria-disabled={(required && !message.trim()) || undefined}
         >
-          {t(onClose ? "request.submit" : "actions.request")}
+          {t("request.submit")}
         </SubmitButton>
       </div>
     </form>

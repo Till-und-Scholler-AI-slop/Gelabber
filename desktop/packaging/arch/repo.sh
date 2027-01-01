@@ -51,13 +51,13 @@ setup_builder() {
   test -n "$fpr"
 }
 
-# Builds <pkgbuild> for one tarball in a directory of its own and prints
+# Builds native/PKGBUILD for one tarball in a directory of its own and prints
 # that directory; the package and the regenerated .SRCINFO are in it.
 make_package() {
-  local pkgbuild="$1" version="$2" tarball="$3" source_url="$4" pkgrel="$5"
+  local version="$1" tarball="$2" source_url="$3" pkgrel="$4"
   local work
   work="$(mktemp -d)"
-  cp "$pkgbuild" "$work/PKGBUILD"
+  cp "$here/native/PKGBUILD" "$work/PKGBUILD"
   cp "$here/update-pkgbuild.sh" "$work/"
   chown -R "$builder" "$work"
   local name
@@ -80,7 +80,7 @@ make_package() {
 build_one() {
   local version="$1" tarball="$2" out="$3" source_url="$4" pkgrel="$5"
   local work
-  work="$(make_package "$here/native/PKGBUILD" "$version" "$tarball" "$source_url" "$pkgrel")"
+  work="$(make_package "$version" "$tarball" "$source_url" "$pkgrel")"
   mkdir -p "$out/x86_64" "$out/native"
   cp "$work"/*.pkg.tar.zst "$work"/*.pkg.tar.zst.sig "$out/x86_64/"
   cp "$work/PKGBUILD" "$work/.SRCINFO" "$out/native/"

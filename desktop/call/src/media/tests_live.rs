@@ -13,7 +13,7 @@ use crate::synth::Cue;
 /// The requests the media server got, without the transport's own.
 type Asked = Arc<Mutex<Vec<String>>>;
 
-fn router_capabilities() -> Value {
+pub(super) fn router_capabilities() -> Value {
     json!({
         "codecs": [
             { "kind": "audio", "mimeType": "audio/opus", "preferredPayloadType": 100,
@@ -36,6 +36,25 @@ fn router_capabilities() -> Value {
     })
 }
 
+/// The media server's answer to `op`.
+pub(super) fn answer(op: &str) -> Value {
+    if op != "transport" {
+        return json!({});
+    }
+    let fingerprint = ["AB"; 32].join(":");
+    json!({
+        "id": "send",
+        "iceParameters": { "usernameFragment": "ufrag", "password": "a-password-of-22-or-more",
+                           "iceLite": true },
+        "iceCandidates": [{ "foundation": "1", "priority": 1, "ip": "127.0.0.1",
+                            "address": "127.0.0.1", "protocol": "udp", "port": 9,
+                            "type": "host" }],
+        "dtlsParameters": { "role": "auto", "fingerprints": [
+            { "algorithm": "sha-256", "value": fingerprint },
+        ]},
+    })
+}
+
 async fn media_server() -> (String, Asked) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
@@ -55,24 +74,12 @@ async fn media_server() -> (String, Asked) {
             };
             let request: Value = serde_json::from_str(&text).expect("JSON");
             let op = request["op"].as_str().expect("op").to_owned();
-            let fingerprint = ["AB"; 32].join(":");
             let data = match op.as_str() {
-                "transport" => json!({
-                    "id": "send",
-                    "iceParameters": { "usernameFragment": "ufrag", "password": "a-password-of-22-or-more",
-                                       "iceLite": true },
-                    "iceCandidates": [{ "foundation": "1", "priority": 1, "ip": "127.0.0.1",
-                                        "address": "127.0.0.1", "protocol": "udp", "port": 9,
-                                        "type": "host" }],
-                    "dtlsParameters": { "role": "auto", "fingerprints": [
-                        { "algorithm": "sha-256", "value": fingerprint },
-                    ]},
-                }),
                 "produce" => {
                     producers += 1;
                     json!({ "producerId": format!("producer-{producers}") })
                 }
-                _ => json!({}),
+                other => answer(other),
             };
             if !matches!(op.as_str(), "transport" | "connect") {
                 log.lock().push(op);
@@ -88,6 +95,45 @@ async fn media_server() -> (String, Asked) {
         }
     });
     (url, asked)
+}
+
+/// A seat of `session` on `sock`, without its transports.
+pub(super) fn seat(
+    session: &Arc<Session>,
+    device: core::Device,
+    sock: Arc<MediaSocket>,
+) -> Arc<Seat> {
+    Arc::new(Seat {
+        session: Arc::downgrade(session),
+        generation: 1,
+        sock,
+        rtp: device.rtp_capabilities().expect("capabilities"),
+        device,
+        can_audio: true,
+        can_video: true,
+        hardware: logic::HardwareVideo::default(),
+        ice_servers: json!([]),
+        send: tokio::sync::Mutex::new(None),
+        send_tp: Mutex::new(None),
+        recv: Mutex::new(None),
+        pause_lock: tokio::sync::Mutex::new(()),
+        watch_queue: Mutex::default(),
+        watch_lock: tokio::sync::Mutex::new(()),
+        hidden_cameras: Mutex::default(),
+        screen_mode_lock: tokio::sync::Mutex::new(()),
+        producers: Mutex::default(),
+        consumers: Mutex::default(),
+        removed: Mutex::default(),
+        pending: Mutex::default(),
+        queued: Mutex::default(),
+        consume_lock: tokio::sync::Mutex::new(()),
+        consumer_requests: tokio::sync::Semaphore::new(CONSUMER_REQUESTS),
+        codecs: Mutex::new(None),
+        states: Mutex::default(),
+        closed: AtomicBool::new(false),
+        heard: Mutex::default(),
+        runtime: tokio::runtime::Handle::current(),
+    })
 }
 
 /// A call with a seat and a running Live of the fake screen.
@@ -112,35 +158,7 @@ impl Live {
         let sock = MediaSocket::connect(&url, events).await.expect("a socket");
         let device = core::Device::new(&engine).expect("a device");
         device.load(&router_capabilities()).expect("capabilities");
-        let seat = Arc::new(Seat {
-            session: Arc::downgrade(&session),
-            generation: 1,
-            sock,
-            rtp: device.rtp_capabilities().expect("capabilities"),
-            device,
-            can_audio: true,
-            can_video: true,
-            hardware: logic::HardwareVideo::default(),
-            ice_servers: json!([]),
-            send: tokio::sync::Mutex::new(None),
-            send_tp: Mutex::new(None),
-            recv: Mutex::new(None),
-            pause_lock: tokio::sync::Mutex::new(()),
-            watch_queue: Mutex::default(),
-            watch_lock: tokio::sync::Mutex::new(()),
-            hidden_cameras: Mutex::default(),
-            screen_mode_lock: tokio::sync::Mutex::new(()),
-            producers: Mutex::default(),
-            consumers: Mutex::default(),
-            removed: Mutex::default(),
-            pending: Mutex::default(),
-            queued: Mutex::default(),
-            consume_lock: tokio::sync::Mutex::new(()),
-            codecs: Mutex::new(None),
-            states: Mutex::default(),
-            closed: AtomicBool::new(false),
-            runtime: tokio::runtime::Handle::current(),
-        });
+        let seat = seat(&session, device, sock);
         session.st.lock().seat = Some(seat.clone());
         call.inner.write(|s| s.live = true);
         session.start_screen(false).await;
@@ -193,7 +211,7 @@ impl Drop for Live {
     }
 }
 
-fn run<F: Future<Output = ()>>(test: F) {
+pub(super) fn run<F: Future<Output = ()>>(test: F) {
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -202,7 +220,7 @@ fn run<F: Future<Output = ()>>(test: F) {
         .block_on(test);
 }
 
-async fn until(what: &str, mut done: impl FnMut() -> bool) {
+pub(super) async fn until(what: &str, mut done: impl FnMut() -> bool) {
     let start = Instant::now();
     while !done() {
         assert!(start.elapsed() < Duration::from_secs(10), "{what}");
@@ -261,10 +279,7 @@ fn a_switch_during_a_reconnect_waits_for_the_next_seat() {
         assert!(!live.sends_its_source(), "nothing to send it on");
         // A publication that began before the switch sends what runs now.
         live.session.st.lock().seat = Some(live.seat.clone());
-        live.seat
-            .publish(Kind::S, &old, None, false)
-            .await
-            .expect("sent");
+        live.seat.publish(Kind::S, &old, false).await.expect("sent");
         assert!(live.sends_its_source());
         assert_eq!(live.heard(), [""; 0]);
     });

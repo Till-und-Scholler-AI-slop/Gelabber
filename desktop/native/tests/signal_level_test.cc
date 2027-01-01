@@ -8,6 +8,7 @@
 // compiler. By hand, in desktop/native:
 //   c++ -std=c++20 -O2 -I src -o level_test tests/signal_level_test.cc && ./level_test
 #include "signal_level.h"
+#include "expect.h"
 
 #include <cmath>
 #include <cstdint>
@@ -21,16 +22,6 @@ namespace
 	constexpr double kPi   = 3.14159265358979323846;
 	// 80 ms at 48 kHz, the meters' window.
 	constexpr int kWindow = 3840;
-
-	int failures = 0;
-
-	void Expect(bool holds, const std::string& what)
-	{
-		if (holds)
-			return;
-		std::printf("FAILED: %s\n", what.c_str());
-		++failures;
-	}
 
 	float Level(const std::vector<float>& samples)
 	{

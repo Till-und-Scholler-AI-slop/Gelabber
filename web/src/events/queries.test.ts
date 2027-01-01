@@ -40,7 +40,7 @@ beforeEach(async () => {
   const offGateway = attachEventsRefresh(client, stamp, "s1", {
     onEvent: (listener) => ((on.event = listener), () => {}),
     onGap: (listener) => ((on.gap = listener), () => {}),
-    onReady: (listener) => ((on.ready = listener), () => {}),
+    onCaughtUp: (listener) => ((on.ready = listener), () => {}),
     onResync: (listener) => ((on.resync = listener), () => {}),
   });
   stop = () => {

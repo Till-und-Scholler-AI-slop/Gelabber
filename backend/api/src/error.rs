@@ -7,10 +7,10 @@
 //! `error` is a stable machine code the web client switches on, `fields`
 //! carries per-field codes (`required`, `invalid`, `too_short`, `too_long`,
 //! `taken`) so the UI can render them inline in its own language. `message`
-//! is a short English fallback (`update_required` excepted: it is for apps
-//! that predate the code, in the request's language). Internal failures
-//! never leak their cause into the body; the detail goes to the `error!`
-//! log line.
+//! is a short English fallback, except for `update_required` (for apps that
+//! predate the code) and `group_member_refused`, which are in the request's
+//! language. Internal failures never leak their cause into the body; the
+//! detail goes to the `error!` log line.
 //!
 //! A 5xx body also carries `request_id`, the id of the request that failed
 //! (`request_id.rs`, also in every response's `x-request-id` header and in
@@ -90,6 +90,10 @@ pub enum ApiError {
     UpstreamQuota { retry_after: u64 },
     /// 500: anything unexpected. The string is logged, not returned.
     Internal(String),
+    /// 503: the database cannot be reached now (GEL-1103), so the same
+    /// request may work in a moment; the apps send a message again by
+    /// themselves, with its nonce. The string is logged, not returned.
+    DatabaseAway(String),
     /// 403: an operator disabled the account (`users.disabled_at`). Only
     /// answered to someone who proved the password or held a mailed link,
     /// with the operator's reason, end date and contact (GEL-176). Boxed:
@@ -356,7 +360,7 @@ impl ApiError {
             Self::QuotaExceeded => "quota_exceeded",
             Self::Upstream(_) => "upstream_unavailable",
             Self::UpstreamQuota { .. } => "upstream_quota",
-            Self::Internal(_) => "internal",
+            Self::Internal(_) | Self::DatabaseAway(_) => "internal",
             Self::AccountDisabled(_) => "account_disabled",
             Self::AccountDeactivated { .. } => "account_deactivated",
             Self::UserDeactivated => "user_deactivated",
@@ -441,7 +445,7 @@ impl ApiError {
                 StatusCode::TOO_MANY_REQUESTS
             }
             Self::Upstream(_) => StatusCode::BAD_GATEWAY,
-            Self::UpstreamQuota { .. } => StatusCode::SERVICE_UNAVAILABLE,
+            Self::UpstreamQuota { .. } | Self::DatabaseAway(_) => StatusCode::SERVICE_UNAVAILABLE,
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
             Self::AccountDisabled(_) | Self::AccountDeactivated { .. } => StatusCode::FORBIDDEN,
             Self::UserDeactivated | Self::PeerDeleted | Self::CallOver | Self::WhiteboardFull => {
@@ -533,7 +537,7 @@ impl ApiError {
             Self::UpstreamQuota { .. } => {
                 "This server has used up its GIF requests for now. Try again later."
             }
-            Self::Internal(_) => "Something went wrong on our side.",
+            Self::Internal(_) | Self::DatabaseAway(_) => "Something went wrong on our side.",
             Self::AccountDisabled(_) => "This account has been disabled.",
             Self::AccountDeactivated { deletion: Some(_) } => {
                 "This account is scheduled for deletion."
@@ -714,7 +718,9 @@ impl IntoResponse for ApiError {
         let request_id = crate::request_id::current();
         let id = request_id.as_deref();
         match &self {
-            Self::Internal(detail) => error!(error = %detail, request_id = id, "request failed"),
+            Self::Internal(detail) | Self::DatabaseAway(detail) => {
+                error!(error = %detail, request_id = id, "request failed")
+            }
             Self::Upstream(detail) => {
                 tracing::warn!(error = %detail, request_id = id, "upstream failed")
             }
@@ -749,7 +755,28 @@ impl IntoResponse for ApiError {
 
 impl From<sqlx::Error> for ApiError {
     fn from(err: sqlx::Error) -> Self {
-        Self::Internal(format!("database error: {err}"))
+        let detail = format!("database error: {err}");
+        if database_away(&err) {
+            Self::DatabaseAway(detail)
+        } else {
+            Self::Internal(detail)
+        }
+    }
+}
+
+/// Whether `err` says that the database cannot be reached: no connection in
+/// time, a broken one, or a server that is stopping, starting or full.
+/// Anything the database says about the query itself is a fault of ours,
+/// which asking again does not mend.
+fn database_away(err: &sqlx::Error) -> bool {
+    match err {
+        sqlx::Error::PoolTimedOut | sqlx::Error::Io(_) => true,
+        sqlx::Error::Database(db) => db.code().is_some_and(|code| {
+            // connection_exception; admin_shutdown, crash_shutdown,
+            // cannot_connect_now; too_many_connections.
+            code.starts_with("08") || matches!(code.as_ref(), "57P01" | "57P02" | "57P03" | "53300")
+        }),
+        _ => false,
     }
 }
 

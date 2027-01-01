@@ -56,7 +56,7 @@ vi.mock("./account.ts", async (importOriginal) => {
 
 import { dismissContrastHint, useContrastHintReset } from "./contrast.ts";
 import { setDeviceTheme, useDeviceTheme } from "./device.ts";
-import { setLocale, setTimeFormat } from "../i18n/locale.ts";
+import { setLocale } from "../i18n/locale.ts";
 import { clearToasts, useToasts } from "../components/toasts.ts";
 import { keepFileTheme } from "./keep.ts";
 import { COLOR_KEYS, contrast, contrastIssues } from "./model.ts";
@@ -81,114 +81,75 @@ afterEach(() => {
   setDeviceTheme(null);
   account.active = "dark";
   account.change.mockClear();
-  setTimeFormat("auto");
 });
 
+/** A theme's tile, and what else its "…" offers. */
+const tile = (name: string) => page.getByRole("radio", { name, exact: true });
+async function choose(name: string, entry: string) {
+  await page
+    .getByRole("button", { name: `Weitere Aktionen für „${name}“` })
+    .click();
+  await page.getByRole("menuitem", { name: entry, exact: true }).click();
+}
+const edit = () => choose(mine.name, "Bearbeiten");
+const unfoldColors = () =>
+  page.getByText("Alle Farben", { exact: true }).click();
+
 describe("themes panel", () => {
-  it("previews messages on the account's 12-hour clock", async () => {
-    setTimeFormat("h12");
-    await render(shell(true));
-    await expect.element(page.getByText("6:42 PM").last()).toBeVisible();
-    expect(page.getByText("18:42").all()).toEqual([]);
-  });
-
   it.each([
-    [
-      "en",
-      "Gelabber Dark",
-      "Gelabber Light",
-      "Copy as custom theme",
-      "Gelabber Dark – Custom",
-    ],
-    [
-      "de",
-      "Gelabber Dunkel",
-      "Gelabber Hell",
-      "Als eigenes Theme kopieren",
-      "Gelabber Dunkel – Eigene",
-    ],
+    ["en", "Gelabber Dark", "Gelabber Light", "Gelabber Dark (Custom)"],
+    ["de", "Gelabber Dunkel", "Gelabber Hell", "Gelabber Dunkel (Eigene)"],
   ] as const)(
-    "names the Gelabber presets in %s, and copies under one label",
-    async (locale, dark, light, copy, copied) => {
+    "names the Gelabber presets in %s, and copies one under a name of its own",
+    async (locale, dark, light, copied) => {
       setLocale(locale, { persist: false });
-      const screen = await render(shell(true));
-      const gallery = page.getByRole("radiogroup", {
-        name: "Themes",
-        exact: true,
-      });
-      await expect
-        .element(gallery.getByText(dark, { exact: true }))
-        .toBeVisible();
-      await expect
-        .element(gallery.getByText(light, { exact: true }))
-        .toBeVisible();
+      await render(shell(true));
+      await expect.element(tile(dark)).toBeChecked();
+      await expect.element(tile(light)).toBeVisible();
       // Proper names, and the account's own theme, stay as they are.
-      await expect
-        .element(gallery.getByText("Nord", { exact: true }))
-        .toBeVisible();
-      await expect
-        .element(gallery.getByText("Mein Abend", { exact: true }))
-        .toBeVisible();
-      await expect
-        .element(page.getByRole("heading", { name: dark }))
-        .toBeVisible();
-
-      // The toolbar and the chosen theme offer the same copy.
-      const copies = page.getByRole("button", { name: copy });
-      expect(copies.all()).toHaveLength(2);
-      await copies.first().click();
+      await expect.element(tile("Nord")).toBeVisible();
+      await expect.element(tile(mine.name)).toBeVisible();
+      await page
+        .getByRole("button", {
+          name:
+            locale === "de"
+              ? "Eigenes Theme erstellen"
+              : "Create your own theme",
+        })
+        .click();
       await expect
         .element(page.getByRole("textbox", { name: "Name" }))
         .toHaveValue(copied);
-      screen.unmount();
     },
   );
+
+  it("applies a theme with one click", async () => {
+    await render(shell(true));
+    await tile("Nord").click();
+    expect(account.change).toHaveBeenCalledExactlyOnceWith({
+      kind: "apply",
+      id: "nord",
+    });
+  });
 
   it("picks a light and a dark theme for System", async () => {
     account.active = "system";
     await render(shell(true));
-    const light = page.getByRole("combobox", { name: "Hell", exact: true });
-    const dark = page.getByRole("combobox", { name: "Dunkel", exact: true });
-    await expect.element(light).toHaveValue("light");
-    await expect.element(dark).toHaveValue("dark");
-    // Each lists its own mode, the account's own themes included.
-    const names = (select: typeof light) =>
-      [...(select.element() as HTMLSelectElement).options].map((o) => o.text);
-    expect(names(light)).toContain("Gelabber Hell mit dunklen Seitenleisten");
-    expect(names(light)).not.toContain("Nord");
-    expect(names(dark)).toEqual(expect.arrayContaining(["Nord", mine.name]));
-    await dark.selectOptions(mine.name);
+    // Both in use are marked, each in its own mode.
+    await expect.element(tile("Gelabber Hell")).toBeChecked();
+    await expect.element(tile("Gelabber Dunkel")).toBeChecked();
+    await tile(mine.name).click();
     expect(account.change).toHaveBeenCalledExactlyOnceWith({
       kind: "system",
       system: { light: "light", dark: mine.id },
     });
   });
 
-  it("switches the accent colours of servers off (GEL-232)", async () => {
+  it("keeps a theme to this device while it has one of its own", async () => {
+    setDeviceTheme("dark");
     await render(shell(true));
-    const accents = page.getByRole("switch", {
-      name: /^Akzentfarben von Servern/,
-    });
-    await expect.element(accents).toBeChecked();
-    await accents.click();
-    expect(account.change).toHaveBeenCalledExactlyOnceWith({
-      kind: "serverAccents",
-      on: false,
-    });
-  });
-
-  it("keeps a theme to this device until that is switched off", async () => {
-    await render(shell(true));
-    const own = page.getByRole("switch", {
-      name: /^Auf diesem Gerät ein anderes Theme verwenden/,
-    });
-    await expect.element(own).not.toBeChecked();
-    await own.click();
-    await page.getByRole("radio", { name: /Nord/ }).click();
-    await page.getByRole("button", { name: "Behalten" }).click();
-    expect(useDeviceTheme.getState().id).toBe("nord");
-    await own.click();
-    expect(useDeviceTheme.getState().id).toBeNull();
+    await tile("Nord").click();
+    await expect.poll(() => useDeviceTheme.getState().id).toBe("nord");
     // The account never heard of it.
     expect(account.change).not.toHaveBeenCalled();
   });
@@ -196,11 +157,12 @@ describe("themes panel", () => {
   it("gives a custom theme its own sidebar text", async () => {
     account.active = mine.id;
     await render(shell(true));
-    await page.getByRole("button", { name: "Bearbeiten" }).click();
+    await edit();
+    await unfoldColors();
     const field = page.getByLabelText("Seitenleisten: Text Hexwert");
     await expect.element(field).not.toBeInTheDocument();
     await page
-      .getByRole("switch", { name: "Eigene Textfarben für die Seitenleisten" })
+      .getByRole("switch", { name: "Eigene Textfarben für Seitenleisten" })
       .click();
     await expect.element(field).toBeVisible();
     await page.getByRole("button", { name: /speichern/i }).click();
@@ -220,12 +182,27 @@ describe("themes panel", () => {
     );
   });
 
+  it("offers every style a theme can have", async () => {
+    account.active = mine.id;
+    await render(shell(true));
+    await edit();
+    const styles = page.getByRole("radiogroup", { name: "Stil" });
+    await expect.element(styles).toBeVisible();
+    expect(
+      styles
+        .getByRole("radio")
+        .elements()
+        .map((style) => style.textContent),
+    ).toEqual(["Klar", "Weich", "Terminal"]);
+  });
+
   // GEL-229: text has to stay readable on every point of a gradient.
   it("saves a gradient only once its contrast is right", async () => {
     account.active = mine.id;
     await render(shell(true));
-    await page.getByRole("button", { name: "Bearbeiten" }).click();
-    await page.getByRole("switch", { name: "Verlauf im Hintergrund" }).click();
+    await edit();
+    await unfoldColors();
+    await page.getByRole("switch", { name: "Hintergrund" }).click();
     const second = page.getByLabelText("Hintergrund: zweite Farbe Hexwert");
     await expect.element(second).toBeVisible();
     await page
@@ -236,9 +213,7 @@ describe("themes panel", () => {
     const save = page.getByRole("button", { name: "Speichern und anwenden" });
     await expect.element(save).toBeDisabled();
     await expect
-      .element(
-        page.getByText(/Ein Theme mit Verlauf lässt sich erst speichern/),
-      )
+      .element(page.getByText("Noch nicht lesbar genug zum Speichern."))
       .toBeVisible();
     await page.getByRole("button", { name: "Kontraste verbessern" }).click();
     const { theme } = useThemePreview.getState().draft!;
@@ -252,7 +227,7 @@ describe("themes panel", () => {
 
   it("keeps a theme tried on while looking around, until Esc", async () => {
     const screen = await render(shell(true));
-    await page.getByRole("radio", { name: /Nord/ }).click();
+    await choose("Nord", "Vorschau");
     const bar = page.getByRole("region", { name: "Angezeigtes Theme" });
     await expect
       .element(bar.getByRole("status"))
@@ -274,9 +249,10 @@ describe("themes panel", () => {
   it("tries a draft on in the app and still has it afterwards", async () => {
     account.active = mine.id;
     const screen = await render(shell(true));
-    await page.getByRole("button", { name: "Bearbeiten" }).click();
+    await edit();
     await page.getByRole("textbox", { name: "Name" }).fill("Mein Morgen");
-    await page.getByRole("button", { name: "Anprobieren" }).click();
+    await page.getByRole("button", { name: "Weitere Aktionen" }).click();
+    await page.getByRole("menuitem", { name: "Vorschau" }).click();
     await screen.rerender(shell(false));
     const bar = page.getByRole("region", { name: "Angezeigtes Theme" });
     await expect
@@ -294,7 +270,7 @@ describe("themes panel", () => {
   it("rolls eight new colours into the draft without saving it", async () => {
     account.active = mine.id;
     await render(shell(true));
-    await page.getByRole("button", { name: "Bearbeiten" }).click();
+    await edit();
     await page.getByRole("button", { name: "Zufällige Farben" }).click();
     const draft = useThemePreview.getState().draft!.theme;
     for (const key of COLOR_KEYS)
@@ -313,7 +289,7 @@ describe("themes panel", () => {
       },
     );
     const screen = await render(shell(true));
-    await page.getByRole("button", { name: "Bearbeiten" }).click();
+    await edit();
     const dropper = page.getByRole("button", {
       name: "Akzent vom Bildschirm aufnehmen",
     });
@@ -341,7 +317,7 @@ describe("themes panel", () => {
     await keepFileTheme(mine);
     expect(account.change).toHaveBeenCalledOnce();
     expect(useToasts.getState().toasts.at(-1)?.message).toBe(
-      "Du kannst höchstens 50 eigene Themes speichern.",
+      "Höchstens 50 eigene Themes.",
     );
   });
 });
@@ -375,7 +351,7 @@ describe("the high-contrast hint", () => {
     useContrastHintReset();
     return shell(themes);
   }
-  const hint = page.getByText("Dein Gerät ist auf mehr Kontrast eingestellt.");
+  const hint = page.getByText("Dein Gerät nutzt hohen Kontrast.");
   const use = (name: string) =>
     page.getByRole("button", { name: `„${name}“ verwenden` });
 
@@ -410,16 +386,12 @@ describe("the high-contrast hint", () => {
   it("says nothing with a high-contrast theme or without the system's request", async () => {
     account.active = "high-contrast-light";
     const screen = await render(<App />);
-    await expect
-      .element(page.getByRole("heading", { name: "Hoher Kontrast hell" }))
-      .toBeVisible();
+    await expect.element(tile("Hoher Kontrast hell")).toBeVisible();
     await expect.element(hint).not.toBeInTheDocument();
     account.active = "dark";
     system.set(false);
     await screen.rerender(<App />);
-    await expect
-      .element(page.getByRole("heading", { name: "Gelabber Dunkel" }))
-      .toBeVisible();
+    await expect.element(tile("Gelabber Dunkel")).toBeVisible();
     await expect.element(hint).not.toBeInTheDocument();
   });
 
@@ -430,9 +402,7 @@ describe("the high-contrast hint", () => {
     // Also when the area opens again.
     await screen.rerender(<App themes={false} />);
     await screen.rerender(<App />);
-    await expect
-      .element(page.getByRole("heading", { name: "Gelabber Dunkel" }))
-      .toBeVisible();
+    await expect.element(tile("Gelabber Dunkel")).toBeVisible();
     await expect.element(hint).not.toBeInTheDocument();
     // Off and on again while the area is closed.
     await screen.rerender(<App themes={false} />);

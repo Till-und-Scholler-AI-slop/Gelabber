@@ -1,20 +1,19 @@
-// "Ton und Bild" on someone else's Live: its volume and mute (GEL-215), then
-// "Bildqualität" (GEL-32). There a viewer on a weak download chooses for
-// itself whether the Live keeps sharp text (the frame rate drops first) or
-// stays smooth (the resolution drops first); "Wie gesendet" follows the
-// owner's "Text scharf halten". The quality holds for this call. "Eigenes
-// Fenster" (GEL-238) is there for every picture of someone else.
+// The menu of a picture on the stage, behind its "…" and a right click. For
+// someone else's Live: its volume (GEL-215), what gives way on a weak
+// download (GEL-32), which holds for this call, a window of its own
+// (GEL-238) and the end of watching. For every picture: in front or not.
 
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef } from "react";
 
-import { CheckIcon, ExternalIcon, GearIcon } from "../components/Icons.tsx";
+import { GearIcon, MoreIcon } from "../components/Icons.tsx";
 import { IconButton } from "../components/ui/IconButton.tsx";
 import { Popover } from "../components/ui/Popover.tsx";
 import { notifyError } from "../components/toasts.ts";
+import { VolumeLine } from "../components/VolumeLine.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { voice } from "../i18n/catalogs/voice.ts";
-import { LiveSoundSettings } from "./LiveSound.tsx";
-import { PictureStatsSwitch } from "./PictureStats.tsx";
+import { CallMenu, CallMenuItem } from "./callMenu.tsx";
+import { liveVolumeOf, MAX_LIVE_VOLUME, useLiveVolumes } from "./liveVolume.ts";
 import {
   canPopOut,
   popIn,
@@ -24,86 +23,150 @@ import {
   type CallPicture,
 } from "./popout.ts";
 import { setLiveViewMode, useVoice, type LiveViewMode } from "./session.ts";
-import "./room.css";
+import { useMediaSettings } from "./settings.ts";
 
-const CHOICES = [
-  { mode: null, label: "view.auto", hint: "view.autoHint" },
-  { mode: "sharp", label: "view.sharp", hint: "view.sharpHint" },
-  { mode: "smooth", label: "view.smooth", hint: "view.smoothHint" },
-] as const satisfies readonly {
-  mode: LiveViewMode | null;
-  label: string;
-  hint: string;
-}[];
+const ON_BAD_CONNECTION = [
+  { mode: null, label: "view.auto" },
+  { mode: "sharp", label: "view.sharp" },
+  { mode: "smooth", label: "view.smooth" },
+] as const satisfies readonly { mode: LiveViewMode | null; label: string }[];
 
 export function PictureMenu({
+  open,
+  onOpen,
   liveOwner,
   picture,
   name,
+  pinned = false,
+  onPin,
+  onStopWatching,
   strip = false,
 }: {
+  open: boolean;
+  onOpen: (open: boolean) => void;
   /** Whose watched Live it is; without one, a camera or the own Live. */
   liveOwner: string | undefined;
   /** The picture, if it is someone else's and plays here. */
   picture: CallPicture | undefined;
   name: string;
+  pinned?: boolean;
+  onPin?: () => void;
+  onStopWatching?: () => void;
+  /** In the strip of the full screen, which has its volume and the end of
+   * watching beside it. */
   strip?: boolean;
 }) {
   const t = useT(voice);
   const anchor = useRef<HTMLButtonElement>(null);
-  const [open, setOpen] = useState(false);
-  const toggle = () => setOpen((was) => !was);
-  const label = t(liveOwner ? "view.label" : "view.options");
+  const close = () => onOpen(false);
+  const movable = picture !== undefined && canPopOut();
+  if (!liveOwner && !movable && !onPin) return null;
+  const label = t("view.optionsLabel", { name });
   return (
     <>
       {strip ? (
         <button
           ref={anchor}
           type="button"
-          aria-haspopup="dialog"
+          aria-label={label}
+          aria-haspopup="menu"
           aria-expanded={open}
           className="voice-watch-button"
-          onClick={toggle}
+          onClick={() => onOpen(!open)}
         >
           <GearIcon size={16} />
-          <span>{label}</span>
         </button>
       ) : (
         <IconButton
           ref={anchor}
           size="sm"
           label={label}
-          aria-haspopup="dialog"
+          title={t("view.options")}
+          aria-haspopup="menu"
           aria-expanded={open}
-          icon={<GearIcon size={16} />}
-          onClick={toggle}
-          className={`voice-video-action${liveOwner ? "" : " voice-picture-options"}`}
+          icon={<MoreIcon size={16} />}
+          onClick={() => onOpen(!open)}
+          className="voice-video-action"
         />
       )}
       <Popover
         open={open}
-        onClose={() => setOpen(false)}
+        onClose={close}
         anchor={anchor}
-        label={t(liveOwner ? "view.menuLabel" : "view.optionsLabel", { name })}
+        label={label}
+        role="menu"
         placement={strip ? "top-end" : "bottom-end"}
-        className="voice-share-menu"
+        className="voice-call-popover"
       >
-        {liveOwner ? (
-          <>
-            <LiveChoices userId={liveOwner} onDone={() => setOpen(false)} />
-            <div role="separator" className="voice-menu-separator" />
-          </>
-        ) : null}
-        {picture && canPopOut() ? (
-          <PopoutItem picture={picture} onDone={() => setOpen(false)} />
-        ) : null}
-        <PictureStatsSwitch />
+        <CallMenu>
+          {liveOwner ? (
+            <>
+              {strip ? null : (
+                <>
+                  <LiveVolumeLine owner={liveOwner} />
+                  <hr className="shell-menu-separator" />
+                </>
+              )}
+              <OnBadConnection userId={liveOwner} onDone={close} />
+              {movable || onPin || onStopWatching ? (
+                <hr className="shell-menu-separator" />
+              ) : null}
+            </>
+          ) : null}
+          {onPin ? (
+            <CallMenuItem
+              label={t(pinned ? "tile.unpin" : "tile.pin")}
+              onSelect={() => {
+                close();
+                onPin();
+              }}
+            />
+          ) : null}
+          {movable ? <PopoutItem picture={picture} onDone={close} /> : null}
+          {onStopWatching ? (
+            <CallMenuItem
+              label={t("tile.stopWatching")}
+              onSelect={() => {
+                close();
+                onStopWatching();
+              }}
+            />
+          ) : null}
+        </CallMenu>
       </Popover>
     </>
   );
 }
 
-function PopoutItem({
+function LiveVolumeLine({ owner }: { owner: string }) {
+  const t = useT(voice);
+  const live = useLiveVolumes((s) => liveVolumeOf(owner, s.lives));
+  const allMuted = useMediaSettings((s) => s.sourceAudioMuted);
+  const deafened = useVoice((s) => s.deafened);
+  const { setVolume, setMuted } = useLiveVolumes.getState();
+  return (
+    <VolumeLine
+      label={t("liveSound.volumeOne")}
+      volume={live.volume}
+      max={MAX_LIVE_VOLUME}
+      muted={live.muted || allMuted}
+      disabled={deafened}
+      onVolume={(volume) => setVolume(owner, volume)}
+      mute={{
+        label: t("liveSound.off"),
+        onChange: (muted) => {
+          // The sound of all Lives is off: this one's button brings it back.
+          if (allMuted)
+            useMediaSettings.getState().patch({ sourceAudioMuted: false });
+          setMuted(owner, muted);
+        },
+      }}
+    />
+  );
+}
+
+/** "Eigenes Fenster", or back out of it. */
+export function PopoutItem({
   picture: { userId, kind },
   onDone,
 }: {
@@ -112,15 +175,16 @@ function PopoutItem({
 }) {
   const t = useT(voice);
   const out = usePoppedOut({ userId, kind });
+  const offered = canPopOut();
   useEffect(
-    () => (out ? undefined : preparePopout({ userId, kind })),
-    [userId, kind, out],
+    () => (out || !offered ? undefined : preparePopout({ userId, kind })),
+    [userId, kind, out, offered],
   );
+  if (!offered) return null;
   return (
-    <button
-      type="button"
-      className="voice-menu-item"
-      onClick={() => {
+    <CallMenuItem
+      label={t(out ? "tile.popIn" : "tile.popOut")}
+      onSelect={() => {
         if (out) popIn();
         else
           popOut({ userId, kind }).catch(() =>
@@ -128,16 +192,11 @@ function PopoutItem({
           );
         onDone();
       }}
-    >
-      <ExternalIcon size={17} />
-      <span>
-        <strong>{t(out ? "tile.popIn" : "tile.popOut")}</strong>
-      </span>
-    </button>
+    />
   );
 }
 
-function LiveChoices({
+function OnBadConnection({
   userId,
   onDone,
 }: {
@@ -147,66 +206,19 @@ function LiveChoices({
   const t = useT(voice);
   const current = useVoice((s) => s.liveViewModes[userId] ?? null);
   return (
-    <>
-      <div
-        role="group"
-        aria-label={t("liveSound.title")}
-        className="voice-quick voice-live-sound"
-      >
-        <LiveSoundSettings owner={userId} />
-      </div>
-      <h3 className="voice-live-menu-title">{t("view.quality")}</h3>
-      <div
-        role="menu"
-        aria-label={t("view.quality")}
-        className="voice-menu"
-        onKeyDown={walkRadios}
-      >
-        {CHOICES.map((choice) => (
-          <button
-            key={choice.label}
-            type="button"
-            role="menuitemradio"
-            aria-checked={current === choice.mode}
-            data-view-mode={choice.mode ?? "auto"}
-            className="voice-menu-item"
-            onClick={() => {
-              onDone();
-              setLiveViewMode(userId, choice.mode);
-            }}
-          >
-            {current === choice.mode ? (
-              <CheckIcon size={17} />
-            ) : (
-              <span className="voice-menu-check" aria-hidden="true" />
-            )}
-            <span>
-              <strong>{t(choice.label)}</strong>
-              <small>{t(choice.hint)}</small>
-            </span>
-          </button>
-        ))}
-      </div>
-    </>
+    <div role="group" aria-label={t("view.quality")}>
+      <h3 className="ui-section">{t("view.quality")}</h3>
+      {ON_BAD_CONNECTION.map(({ mode, label }) => (
+        <CallMenuItem
+          key={label}
+          label={t(label)}
+          checked={current === mode}
+          onSelect={() => {
+            onDone();
+            setLiveViewMode(userId, mode);
+          }}
+        />
+      ))}
+    </div>
   );
-}
-
-/** Up, down, Home and End walk the choices, as in any menu. */
-function walkRadios(event: KeyboardEvent<HTMLElement>): void {
-  if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
-  const items = [
-    ...event.currentTarget.querySelectorAll<HTMLElement>(
-      '[role="menuitemradio"]',
-    ),
-  ];
-  event.preventDefault();
-  const at = items.indexOf(document.activeElement as HTMLElement);
-  const next =
-    event.key === "Home"
-      ? 0
-      : event.key === "End"
-        ? items.length - 1
-        : (at + (event.key === "ArrowDown" ? 1 : -1) + items.length) %
-          items.length;
-  items[next]?.focus();
 }

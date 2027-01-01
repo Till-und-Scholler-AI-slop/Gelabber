@@ -2,18 +2,15 @@
 //! components/RailFolderDialog.tsx): what a new one holds and is called, and
 //! another name for one.
 
-use egui::{Ui, vec2};
+use egui::Ui;
 use gelabber_client::FOLDER_NAME_MAX;
 use gelabber_i18n::{common as common_texts, shell};
 use uuid::Uuid;
 
 use super::order;
 use crate::app::AppCtx;
-use crate::screens::shell::overlays::confirm::check_row;
 use crate::screens::shell::state::{self, Dialog};
-use crate::text::{self, Block};
-use crate::theme::Theme;
-use crate::widgets::{Button, Modal, TextField};
+use crate::widgets::{Button, Modal, TextField, float};
 
 /// The list of servers scrolls above this height.
 const LIST_MAX: f32 = 240.0;
@@ -74,7 +71,6 @@ pub(in crate::screens::shell) fn dialog(ui: &mut Ui, app: &AppCtx, edit: &mut Ed
             ui.spacing_mut().item_spacing.y = 20.0;
             let field = TextField::new("rail-folder-name", &mut edit.name)
                 .label(shell::rail_folder_name())
-                .hint(Some(shell::rail_folder_name_hint()))
                 .autofocus(true)
                 .char_limit(FOLDER_NAME_MAX)
                 .show(ui);
@@ -84,18 +80,13 @@ pub(in crate::screens::shell) fn dialog(ui: &mut Ui, app: &AppCtx, edit: &mut Ed
                 servers(ui, app, *server, chosen);
                 possible = !chosen.is_empty();
             }
-            ui.allocate_ui_with_layout(
-                vec2(ui.available_width(), 36.0),
-                egui::Layout::right_to_left(egui::Align::Center),
-                |ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    let button = Button::new(submit_label).primary().disabled(!possible);
-                    submit |= ui.add(button).clicked();
-                    done = ui
-                        .add(Button::new(common_texts::cancel()).ghost())
-                        .clicked();
-                },
-            );
+            crate::widgets::modal::footer(ui, |ui| {
+                let button = Button::new(submit_label).primary().needs(possible);
+                submit |= ui.add(button).clicked();
+                done = ui
+                    .add(Button::new(common_texts::cancel()).ghost())
+                    .clicked();
+            });
             if submit && possible {
                 save(ui.ctx(), app, edit);
                 done = true;
@@ -108,7 +99,6 @@ pub(in crate::screens::shell) fn dialog(ui: &mut Ui, app: &AppCtx, edit: &mut Ed
 
 /// The servers to put with `server`, `chosen` ones ticked.
 fn servers(ui: &mut Ui, app: &AppCtx, server: Uuid, chosen: &mut Vec<Uuid>) {
-    let c = Theme::of(ui.ctx()).c;
     let (name, others) = app.client.with_state(|s| {
         let others: Vec<(Uuid, String)> = s
             .servers
@@ -122,23 +112,22 @@ fn servers(ui: &mut Ui, app: &AppCtx, server: Uuid, chosen: &mut Vec<Uuid>) {
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 8.0;
         let legend = shell::rail_folder_with(&name);
-        let block = Block::wrapped(ui, &legend, text::UI, c.text, ui.available_width());
-        let (rect, response) = ui.allocate_exact_size(block.size(), egui::Sense::hover());
-        crate::widgets::announce(&response, egui::Role::Label, &legend);
-        block.paint(ui.painter(), rect.min);
-        egui::ScrollArea::vertical()
-            .id_salt("rail-folder-servers")
-            .max_height(LIST_MAX)
-            .show(ui, |ui| {
-                let was = std::mem::take(chosen);
-                for (id, name) in &others {
-                    let mut on = was.contains(id);
-                    check_row(ui, &format!("rail-folder-{id}"), name, &mut on, true);
-                    if on {
-                        chosen.push(*id);
+        float::section(ui, &legend);
+        float::list(ui, "rail-folder-servers", LIST_MAX, |ui| {
+            for (id, name) in &others {
+                let at = chosen.iter().position(|other| other == id);
+                let row = float::Row::new(name)
+                    .tall()
+                    .role(egui::Role::CheckBox)
+                    .checked(at.is_some());
+                if row.show(ui).clicked() {
+                    match at {
+                        Some(at) => drop(chosen.remove(at)),
+                        None => chosen.push(*id),
                     }
                 }
-            });
+            }
+        });
     });
 }
 

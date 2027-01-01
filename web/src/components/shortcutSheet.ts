@@ -134,7 +134,7 @@ const SHEET = [
         on: ["V"],
         label: "shortcuts.callChannel",
       },
-      { id: "cinema", on: ["K"], label: "shortcuts.cinema" },
+      { id: "stageFull", on: ["F"], label: "shortcuts.stageFullscreen" },
       { id: "voiceChat", on: ["C"], label: "shortcuts.voiceChat" },
       {
         id: "fullscreenMute",
@@ -343,14 +343,20 @@ function printed(key: string): string {
   return named ? translate(shell, named) : (PRINTED[key] ?? key);
 }
 
+const MAC_ORDER = ["ctrl", "alt", "shift", "mod"] as const;
+
 /** A row's keys as the keyboard prints them. */
 function shownKeys(row: Row, mac: boolean): string[] {
   const names = keyNames(mac);
   // The interface language, not the keyboard's layout, which a page
   // cannot read.
   const keys = (currentLocale() === "de" && row.german) || row;
+  // A Mac prints ⌘ last, right before the key.
+  const held = mac
+    ? MAC_ORDER.filter((modifier) => keys.with?.includes(modifier))
+    : (keys.with ?? []);
   return [
-    ...(keys.with ?? []).map((modifier) => names[modifier]),
+    ...held.map((modifier) => names[modifier]),
     keys.on.map(printed).join(" / "),
   ];
 }

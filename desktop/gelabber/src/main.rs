@@ -138,8 +138,13 @@ impl Desktop {
 }
 
 impl eframe::App for Desktop {
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.platform.logic(ctx, self.launcher.page());
+        if let Some(app) = self.launcher.app() {
+            let away = self.platform.away(ctx);
+            let now = std::time::Instant::now();
+            app.drop_unseen_pictures(ctx, away, now, frame.wgpu_render_state());
+        }
         for link in self.platform.take_links() {
             self.launcher.open_link(ctx, &link);
         }
@@ -151,7 +156,6 @@ impl eframe::App for Desktop {
             test.frame();
         }
         eframe::App::ui(&mut self.launcher, ui, frame);
-        self.platform.paint(ui.ctx());
     }
 
     fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
@@ -160,6 +164,9 @@ impl eframe::App for Desktop {
 
     fn on_exit(&mut self) {
         self.platform.on_exit();
+        if let Some(app) = self.launcher.app() {
+            app.client().finish_deletes();
+        }
     }
 }
 
@@ -179,8 +186,11 @@ fn native_options(viewport: egui::ViewportBuilder, software: bool) -> eframe::Na
         renderer: eframe::Renderer::Wgpu,
         ..Default::default()
     };
-    if software && let WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup {
-        setup.native_adapter_selector = Some(Arc::new(software_adapter));
+    if let WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup {
+        platform::graphics::lend_small_blocks(setup);
+        if software {
+            setup.native_adapter_selector = Some(Arc::new(software_adapter));
+        }
     }
     options
 }

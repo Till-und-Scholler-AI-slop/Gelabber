@@ -354,9 +354,13 @@ async fn publish_count(state: &AppState, server_id: Uuid, channel_id: Uuid) {
     let found = async {
         let holders = access::holders(&state.db, server_id, Permissions::FLAG_MODERATION).await?;
         let counts: Vec<(Uuid, i64)> = sqlx::query_as(
-            "SELECT h.id, (SELECT count(*) FROM message_flags f \
-                            WHERE f.server_id = $1 AND f.status = $2 \
-                              AND flag_visible_to(f.channel_id, f.server_id, h.id)) \
+            // Many flags lie in few channels: each channel is checked once per
+            // holder, not each flag. Only MATERIALIZED keeps that order.
+            "WITH open AS MATERIALIZED ( \
+                SELECT channel_id, count(*) AS flags FROM message_flags \
+                WHERE server_id = $1 AND status = $2 GROUP BY channel_id) \
+             SELECT h.id, (SELECT COALESCE(sum(o.flags), 0)::bigint FROM open o \
+                            WHERE flag_visible_to(o.channel_id, $1, h.id)) \
              FROM unnest($3::uuid[]) AS h(id) \
              WHERE flag_visible_to($4, $1, h.id)",
         )

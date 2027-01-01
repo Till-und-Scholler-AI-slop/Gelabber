@@ -99,15 +99,15 @@ export function noticeFieldMessages(
 
 /** Asks, then removes the active notice; `refresh` reads it again after. */
 export function removeNotice(refresh: () => void) {
-  const failed = translate(operator, "toasts.noticeRemoveFailed");
   return askThenRun({
     title: translate(operator, "dialogs.removeNoticeTitle"),
     message: translate(operator, "dialogs.removeNoticeMessage"),
     confirmLabel: translate(operator, "notice.remove"),
     run: () => remote.removeNotice(),
     done: translate(operator, "toasts.noticeRemoved"),
-    failed,
-    gone: failed,
+    failed: translate(operator, "toasts.noticeRemoveFailed"),
+    // The route answers without a notice too: only operators find it.
+    gone: translate(operator, "toasts.operatorGone"),
     refresh,
   });
 }

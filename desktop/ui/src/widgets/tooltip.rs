@@ -1,12 +1,13 @@
 //! The custom tooltip (`.server-tile-tip`, index.css): elevated box,
 //! padding 7px 10px, a 600 title line and meta lines under it, 2px apart:
-//! muted, or a call in the text colour after the speaker or the LIVE tag,
-//! or the quietest in `subtle`. First hover waits 200ms (tooltipTiming.ts).
+//! muted, or a call in the text colour after the speaker or the LIVE tag.
+//! First hover waits 200ms (tooltipTiming.ts).
 
-use egui::{Align2, Id, Order, Pos2, Rect, Response, Stroke, StrokeKind, Vec2, pos2};
+use egui::{Align2, Id, Order, Pos2, Rect, Response, Vec2, pos2};
 
+use super::motion::{self, Entrance};
 use crate::icons::{self, Icon};
-use crate::text::{self, Block, TextStyle};
+use crate::text::{self, Block};
 use crate::theme::{Theme, corner};
 
 const DELAY: f64 = 0.2;
@@ -31,12 +32,8 @@ enum Line<'a> {
     Meta(&'a str),
     /// In the text colour after its lead.
     Call(Lead, &'a str),
-    /// `--lr-subtle`: the quietest line.
-    Quiet(&'a str),
 }
 
-/// `.server-tile-tip-live`: the LIVE tag's 10px caps, 5px either side.
-const LIVE_TAG: TextStyle = TextStyle::new(10.0, 700.0, 1.4).tracking(0.04);
 /// The lead's room before a call's text: its width and the 6px gap.
 const SPEAKER_W: f32 = 13.0;
 const GAP: f32 = 6.0;
@@ -89,22 +86,10 @@ impl<'a> Tooltip<'a> {
         self
     }
 
-    /// More muted lines under the title, each on its own.
-    pub fn details(mut self, lines: impl IntoIterator<Item = &'a str>) -> Self {
-        self.details.extend(lines.into_iter().map(Line::Meta));
-        self
-    }
-
     /// Calls, each a line in the text colour after its lead.
     pub fn calls(mut self, lines: impl IntoIterator<Item = (Lead, &'a str)>) -> Self {
         self.details
             .extend(lines.into_iter().map(|(lead, text)| Line::Call(lead, text)));
-        self
-    }
-
-    /// The quietest line, if there is one: where a click leads.
-    pub fn quiet(mut self, line: Option<&'a str>) -> Self {
-        self.details.extend(line.map(Line::Quiet));
         self
     }
 
@@ -161,7 +146,10 @@ impl<'a> Tooltip<'a> {
         .fixed_pos(pos)
         .pivot(align)
         .interactable(false)
+        .fade_in(false)
         .show(ctx, |ui| {
+            let shown = motion::shown(ctx, ui.layer_id(), Entrance::Fade);
+            ui.multiply_opacity(shown.content);
             let max = 260.0 - 20.0 - 2.0;
             let title = Block::wrapped(ui, self.title, text::UI.weight(600.0), c.text, max);
             // Each line: its lead (the LIVE tag's text or the speaker's
@@ -171,12 +159,9 @@ impl<'a> Tooltip<'a> {
                 .iter()
                 .map(|line| match *line {
                     Line::Meta(d) => (None, None, Block::wrapped(ui, d, text::META, c.muted, max)),
-                    Line::Quiet(d) => {
-                        (None, None, Block::wrapped(ui, d, text::META, c.subtle, max))
-                    }
                     Line::Call(lead, d) => {
                         let tag = (lead == Lead::Live)
-                            .then(|| Block::single(ui, "LIVE", LIVE_TAG, c.on_live));
+                            .then(|| Block::single(ui, "LIVE", text::CAPS, c.on_live));
                         let lead_w = tag.as_ref().map_or(SPEAKER_W, |t| t.width() + 10.0);
                         let block = Block::wrapped(ui, d, text::META, c.text, max - lead_w - GAP);
                         (Some(lead), tag, block)
@@ -203,14 +188,7 @@ impl<'a> Tooltip<'a> {
             let size = Vec2::new(inner_w + 22.0, inner_h + 16.0);
             let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
             let painter = ui.painter();
-            painter.add(theme.shadow_1.as_shape(rect, corner(theme.radius.sm)));
-            painter.rect(
-                rect,
-                corner(theme.radius.sm),
-                c.elevated,
-                Stroke::new(1.0, c.border),
-                StrokeKind::Inside,
-            );
+            super::float::frame(painter, &theme, rect, 1.0);
             let left = rect.left() + 11.0;
             let mut y = rect.top() + 8.0;
             title.paint(painter, Pos2::new(left, y));

@@ -6,8 +6,8 @@ import { useId, useState, type FormEvent } from "react";
 
 import { ActionRow } from "../components/ActionRow.tsx";
 import { LoadError } from "../components/LoadError.tsx";
-import { GhostButton, Modal } from "../components/Modal.tsx";
-import { Button } from "../components/ui/Button.tsx";
+import { Modal } from "../components/Modal.tsx";
+import { Button, GhostButton } from "../components/ui/Button.tsx";
 import { buttonClass } from "../components/ui/buttonClass.ts";
 import { Checkbox } from "../components/ui/Checkbox.tsx";
 import { SkeletonRows } from "../components/ui/Skeleton.tsx";
@@ -49,7 +49,7 @@ export function ExportRow({ userId }: { userId: string }) {
 
   if (!query.data) {
     return (
-      <li className="settings-action-list__state">
+      <li>
         {query.isError ? (
           <LoadError
             message={t("export.loadFailed")}
@@ -67,11 +67,12 @@ export function ExportRow({ userId }: { userId: string }) {
   const building = row.ask === "building";
   return (
     <ActionRow
+      setting="export"
       title={t("export.title")}
       hint={row.hint}
       status={status}
       action={(describedBy) => (
-        <div className="settings-action-row__buttons">
+        <>
           {row.ask ? (
             // One button through every state, and not `disabled` while the
             // archive is built: the one that asked keeps focus.
@@ -86,7 +87,7 @@ export function ExportRow({ userId }: { userId: string }) {
                 setOpen(true);
               }}
             >
-              {t(`export.${row.ask}`)}
+              {t(row.ask === "request" ? "export.ask" : `export.${row.ask}`)}
             </Button>
           ) : null}
           {row.download ? (
@@ -98,7 +99,7 @@ export function ExportRow({ userId }: { userId: string }) {
               {t("export.download")}
             </a>
           ) : null}
-        </div>
+        </>
       )}
     >
       <ExportDialog

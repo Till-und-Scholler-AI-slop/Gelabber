@@ -84,14 +84,14 @@ describe("sessionLine", () => {
 
   it("says when the device signed in and when it was last active", () => {
     expect(sessionLine(session, now)).toBe(
-      "Angemeldet am 3. Mai 2026 · Zuletzt aktiv: gestern",
+      "Zuletzt aktiv: gestern, angemeldet am 3. Mai 2026",
     );
     expect(sessionLine({ ...session, current: true }, now)).toBe(
-      "Angemeldet am 3. Mai 2026 · Zuletzt aktiv: gerade eben",
+      "Zuletzt aktiv: gerade eben, angemeldet am 3. Mai 2026",
     );
     setLocale("en", { persist: false });
     expect(sessionLine(session, now)).toBe(
-      "Signed in 3 May 2026 · Last active: yesterday",
+      "Last active: yesterday, signed in 3 May 2026",
     );
   });
 });
@@ -102,12 +102,6 @@ describe("lastActiveLabel", () => {
   const at = (d: number, h = 12) => new Date(2026, 10, d, h).toISOString();
   const other = (last_used_at: string) =>
     lastActiveLabel({ last_used_at, current: false }, now);
-
-  it("says just now for this device, whatever the time", () => {
-    expect(lastActiveLabel({ last_used_at: at(1), current: true }, now)).toBe(
-      "Zuletzt aktiv: gerade eben",
-    );
-  });
 
   it("names the local calendar day of another device", () => {
     expect(other(new Date(2026, 10, 11, 0, 5).toISOString())).toBe(

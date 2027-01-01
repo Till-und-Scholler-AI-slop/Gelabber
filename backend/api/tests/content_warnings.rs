@@ -2,7 +2,7 @@
 //! the notice asks, and what a confirmation changes. The directory's side is
 //! in `directory.rs`, the pushes' in `push.rs`.
 
-use crate::common;
+use crate::common::{self, person as register};
 
 use axum::http::{Method, StatusCode};
 use gelabber_api::AppState;
@@ -11,15 +11,6 @@ use sqlx::PgPool;
 
 use common::Client;
 use common::ws::{self, Ws, until};
-
-async fn register(state: &AppState, name: &str) -> Client {
-    let mut client = Client::with_state(state.clone());
-    client.bootstrap().await;
-    let email = format!("{name}@example.test");
-    let res = client.register(&email, "test-pass-123", name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
 
 /// Ada's server with Bob as a member, and its first text channel.
 struct Team {
@@ -115,7 +106,7 @@ async fn watching(team: &Team, client: &Client) -> Ws {
     socket
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_marked_channel_asks_each_person_once(pool: PgPool) {
     let mut team = team(pool).await;
     let mut bob_ws = watching(&team, &team.bob).await;
@@ -203,7 +194,7 @@ async fn a_marked_channel_asks_each_person_once(pool: PgPool) {
     assert_eq!(log.last().unwrap()["changes"], changes, "{log:?}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_channel_is_made_with_its_warning(pool: PgPool) {
     let mut team = team(pool).await;
     let channels = format!("/api/servers/{}/channels", team.server);
@@ -221,7 +212,7 @@ async fn a_channel_is_made_with_its_warning(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_channel_one_cannot_see_is_not_confirmed(pool: PgPool) {
     let mut team = team(pool).await;
     let path = format!("/api/channels/{}", team.channel);
@@ -237,7 +228,7 @@ async fn a_channel_one_cannot_see_is_not_confirmed(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_adult_server_asks_each_person_once(pool: PgPool) {
     let mut team = team(pool).await;
     let mut bob_ws = watching(&team, &team.bob).await;

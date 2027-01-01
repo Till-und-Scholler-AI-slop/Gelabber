@@ -5,7 +5,7 @@
 const CACHE_PREFIX = "gelabber-pwa-offline-";
 // Raise with every change to offline.html: nothing else replaces the cached
 // copy. src/pwa/worker.test.mjs fails when the page changes without it.
-const CACHE_NAME = `${CACHE_PREFIX}v5`;
+const CACHE_NAME = `${CACHE_PREFIX}v7`;
 const OFFLINE_URL = "/offline.html";
 // Pages of the app itself. API, gateway/media traffic, attachment downloads
 // and static files never match.
@@ -82,6 +82,34 @@ async function keepShare(request) {
   await inShareStore((shares) => shares.put(share, "waiting"));
 }
 
+// How long a page may take to answer before the offline page shows (GEL-1059).
+// Twice what a new connection took at a round trip of 3 s (7.3 s).
+const PAGE_WAIT_MS = 15_000;
+
+/** The page from the network, else the offline page. */
+async function appPage(event) {
+  const answer = await Promise.race([
+    fetch(event.request).catch(() => "failed"),
+    new Promise((resolve) => setTimeout(resolve, PAGE_WAIT_MS, "silent")),
+  ]);
+  if (typeof answer !== "string") return answer;
+  if (answer === "silent")
+    event.waitUntil(
+      reloadOnceAnswered(event.resultingClientId).catch(() => {}),
+    );
+  const cache = await caches.open(CACHE_NAME);
+  return (await cache.match(OFFLINE_URL)) ?? Response.error();
+}
+
+/** Has the offline page load its address again once the server answers. That
+ * takes a request of its own: Chromium cancels the page's when the offline
+ * page takes its place. */
+async function reloadOnceAnswered(clientId) {
+  await fetch(OFFLINE_URL, { method: "HEAD", cache: "no-store" });
+  const page = await self.clients.get(clientId);
+  page?.postMessage({ type: "gelabber:answered" });
+}
+
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   const url = new URL(request.url);
@@ -110,14 +138,7 @@ self.addEventListener("fetch", (event) => {
   ) {
     return;
   }
-  event.respondWith(
-    fetch(request).catch(async () => {
-      const cache = await caches.open(CACHE_NAME);
-      const offline = await cache.match(OFFLINE_URL);
-      if (offline) return offline;
-      return Response.error();
-    }),
-  );
+  event.respondWith(appPage(event));
 });
 
 // Message notifications are shown through this worker's registration
@@ -192,9 +213,6 @@ async function markRead(data) {
     headers: {
       "Content-Type": "application/json",
       "X-CSRF-Token": token,
-      // The conversation may be a post, which a v0.32 server does not find
-      // without this; remove in v0.34.
-      "X-Gelabber-Knows": "forums",
     },
     body: JSON.stringify({ message_id: data.message }),
   });
@@ -439,10 +457,13 @@ async function showRecalled(data) {
       !(await strictAboutSilentPushes())
     )
       return;
-    const current = other ?? { title: data.title, body: data.body, data: null };
+    const current = other ?? { title: data.title, body: data.body };
     // The deleted message no longer counts among those the next
-    // notification of the conversation stands for.
+    // notification of the conversation stands for. A newer one on screen
+    // still counts itself.
     const left = standing(shown) - 1;
+    const kept = other && { ...other.data };
+    if (kept && typeof kept.count === "number") kept.count = Math.max(1, left);
     const told = {
       path: data.path,
       user: data.user,
@@ -457,7 +478,7 @@ async function showRecalled(data) {
       icon: current.icon || APP_ICON,
       badge: BADGE,
       actions: current.actions,
-      data: current.data ?? told,
+      data: kept ?? told,
     });
   });
 }
@@ -529,11 +550,26 @@ self.addEventListener("push", (event) => {
   );
 });
 
+// Whether this device wants push and of which kinds, as the app left it
+// (`keepChoice` in src/pwa/push.ts); nothing where it has not yet.
+async function pushChoice() {
+  try {
+    const cache = await caches.open("gelabber-push-choice");
+    const kept = await cache.match("/push-choice");
+    if (!kept) return {};
+    const { enabled, kinds } = await kept.json();
+    return { enabled, kinds };
+  } catch {
+    return {};
+  }
+}
+
 // The browser replaced this device's push subscription, or let it run out
 // (Firefox does so; Chromium and Safari rarely or never tell). Without this
 // the server would keep pushing to the old one until the app is opened
-// again (`syncPush` in src/pwa/push.ts). A session that has ended in the
-// meantime answers 401 and nothing changes.
+// again (`syncPush` in src/pwa/push.ts). The device's choice goes along:
+// the server gives a new subscription without one every push. A session
+// that has ended in the meantime answers 401 and nothing changes.
 async function renewSubscription(event) {
   let fresh = event.newSubscription ?? null;
   if (!fresh) {
@@ -551,7 +587,7 @@ async function renewSubscription(event) {
     method: "POST",
     credentials: "same-origin",
     headers: { "Content-Type": "application/json", "X-CSRF-Token": token },
-    body: JSON.stringify({ endpoint, keys }),
+    body: JSON.stringify({ endpoint, keys, ...(await pushChoice()) }),
   });
 }
 

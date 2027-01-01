@@ -6,6 +6,7 @@ import { create } from "zustand";
 
 import { api, serverNow } from "../api/client.ts";
 import { record } from "../api/shapes.ts";
+import { malformed } from "../api/wire.ts";
 import { wholeMessage } from "./api.ts";
 import { stampHolds, takeStamp, type ScopeStamp } from "../auth/scope.ts";
 import { answered } from "./reactions.ts";
@@ -40,11 +41,11 @@ export const listVoters = (
   answer: number,
   signal?: AbortSignal,
 ) =>
-  api<unknown>(votePath(messageId, answer), { signal }).then((value) =>
-    record(value) && Array.isArray(value.voters)
-      ? (value.voters as MessageAuthor[])
-      : [],
-  );
+  api<unknown>(votePath(messageId, answer), { signal }).then((value) => {
+    if (!record(value) || !Array.isArray(value.voters))
+      throw malformed("list of poll voters", value);
+    return value.voters as MessageAuthor[];
+  });
 
 export async function endPoll(
   client: QueryClient,

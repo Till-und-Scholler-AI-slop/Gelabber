@@ -1,243 +1,112 @@
-// The stage header's menu: the stage in full screen and what the stage
-// leaves out on this device (GEL-180), behind a button of its own beside
-// the views. Where the header is 640 wide or less, as beside the chat,
-// Raster, Fokus and Kino do not fit as buttons with their words: there one
-// button names the current view and the menu holds them too (GEL-512).
+// "Ansicht" in the header of a call: the stage in full screen, how it lays
+// its pictures out, and what it leaves out on this device (GEL-180).
 
-import {
-  useState,
-  type ComponentType,
-  type KeyboardEvent,
-  type RefObject,
-} from "react";
+import { useRef, useState } from "react";
 
-import {
-  CheckIcon,
-  ChevronIcon,
-  ExpandIcon,
-  MoreIcon,
-  TheaterIcon,
-} from "../components/Icons.tsx";
+import { ExpandIcon, GridIcon, RoomIcon } from "../components/Icons.tsx";
 import { Popover } from "../components/ui/Popover.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { voice } from "../i18n/catalogs/voice.ts";
+import { CallMenu, CallMenuItem, CallMenuSwitch } from "./callMenu.tsx";
 import { useMediaSettings } from "./settings.ts";
-import { STAGE_VIEWS, type StageView } from "./stageView.ts";
-import "./room.css";
 
-/** The views as entries of the menu, where the header has no room for them. */
-export type StageViews = {
-  view: StageView;
-  offered: readonly StageView[];
-  onView: (next: StageView) => void;
-  onKino: (() => void) | null;
-};
+/** A way to lay the stage out, on or off; absent where it changes nothing. */
+type Choice = { on: boolean; set: (on: boolean) => void } | null;
 
-/** With `views` one button "Raster ▾" (the current view) and in its menu
- * the offered ones to choose from, and Kino where `onKino` is given;
- * without, "…". Either way the menu goes on with the stage in full screen,
- * where `onFullscreen` is given, and what the stage leaves out. `button` is
- * the button's ref, where the focus comes back after Kino or the full
- * screen. `kino`: Kino is on (K starts it too), and the menu closes. */
 export function StageViewMenu({
-  views,
   onFullscreen,
-  kino,
-  button,
+  even,
+  room,
 }: {
-  views: StageViews | null;
   onFullscreen: (() => void) | null;
-  kino: boolean;
-  button: RefObject<HTMLButtonElement | null>;
+  /** All pictures and people the same size. */
+  even: Choice;
+  /** The people around a table. */
+  room: Choice;
 }) {
   const t = useT(voice);
+  const button = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const hideOwnPicture = useMediaSettings((s) => s.hideOwnPicture);
   const onlyWithPicture = useMediaSettings((s) => s.onlyWithPicture);
   const patch = useMediaSettings((s) => s.patch);
-  // Kino hides the header the menu hangs from.
-  if (kino && open) setOpen(false);
-  const current = STAGE_VIEWS[views?.view ?? "raster"];
-  const name = t(current.label);
-  const label = views ? t("room.viewLabel") : t("room.stageOptions");
+  const label = t("room.viewLabel");
+  const close = () => setOpen(false);
+  const pick = (choice: NonNullable<Choice>) => () => {
+    close();
+    choice.set(!choice.on);
+  };
   return (
     <>
       <button
         ref={button}
         type="button"
-        className={`voice-stage-kino ${views ? "voice-stage-view-menu" : "voice-stage-options"}`}
+        className="lr-header-icon voice-header-word"
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label={views ? t("room.viewMenu", { view: name }) : label}
+        aria-label={label}
         title={label}
         onClick={() => setOpen((was) => !was)}
       >
-        {views ? (
-          <>
-            <current.Icon size={15} />
-            <span>{name}</span>
-            <ChevronIcon size={12} />
-          </>
-        ) : (
-          <MoreIcon size={16} />
-        )}
+        <GridIcon size={18} />
+        <span aria-hidden="true">{label}</span>
       </button>
       <Popover
         open={open}
-        onClose={() => setOpen(false)}
+        onClose={close}
         anchor={button}
         label={label}
         role="menu"
         placement="bottom-end"
-        className="voice-stage-view-popover"
+        className="voice-call-popover"
       >
-        <div role="none" className="voice-menu" onKeyDown={walkItems}>
-          {views?.offered.map((view) => {
-            const { label, Icon } = STAGE_VIEWS[view];
-            return (
-              <button
-                key={view}
-                type="button"
-                role="menuitemradio"
-                aria-checked={view === views.view}
-                className="voice-menu-item"
-                onClick={() => {
-                  setOpen(false);
-                  if (view !== views.view) views.onView(view);
-                }}
-              >
-                <Icon size={17} />
-                <span>
-                  <strong>{t(label)}</strong>
-                </span>
-                {view === views.view ? (
-                  <CheckIcon size={17} className="voice-stage-view-check" />
-                ) : null}
-              </button>
-            );
-          })}
-          {views?.onKino ? (
-            <MenuAction
-              Icon={TheaterIcon}
-              label={t("room.cinema")}
-              shortcut="K"
-              onPress={views.onKino}
-              close={() => setOpen(false)}
-            />
-          ) : null}
+        <CallMenu>
           {onFullscreen ? (
-            <MenuAction
-              Icon={ExpandIcon}
-              label={t("room.stageFullscreen")}
-              onPress={onFullscreen}
-              close={() => setOpen(false)}
+            <CallMenuItem
+              icon={<ExpandIcon size={16} />}
+              label={t("tile.fullscreen")}
+              keys="F"
+              onSelect={() => {
+                close();
+                // Leaving full screen gives the focus back to it.
+                button.current?.focus();
+                onFullscreen();
+              }}
             />
           ) : null}
-          {views || onFullscreen ? (
-            <div role="separator" className="voice-menu-separator" />
+          {even ? (
+            <CallMenuItem
+              icon={<GridIcon size={16} />}
+              label={t("room.even")}
+              checked={even.on}
+              toggle
+              onSelect={pick(even)}
+            />
           ) : null}
-          <MenuSwitch
+          {room ? (
+            <CallMenuItem
+              icon={<RoomIcon size={16} />}
+              label={t("room.viewRoom")}
+              checked={room.on}
+              toggle
+              onSelect={pick(room)}
+            />
+          ) : null}
+          {onFullscreen || even || room ? (
+            <hr className="shell-menu-separator" />
+          ) : null}
+          <CallMenuSwitch
             label={t("room.hideOwnPicture")}
             on={hideOwnPicture}
             onChange={(next) => patch({ hideOwnPicture: next })}
           />
-          <MenuSwitch
+          <CallMenuSwitch
             label={t("room.onlyWithPicture")}
             on={onlyWithPicture}
             onChange={(next) => patch({ onlyWithPicture: next })}
           />
-        </div>
+        </CallMenu>
       </Popover>
     </>
   );
-}
-
-/** An entry that closes the menu and does its part. */
-function MenuAction({
-  Icon,
-  label,
-  shortcut,
-  onPress,
-  close,
-}: {
-  Icon: ComponentType<{ size?: number }>;
-  label: string;
-  shortcut?: string;
-  onPress: () => void;
-  close: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      role="menuitem"
-      aria-keyshortcuts={shortcut}
-      className="voice-menu-item"
-      onClick={() => {
-        close();
-        onPress();
-      }}
-    >
-      <Icon size={17} />
-      <span>
-        <strong>{label}</strong>
-      </span>
-      {shortcut ? (
-        <kbd className="voice-stage-view-key" aria-hidden="true">
-          {shortcut}
-        </kbd>
-      ) : null}
-    </button>
-  );
-}
-
-/** A choice that stays, with the menu open to see what it does. */
-function MenuSwitch({
-  label,
-  on,
-  onChange,
-}: {
-  label: string;
-  on: boolean;
-  onChange: (next: boolean) => void;
-}) {
-  return (
-    <button
-      type="button"
-      role="menuitemcheckbox"
-      aria-checked={on}
-      className="voice-menu-item voice-menu-switch"
-      onClick={() => onChange(!on)}
-    >
-      <span>
-        <strong>{label}</strong>
-      </span>
-      <span className="voice-menu-switch-track" aria-hidden="true" />
-    </button>
-  );
-}
-
-/** Up, down, Home and End walk the entries, as in any menu. */
-function walkItems(event: KeyboardEvent<HTMLElement>): void {
-  if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
-  const items = [
-    ...event.currentTarget.querySelectorAll<HTMLElement>(
-      '[role="menuitemradio"], [role="menuitem"], [role="menuitemcheckbox"]',
-    ),
-  ];
-  event.preventDefault();
-  const at = items.indexOf(document.activeElement as HTMLElement);
-  const down = event.key === "ArrowDown";
-  // From outside the entries (a sheet's title) ↓ goes to the first, ↑ to
-  // the last.
-  const next =
-    event.key === "Home"
-      ? 0
-      : event.key === "End"
-        ? items.length - 1
-        : at === -1
-          ? down
-            ? 0
-            : items.length - 1
-          : (at + (down ? 1 : -1) + items.length) % items.length;
-  items[next]?.focus();
 }

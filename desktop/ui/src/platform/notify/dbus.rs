@@ -168,7 +168,7 @@ fn connect(bus: Option<String>) -> Result<(Connection, bool, bool), String> {
         .and_then(|m| m.body().deserialize())
         .map_err(|e| format!("no notification service: {e}"))?; // i18n-ok
     let can = |what: &str| capabilities.iter().any(|c| c == what);
-    Ok((conn.clone(), can("body-markup"), can("actions")))
+    Ok((conn, can("body-markup"), can("actions")))
 }
 
 /// The service's `Inhibited` property (KDE Plasma's, among others): true
@@ -472,7 +472,7 @@ fn icon() -> String {
 mod tests {
     use super::*;
     use crate::platform::notify::Backend as _;
-    use crate::platform::testing::{Daemon, private_bus};
+    use gelabber_testing::{Daemon, private_bus};
     use std::sync::atomic::AtomicU32;
     use zbus::blocking::Connection;
 

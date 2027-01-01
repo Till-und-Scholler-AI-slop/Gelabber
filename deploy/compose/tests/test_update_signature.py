@@ -4,20 +4,18 @@ The fixture was signed with `npx @tauri-apps/cli@2.12.3 signer sign
 --app-version 0.14.0` (the pinned CLI desktop-native.yml signs with) and a
 throwaway key whose public half is test-updater.pub.
 """
-import importlib.util
 from pathlib import Path
 import unittest
 
 from prerequisites import requires
+from script_module import load_script
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / '.github/workflows/scripts/update_signature.py'
 FIXTURES = Path(__file__).resolve().parent / 'fixtures/update-signature'
 
 try:
-    spec = importlib.util.spec_from_file_location('update_signature', SCRIPT)
-    update_signature = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(update_signature)
+    update_signature = load_script('update_signature', SCRIPT)
 except ModuleNotFoundError:  # cryptography; desktop-native.yml installs python3-cryptography
     update_signature = None
 

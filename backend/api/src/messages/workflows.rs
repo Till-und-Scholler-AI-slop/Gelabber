@@ -4,13 +4,13 @@ use std::collections::HashMap;
 
 use axum::{
     Router,
-    extract::State,
+    extract::{Query, State},
     response::Json,
     routing::{get, put},
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::FromRow;
+use sqlx::{Connection, FromRow};
 use uuid::Uuid;
 
 use super::{Message, MessageRow, messaging_channel, written_from};
@@ -24,6 +24,7 @@ use crate::{
         protocol::{ReadSync, UserFrame},
     },
     json::Body,
+    limits,
     path::{Id, Ids},
     push,
     servers::{channel, membership},
@@ -108,6 +109,7 @@ const FOLLOWED_MAX: i64 = 200;
 // The chats of voice channels count like text channels (GEL-211). The forums
 // (GEL-272) are there for their settings, and of the posts those the account
 // follows ([`FOLLOWED_MAX`], `$4`) and any asked for by its id (`$2`, `$3`).
+// Nothing of the server `$6`.
 pub(crate) const UNREAD: &str = concat!(
     "WITH visible AS (
     SELECT c.id AS channel_id, c.id AS settings_id, c.server_id, c.category_id, sm.joined_at,
@@ -117,6 +119,7 @@ pub(crate) const UNREAD: &str = concat!(
     JOIN servers sb ON sb.id=c.server_id AND sb.blocked_at IS NULL
     WHERE c.parent_id IS NULL AND c.kind IN ('text','voice','forum','media')
       AND ($2::uuid IS NULL OR c.id=$2) AND ($3::uuid[] IS NULL OR c.id=ANY($3))
+      AND ($6::uuid IS NULL OR c.server_id<>$6)
       AND channel_visible_to(c.id, $1)
     UNION ALL
     SELECT c.id, f.id, c.server_id, f.category_id, sm.joined_at, f.id, c.name, pf.following IS TRUE
@@ -130,7 +133,9 @@ pub(crate) const UNREAD: &str = concat!(
     JOIN server_members sm ON sm.server_id=c.server_id AND sm.user_id=$1
     JOIN servers sb ON sb.id=c.server_id AND sb.blocked_at IS NULL
     LEFT JOIN post_follows pf ON pf.post_id=c.id AND pf.user_id=$1
-    WHERE channel_visible_to(c.id, $1)
+    -- By the asked id, so that only the posts asked for are checked: a plan
+    -- may read every post of the account's servers before this join.
+    WHERE ($6::uuid IS NULL OR c.server_id<>$6) AND channel_visible_to(asked.id, $1)
     UNION ALL
     SELECT c.id, c.id, c.server_id, c.category_id, cm.joined_at, NULL, NULL, false
     FROM channels c JOIN channel_members cm ON cm.channel_id=c.id AND cm.user_id=$1
@@ -164,19 +169,24 @@ pub(crate) const UNREAD: &str = concat!(
     -- Without a read position since joining, everything since joining is
     -- unread: that range is walked by time, so a quiet channel costs one
     -- index probe instead of its whole history (issue #277). With one, by
-    -- order from it. The ORDER BY keeps the planner on those indexes.
+    -- order from it.
+    -- Three spellings keep the planner on those indexes, whatever it takes
+    -- the channel's size for: it plans `LIMIT (SELECT n)` for a part of the
+    -- rows, so reading them all to sort them looks dear; `ANY(ARRAY[…])`
+    -- with the channel first in the ORDER BY rules out the time index of
+    -- the whole instance, which a quiet channel would walk in vain.
     CASE WHEN r.created_order IS NULL OR r.message_at<v.joined_at THEN
-      (SELECT count(*) FROM (SELECT 1 FROM messages m WHERE m.channel_id=v.channel_id AND m.author_id<>$1
+      (SELECT count(*) FROM (SELECT 1 FROM messages m WHERE m.channel_id=ANY(ARRAY[v.channel_id]) AND m.author_id<>$1
         AND NOT m.sender_only AND ",
     counts_for!(),
     " AND m.created_at>=v.joined_at AND (r.created_order IS NULL OR m.created_order>r.created_order)
-        ORDER BY m.created_at DESC LIMIT 100) bounded)
+        ORDER BY m.channel_id, m.created_at DESC LIMIT (SELECT 100)) bounded)
     ELSE
       (SELECT count(*) FROM (SELECT 1 FROM messages m WHERE m.channel_id=v.channel_id AND m.author_id<>$1
         AND NOT m.sender_only AND ",
     counts_for!(),
     " AND m.created_at>=v.joined_at AND m.created_order>r.created_order
-        ORDER BY m.created_order DESC LIMIT 100) bounded)
+        ORDER BY m.created_order DESC LIMIT (SELECT 100)) bounded)
     END AS unread_count,
     -- In a followed post every message of a person counts as an answer to the
     -- user would,
@@ -187,14 +197,14 @@ pub(crate) const UNREAD: &str = concat!(
       (SELECT count(*) FROM (SELECT 1 FROM messages m WHERE m.channel_id=v.channel_id AND m.author_id<>$1 AND m.system IS NULL
         AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE b.blocker_id=$1 AND b.blocked_id=m.author_id)
         AND m.created_at>=v.joined_at AND (r.created_order IS NULL OR m.created_order>r.created_order)
-        ORDER BY m.created_order DESC LIMIT 100) bounded)
+        ORDER BY m.created_order DESC LIMIT (SELECT 100)) bounded)
     WHEN r.created_order IS NULL OR r.message_at<v.joined_at THEN
       (SELECT count(*) FROM (SELECT m.mentions, m.mentions_everyone, m.content, m.mention_roles, m.reply_to FROM messages m
-        WHERE m.channel_id=v.channel_id AND (m.mentions_everyone OR m.mentions<>'{}') AND m.author_id<>$1
+        WHERE m.channel_id=ANY(ARRAY[v.channel_id]) AND (m.mentions_everyone OR m.mentions<>'{}') AND m.author_id<>$1
         AND NOT m.sender_only
         AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE b.blocker_id=$1 AND b.blocked_id=m.author_id)
         AND m.created_at>=v.joined_at AND (r.created_order IS NULL OR m.created_order>r.created_order)
-        ORDER BY m.created_at DESC LIMIT 1000) recent
+        ORDER BY m.channel_id, m.created_at DESC LIMIT (SELECT 1000)) recent
         WHERE ($1=ANY(recent.mentions) OR recent.mentions_everyone) AND (NOT n.suppress_everyone
           OR ($1=ANY(recent.mentions) AND names_personally(recent.content, recent.mention_roles, recent.reply_to, $1))))
     ELSE
@@ -203,7 +213,7 @@ pub(crate) const UNREAD: &str = concat!(
         AND NOT m.sender_only
         AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE b.blocker_id=$1 AND b.blocked_id=m.author_id)
         AND m.created_at>=v.joined_at AND m.created_order>r.created_order
-        ORDER BY m.created_order DESC LIMIT 1000) recent
+        ORDER BY m.created_order DESC LIMIT (SELECT 1000)) recent
         WHERE ($1=ANY(recent.mentions) OR recent.mentions_everyone) AND (NOT n.suppress_everyone
           OR ($1=ANY(recent.mentions) AND names_personally(recent.content, recent.mention_roles, recent.reply_to, $1))))
     END AS mention_count,
@@ -223,11 +233,13 @@ pub(crate) const UNREAD: &str = concat!(
     AND r.membership_at=v.joined_at"
 );
 
-/// Whose [`UNREAD`] rows, of which conversations.
+/// Whose [`UNREAD`] rows, of which conversations, without those of which
+/// server.
 fn read_states<'q>(
     user: Uuid,
     channel: Option<Uuid>,
     channels: Option<&'q [Uuid]>,
+    except_server: Option<Uuid>,
 ) -> sqlx::query::QueryAs<'q, sqlx::Postgres, ReadState, sqlx::postgres::PgArguments> {
     sqlx::query_as(UNREAD)
         .bind(user)
@@ -235,14 +247,51 @@ fn read_states<'q>(
         .bind(channels)
         .bind(FOLLOWED_MAX)
         .bind(QUIET_DAYS as i32)
+        .bind(except_server)
+}
+
+/// Most conversations one read names; a client with more reads them all.
+const UNREAD_CHANNELS_MAX: usize = 50;
+
+#[derive(Deserialize)]
+struct UnreadParams {
+    /// Only the rows of these conversations, ids separated by commas. One the
+    /// caller cannot see, or that does not exist, has no row in the answer.
+    channels: Option<String>,
+    /// Not the rows of this server: a client that gets all its events reads
+    /// the others alone.
+    except_server: Option<Uuid>,
+}
+
+impl UnreadParams {
+    fn channels(&self) -> Result<Option<Vec<Uuid>>, ApiError> {
+        let Some(raw) = &self.channels else {
+            return Ok(None);
+        };
+        let invalid = |code| {
+            let mut fields = FieldErrors::new();
+            fields.insert("channels", code);
+            ApiError::Validation(fields)
+        };
+        let ids: Vec<&str> = raw.split(',').take(UNREAD_CHANNELS_MAX + 1).collect();
+        if ids.len() > UNREAD_CHANNELS_MAX {
+            return Err(invalid("too_many"));
+        }
+        ids.into_iter()
+            .map(|id| Uuid::parse_str(id).map_err(|_| invalid("invalid")))
+            .collect::<Result<_, _>>()
+            .map(Some)
+    }
 }
 
 async fn unread(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
+    Query(params): Query<UnreadParams>,
 ) -> Result<Json<Vec<ReadState>>, ApiError> {
+    let channels = params.channels()?;
     Ok(Json(
-        read_states(user.id, None, None)
+        read_states(user.id, None, channels.as_deref(), params.except_server)
             .fetch_all(&state.db)
             .await?,
     ))
@@ -257,7 +306,7 @@ pub(crate) async fn unread_counts(
     if channels.is_empty() {
         return Ok(HashMap::new());
     }
-    Ok(read_states(user, None, Some(channels))
+    Ok(read_states(user, None, Some(channels), None)
         .fetch_all(db)
         .await?
         .into_iter()
@@ -312,11 +361,19 @@ async fn read(
 ) -> Result<ReadState, ApiError> {
     let user = &session.user;
     let access = messaging_channel(&state.db, channel_id, user.id).await?;
-    let mut tx = state.db.begin().await?;
+    let mut conn = state.db.acquire().await?;
+    let mut tx = conn.begin().await?;
     if let super::MessagingChannel::Server { member, .. } = &access {
+        // Not the channel lock: writers draw `created_order` under it and hold
+        // it until they commit, so nothing uncommitted lies below a message
+        // that is visible here. The upsert's row lock orders the account's
+        // own reads.
         membership::lock_server_conn(&mut tx, member.server.id, false).await?;
+    } else {
+        // A deleted DM goes channel first, then memberships: without this
+        // lock that deadlocks with the membership held below.
+        delivery::lock_channel(&mut tx, channel_id).await?;
     }
-    delivery::lock_channel(&mut tx, channel_id).await?;
     let channel = crate::servers::channel::get(&mut *tx, channel_id)
         .await?
         .ok_or(ApiError::NotFound)?;
@@ -362,9 +419,10 @@ async fn read(
     };
     // Nothing to read in an empty conversation.
     let Some((message_id, at, created_order)) = newest else {
-        let row = read_states(user.id, Some(channel_id), None)
-            .fetch_one(&mut *tx)
-            .await?;
+        let row = read_states(user.id, Some(channel_id), None, None)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or(ApiError::NotFound)?;
         tx.commit().await?;
         return Ok(row);
     };
@@ -373,16 +431,56 @@ async fn read(
         SET membership_at=EXCLUDED.membership_at,message_at=EXCLUDED.message_at,message_id=EXCLUDED.message_id,created_order=EXCLUDED.created_order
         WHERE channel_read_state.membership_at<>EXCLUDED.membership_at
            OR channel_read_state.created_order<EXCLUDED.created_order")
-        .bind(user.id).bind(channel_id).bind(joined_at).bind(at).bind(message_id).bind(created_order).execute(&mut *tx).await?
+        .bind(user.id).bind(channel_id).bind(joined_at).bind(at).bind(message_id).bind(created_order).execute(&mut *tx).await
+        // A post is deleted without the server's row ([`raced`]).
+        .map_err(|err| match raced(&err) {
+            true => ApiError::NotFound,
+            false => err.into(),
+        })?
         .rows_affected() > 0;
-    let row = read_states(user.id, Some(channel_id), None)
+    let mut row = read_states(user.id, Some(channel_id), None, None)
         .fetch_one(&mut *tx)
         .await?;
     tx.commit().await?;
+    // A message committed while the counts ran may reach the account's
+    // devices first. "Nothing unread" would then close its notification, so
+    // it is counted before anyone hears that.
+    for _ in 1..READ_ATTEMPTS {
+        if row.unread_count > 0 || !written_since(&mut conn, user.id, &row).await? {
+            break;
+        }
+        match read_states(user.id, Some(channel_id), None, None)
+            .fetch_optional(&mut *conn)
+            .await?
+        {
+            Some(counted) => row = counted,
+            None => break,
+        }
+    }
+    drop(conn);
     if moved {
         announce_read(state, session, std::slice::from_ref(&row), false).await;
     }
     Ok(row)
+}
+
+/// Whether someone else wrote in the conversation after `row` was counted.
+/// The order keeps the planner on the index both conditions bound.
+async fn written_since(
+    db: &mut sqlx::PgConnection,
+    user: Uuid,
+    row: &ReadState,
+) -> sqlx::Result<bool> {
+    let newer: Option<i64> = sqlx::query_scalar(
+        "SELECT created_order FROM messages WHERE channel_id=$1 AND created_order>$2 \
+           AND author_id<>$3 AND NOT sender_only ORDER BY created_order DESC LIMIT 1",
+    )
+    .bind(row.channel_id)
+    .bind(row.latest_order.unwrap_or(0))
+    .bind(user)
+    .fetch_optional(db)
+    .await?;
+    Ok(newer.is_some())
 }
 
 /// Tells the account's other sockets (other tabs, other devices). Best
@@ -648,7 +746,7 @@ async fn finish_bulk_read(
         Vec::new()
     } else {
         // `moved` holds a group only where the client may hear of it.
-        read_states(user, None, Some(&moved))
+        read_states(user, None, Some(&moved), None)
             .fetch_all(&mut *tx)
             .await?
     };
@@ -661,18 +759,7 @@ async fn finish_bulk_read(
 /// of the account; a click now and then is the use, a loop is not. The
 /// limiter is in memory, so with several API nodes it counts per node.
 fn bulk_read_limit(state: &AppState, user: Uuid) -> Result<(), ApiError> {
-    state
-        .limiter
-        .hit(
-            "read_bulk",
-            &user.to_string(),
-            20,
-            std::time::Duration::from_secs(60),
-        )
-        .map_err(|retry_after| {
-            state.metrics.rate_limited("read_bulk");
-            ApiError::RateLimited { retry_after }
-        })
+    limits::account_hit(state, "read_bulk", user, 20, limits::MINUTE)
 }
 
 /// "Als gelesen markieren" on a server (issue #245): its text channels, the
@@ -811,7 +898,7 @@ async fn mark_unread(
             true => ApiError::NotFound,
             false => err.into(),
         })?;
-    let row = read_states(user.id, Some(channel_id), None)
+    let row = read_states(user.id, Some(channel_id), None, None)
         .fetch_optional(&mut *tx)
         .await?
         .ok_or(ApiError::NotFound)?;
@@ -908,21 +995,23 @@ async fn context(
     let access = messaging_channel(&state.db, channel_id, user.id).await?;
     // Without `read_history` the target and what is around it start at the
     // caller's join (GEL-329): an older target is not found.
+    // The subqueries bound the index of the channel; joined to `target`, the
+    // comparison is only a filter and can walk every channel's messages.
     let rows: Vec<MessageRow> = sqlx::query_as(concat!(
         "WITH target AS (SELECT m.created_at,m.id FROM messages m WHERE m.channel_id=$1 AND m.id=$2
             AND (NOT m.sender_only OR m.author_id=$3) AND ",
         written_from!("4"),
         "),
         selected AS (
-          (SELECT m.id FROM messages m,target t WHERE m.channel_id=$1
-             AND (m.created_at,m.id)<(t.created_at,t.id) AND (NOT m.sender_only OR m.author_id=$3)
+          (SELECT m.id FROM messages m WHERE m.channel_id=$1
+             AND (m.created_at,m.id)<((SELECT created_at FROM target),(SELECT id FROM target)) AND (NOT m.sender_only OR m.author_id=$3)
              AND ",
         written_from!("4"),
         "
            ORDER BY m.created_at DESC,m.id DESC LIMIT 30)
           UNION ALL
-          (SELECT m.id FROM messages m,target t WHERE m.channel_id=$1
-             AND (m.created_at,m.id)>=(t.created_at,t.id) AND (NOT m.sender_only OR m.author_id=$3)
+          (SELECT m.id FROM messages m WHERE m.channel_id=$1
+             AND (m.created_at,m.id)>=((SELECT created_at FROM target),(SELECT id FROM target)) AND (NOT m.sender_only OR m.author_id=$3)
            ORDER BY m.created_at,m.id LIMIT 31)
         ) SELECT ",
         message_columns!("3"),
@@ -949,4 +1038,96 @@ async fn context(
         before,
         after,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use sqlx::{AssertSqlSafe, PgPool};
+
+    use super::*;
+
+    /// The counts stop at 100, so what the snapshot reads must not grow with
+    /// what was written: not with a busy channel, not with other channels'
+    /// messages for a quiet one, and not with a forum's posts when one is
+    /// followed. In pages, whichever plan a pooled connection holds: 170 and
+    /// 730 when written, and from 2,800 to 26,000 for each way it went wrong.
+    #[sqlx::test(migrator = "crate::migrations::MIGRATOR")]
+    async fn an_unread_snapshot_reads_no_more_than_it_counts(db: PgPool) {
+        let reader = Uuid::from_u128(2);
+        sqlx::raw_sql(
+            "INSERT INTO users (id, email, name, username)
+               SELECT lpad(to_hex(n), 32, '0')::uuid, n || '@test.example', 'U' || n, 'user' || n
+               FROM generate_series(1, 20) n;
+             INSERT INTO servers (id, name, owner_id)
+               SELECT id, 'S', id FROM users WHERE username = 'user1';
+             INSERT INTO server_members (server_id, user_id, joined_at)
+               SELECT s.id, u.id, now() - interval '1 day' FROM servers s, users u;
+             INSERT INTO channels (server_id, name, kind)
+               SELECT id, unnest(ARRAY['busy', 'quiet']), 'text' FROM servers;
+             INSERT INTO channels (server_id, name, kind) SELECT id, 'forum', 'forum' FROM servers;
+             INSERT INTO channels (server_id, name, kind, parent_id)
+               SELECT server_id, 'post ' || n, 'post', id FROM channels, generate_series(1, 300) n
+               WHERE kind = 'forum';
+             INSERT INTO posts (channel_id, forum_id, author_id, created_at, last_activity_at)
+               SELECT c.id, c.parent_id, s.owner_id, now(), now()
+               FROM channels c JOIN servers s ON s.id = c.server_id WHERE c.kind = 'post';
+             INSERT INTO post_follows (post_id, server_id, user_id, following)
+               SELECT id, server_id, '00000000-0000-0000-0000-000000000002', true
+               FROM channels WHERE name = 'post 7';
+             INSERT INTO messages (channel_id, author_id, content, created_at)
+               SELECT c.id, lpad(to_hex(1 + n % 20), 32, '0')::uuid, repeat('word ', 40),
+                 now() - CASE c.name WHEN 'busy' THEN interval '1 hour' ELSE interval '2 days' END
+                   + n * interval '1 millisecond'
+               FROM channels c, generate_series(1, CASE c.name WHEN 'busy' THEN 20000 ELSE 200 END) n
+               WHERE c.kind = 'text';
+             INSERT INTO servers (name, owner_id)
+               SELECT 'other', id FROM users, generate_series(1, 20);
+             INSERT INTO channels (server_id, name, kind)
+               SELECT id, 'text', 'text' FROM servers WHERE name = 'other';
+             ANALYZE;",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+        let mut conn = db.acquire().await.unwrap();
+        sqlx::raw_sql(AssertSqlSafe(format!(
+            "PREPARE snapshot (uuid, uuid, uuid[], bigint, int, uuid) AS {UNREAD}"
+        )))
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+        for mode in ["force_custom_plan", "force_generic_plan"] {
+            sqlx::raw_sql(AssertSqlSafe(format!("SET plan_cache_mode = {mode}")))
+                .execute(&mut *conn)
+                .await
+                .unwrap();
+            let call =
+                format!("snapshot ('{reader}', NULL, NULL, {FOLLOWED_MAX}, {QUIET_DAYS}, NULL)");
+            let counts: Vec<ReadState> = sqlx::query_as(AssertSqlSafe(format!("EXECUTE {call}")))
+                .persistent(false)
+                .fetch_all(&mut *conn)
+                .await
+                .unwrap();
+            let mut counts: Vec<i64> = counts.iter().map(|row| row.unread_count).collect();
+            counts.sort_unstable();
+            assert_eq!(counts, [0, 0, 0, 100], "only the busy channel has news");
+            let plan: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
+                "EXPLAIN (ANALYZE, BUFFERS) EXECUTE {call}"
+            )))
+            .persistent(false)
+            .fetch_all(&mut *conn)
+            .await
+            .unwrap();
+            // The first line about buffers is the whole statement's.
+            let pages: u64 = plan
+                .iter()
+                .find_map(|line| line.trim().strip_prefix("Buffers: shared "))
+                .expect("the pages of the statement")
+                .split(' ')
+                .filter_map(|part| part.strip_prefix("hit=").or(part.strip_prefix("read=")))
+                .map(|pages| pages.parse::<u64>().unwrap())
+                .sum();
+            assert!(pages < 1500, "{mode}: {pages} pages\n{}", plan.join("\n"));
+        }
+    }
 }

@@ -8,6 +8,7 @@
 // compiler. By hand, in desktop/native:
 //   c++ -std=c++20 -O2 -I src -o mix_test tests/app_audio_mix_test.cc && ./mix_test
 #include "app_audio_mix.h"
+#include "expect.h"
 
 #include <cmath>
 #include <cstdio>
@@ -21,16 +22,6 @@ namespace
 {
 	constexpr double kRate = 48000.0;
 	constexpr double kNsPerS = 1e9;
-
-	int failures = 0;
-
-	void Expect(bool holds, const std::string& what)
-	{
-		if (holds)
-			return;
-		std::printf("FAILED: %s\n", what.c_str());
-		++failures;
-	}
 
 	// The same numbers with every compiler and library.
 	class Random

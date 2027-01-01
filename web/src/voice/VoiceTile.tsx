@@ -1,8 +1,9 @@
 // Local or remote video tile. srcObject is set in an effect so the
 // preview can appear in the same frame as the stream, without SDP.
 //
-// Two actions per tile: "Anheften" pins it to the front of the stage,
-// "Vollbild" gives it the screen (the element where the page may go
+// On the picture itself are only the sound of a Live, "Vollbild" and "…",
+// which holds the rest (PictureMenu.tsx); a camera's "…" is its person's.
+// "Vollbild" gives the picture the screen (the element where the page may go
 // fullscreen, the video's own player on an iPhone, the large view
 // otherwise). Fullscreen and the large view hide the call bar, so they
 // bring a strip of their own: mute, deafen, stream sound, stop watching
@@ -33,9 +34,8 @@ import {
   ExpandIcon,
   EyeIcon,
   EyeOffIcon,
-  PinIcon,
-  SpeakerIcon,
   SpeakerOffIcon,
+  StopIcon,
 } from "../components/Icons.tsx";
 import { VoiceAudioToggles } from "../components/VoiceControls.tsx";
 import { Button } from "../components/ui/Button.tsx";
@@ -62,6 +62,7 @@ import { useLiveZoom } from "./useLiveZoom.ts";
 import { useWake } from "./useWake.ts";
 import { useWideTile } from "./useWideTile.ts";
 import { usePictureWakeLock } from "./wakeLock.ts";
+import { showCamera } from "./cameraSizes.ts";
 import { WHOLE, zoomPercent, type Zoom } from "./zoom.ts";
 import "./viewer.css";
 
@@ -78,13 +79,18 @@ type VoiceTileProps = {
   screen?: boolean;
   /** The camera's owner is speaking. */
   speaking?: boolean;
-  /** In front on the stage (Fokus, Kino). */
+  /** In front on the stage. */
   spotlight?: boolean;
-  /** "Anheften": whether the picture is pinned to the front. */
+  /** Whether the picture is pinned to the front. */
   pinned?: boolean;
   onTogglePin?: () => void;
-  /** A press on the picture: Fokus's row brings it to the front. */
+  /** A press on the picture, as on a smaller one of the stage: it comes to
+   * the front. */
   onSelect?: () => void;
+  /** "…" in place of the picture's own. */
+  menu?: ReactNode;
+  /** Ends the own Live from its picture. */
+  onEnd?: () => void;
   /** False where a press on the picture leaves it (the floating view goes
    * back to the call): no "Vollbild", and no double click that would start
    * in a view that is gone. */
@@ -100,16 +106,12 @@ type VoiceTileProps = {
     owner?: string;
     ownerName?: string;
   };
-  /** The own Live's sound, in words: a tag beside the Live tag, the full
-   * sentence for screen readers and on hover. */
-  sourceAudioNotice?: string;
-  /** Whether that sound goes out. */
-  sourceAudioOn?: boolean;
-  /** Watching this Live without being in the call: how to stop. */
-  onStopWatching?: () => void;
+  /** Why the own Live goes out without the sound it should have. */
+  soundNotice?: string;
   /** A Live on the channel's stage: its caption is the LIVE badge, the
-   * owner's name and `watchers`, the count of who watches. */
-  liveCaption?: { name: string; watchers: ReactNode };
+   * owner's name (none on the own) and `watchers`, the count of who
+   * watches. */
+  liveCaption?: { name: string | null; watchers: ReactNode };
 };
 
 export function VoiceTile(props: VoiceTileProps) {
@@ -251,12 +253,12 @@ function VideoSurface({
   pinned = false,
   onTogglePin,
   onSelect,
+  menu,
+  onEnd,
   fullscreen = true,
   caption = true,
   sourceWatch,
-  sourceAudioNotice,
-  sourceAudioOn = false,
-  onStopWatching,
+  soundNotice,
   liveCaption,
   poppedOut = false,
   zoom = NO_ZOOM,
@@ -281,10 +283,9 @@ function VideoSurface({
   const picture = stream !== null && framed === stream;
   const playing = usePictureWakeLock(stream, !own);
   const joined = useVoice((s) => s.status === "joined");
-  const previewOn = useMediaSettings((s) => s.livePreview);
-  const previewShown = own && isScreen && previewOn;
   const figureRef = useRef<HTMLElement>(null);
   const [awake, wake] = useWake(viewer);
+  const [optionsOpen, setOptionsOpen] = useState(false);
   const immersive = viewer || filling;
   const wasFullscreen = useRef(false);
   const refocus = useRef(false);
@@ -390,6 +391,9 @@ function VideoSurface({
     el.srcObject = stream;
     if (stream) {
       play();
+      const shown = stream
+        .getVideoTracks()
+        .map((track) => showCamera(el, track));
       const onUnmute = () => play();
       stream.getVideoTracks().forEach((track) => {
         track.addEventListener("unmute", onUnmute);
@@ -398,6 +402,7 @@ function VideoSurface({
         stream.getVideoTracks().forEach((track) => {
           track.removeEventListener("unmute", onUnmute);
         });
+        shown.forEach((end) => end());
         el.srcObject = null;
       };
     }
@@ -431,24 +436,25 @@ function VideoSurface({
     }
     setReloads((count) => count + 1);
   };
-  const stopWatching = sourceWatch?.watching
-    ? sourceWatch.toggle
-    : onStopWatching;
+  const stopWatching = sourceWatch?.watching ? sourceWatch.toggle : undefined;
   const liveOwner = sourceWatch?.watching ? sourceWatch.owner : undefined;
   const offersFullscreen = fullscreen && !poppedOut;
   const hintLive = isScreen && own ? OWN_LIVE : liveOwner;
   const hasMenu =
-    fullscreen &&
+    (fullscreen || liveOwner !== undefined) &&
     (stream !== null || poppedOut) &&
     sourceWatch?.watching !== false;
   const statsOn =
-    useMediaSettings((s) => s.pictureStats) && hasMenu && !poppedOut;
+    useMediaSettings((s) => s.pictureStats) &&
+    fullscreen &&
+    hasMenu &&
+    !poppedOut;
   // Its window opens with a picture in it.
   const movable = stream !== null || poppedOut ? source : undefined;
   const wide = useWideTile(figureRef, statsOn);
   const statsShow = statsOn && (wide || spotlight || immersive);
   // Stream sound plays for someone else's screen or Live.
-  const streamSound = Boolean(isScreen && (sourceWatch || onStopWatching));
+  const streamSound = Boolean(isScreen && sourceWatch);
   const fit = isScreen || spotlight || immersive;
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     const zoomed = zooming.onKeyDown(event);
@@ -461,7 +467,8 @@ function VideoSurface({
     }
   };
   // Under a finger the actions show on a first tap; that tap does not also
-  // press one of them unseen.
+  // press one of them unseen. They also stay for as long as the tile keeps the
+  // finger's hover or the focus, so what counts is what was on show.
   const shownOnPress = useRef(true);
 
   return (
@@ -484,7 +491,11 @@ function VideoSurface({
         zooming.onPointerDown(event);
         if (immersive) wake();
         else if (event.pointerType !== "mouse") {
-          shownOnPress.current = awake;
+          const actions = event.currentTarget.querySelector(
+            ".voice-video-actions",
+          );
+          shownOnPress.current =
+            awake || (!!actions && getComputedStyle(actions).opacity === "1");
           wake();
         }
       }}
@@ -499,16 +510,28 @@ function VideoSurface({
           event.stopPropagation();
         }
       }}
+      onContextMenu={
+        menu || immersive || !hasMenu
+          ? undefined
+          : (event) => {
+              if ((event.target as Element).closest(".ui-popover, .ui-sheet"))
+                return;
+              event.preventDefault();
+              setOptionsOpen(true);
+            }
+      }
       onFocus={immersive ? wake : undefined}
       onKeyDown={onKeyDown}
       onClick={
         onSelect
           ? (event) => {
               // The picture, not one of the buttons on it or a menu of it.
+              // The second press of a double click is the full screen's.
               const target = event.target as Element;
               if (
+                event.detail <= 1 &&
                 event.currentTarget.contains(target) &&
-                !target.closest("button, a, input")
+                !target.closest("button, a, input, .ui-popover, .ui-sheet")
               )
                 onSelect();
             }
@@ -564,9 +587,14 @@ function VideoSurface({
       ) : null}
       {sourceWatch && !sourceWatch.watching ? (
         <div className="voice-source-watch-overlay">
-          <button type="button" onClick={sourceWatch.toggle}>
+          <Button
+            size="sm"
+            variant="primary"
+            icon={<EyeIcon size={16} />}
+            onClick={sourceWatch.toggle}
+          >
             {t("watch.watch")}
-          </button>
+          </Button>
         </div>
       ) : null}
       {/* A browser stream's first frame is a moment away: no name flashes
@@ -611,41 +639,24 @@ function VideoSurface({
         liveCaption ? (
           <figcaption className="voice-video-caption voice-live-caption">
             <span className="voice-live-caption-badge">{t("live.badge")}</span>
-            <span className="voice-live-caption-name">{liveCaption.name}</span>
+            {liveCaption.name ? (
+              <span className="voice-live-caption-name">
+                {liveCaption.name}
+              </span>
+            ) : null}
             {liveCaption.watchers}
           </figcaption>
         ) : (
           <figcaption className="voice-video-caption">{label}</figcaption>
         )
       ) : null}
-      {sourceAudioNotice || previewShown ? (
+      {soundNotice ? (
         <div className="voice-video-tags">
-          {sourceAudioNotice ? (
-            <span
-              role="status"
-              className={`voice-video-sound${sourceAudioOn ? "" : " voice-video-sound--off"}`}
-              title={sourceAudioNotice}
-            >
-              {sourceAudioOn ? (
-                <SpeakerIcon size={12} />
-              ) : (
-                <SpeakerOffIcon size={12} />
-              )}
-              <span aria-hidden="true">
-                {sourceAudioOn ? t("tile.withSound") : t("tile.withoutSound")}
-              </span>
-              <span className="sr-only">{sourceAudioNotice}</span>
-            </span>
-          ) : null}
-          {previewShown ? (
-            <span
-              className="voice-video-sound voice-video-preview"
-              title={t("live.previewVisible")}
-            >
-              <EyeIcon size={12} />
-              <span>{t("live.previewVisible")}</span>
-            </span>
-          ) : null}
+          <span role="status" className="voice-video-sound" title={soundNotice}>
+            <SpeakerOffIcon size={12} />
+            <span aria-hidden="true">{t("tile.withoutSound")}</span>
+            <span className="sr-only">{soundNotice}</span>
+          </span>
         </div>
       ) : null}
       {zooming.zoomed ? (
@@ -688,57 +699,37 @@ function VideoSurface({
         />
       ) : null}
       {immersive ? (
-        <>
-          <WatchStrip
-            label={label}
-            joined={joined}
-            streamSound={streamSound}
-            viewOwner={liveOwner}
-            picture={movable}
-            hasMenu={hasMenu}
-            autoFocus={viewer}
-            onStopWatching={
-              stopWatching
-                ? () => {
-                    exitFullscreen();
-                    stopWatching();
-                  }
-                : undefined
-            }
-            onExit={exitFullscreen}
-          />
-        </>
+        <WatchStrip
+          label={label}
+          joined={joined}
+          streamSound={streamSound}
+          viewOwner={liveOwner}
+          picture={movable}
+          hasMenu={hasMenu}
+          autoFocus={viewer}
+          onStopWatching={
+            stopWatching
+              ? () => {
+                  exitFullscreen();
+                  stopWatching();
+                }
+              : undefined
+          }
+          onExit={exitFullscreen}
+        />
       ) : (
         <>
-          <div className="voice-video-scrim" aria-hidden="true" />
+          {onEnd ? (
+            <IconButton
+              size="sm"
+              label={t("live.end")}
+              icon={<StopIcon size={16} />}
+              onClick={onEnd}
+              className="voice-video-action voice-video-end"
+            />
+          ) : null}
           <div className="voice-video-actions">
-            {hasMenu || liveOwner ? (
-              <PictureMenu
-                liveOwner={liveOwner}
-                picture={movable}
-                name={label}
-              />
-            ) : null}
-            {sourceWatch?.watching ? (
-              <IconButton
-                size="sm"
-                label={t("tile.stopWatching")}
-                icon={<EyeOffIcon size={16} />}
-                onClick={sourceWatch.toggle}
-                className="voice-video-action"
-              />
-            ) : null}
             {liveOwner ? <LiveSoundAction owner={liveOwner} /> : null}
-            {onTogglePin ? (
-              <IconButton
-                size="sm"
-                label={t("tile.pin")}
-                pressed={pinned}
-                icon={<PinIcon size={16} />}
-                onClick={onTogglePin}
-                className="voice-video-action"
-              />
-            ) : null}
             {offersFullscreen ? (
               <IconButton
                 size="sm"
@@ -750,6 +741,19 @@ function VideoSurface({
                 className="voice-video-action"
               />
             ) : null}
+            {menu ??
+              (hasMenu ? (
+                <PictureMenu
+                  open={optionsOpen}
+                  onOpen={setOptionsOpen}
+                  liveOwner={liveOwner}
+                  picture={movable}
+                  name={label}
+                  pinned={pinned}
+                  onPin={onTogglePin}
+                  onStopWatching={stopWatching}
+                />
+              ) : null)}
           </div>
         </>
       )}
@@ -785,6 +789,7 @@ export function WatchStrip({
   onExit: () => void;
 }) {
   const t = useT(voice);
+  const [optionsOpen, setOptionsOpen] = useState(false);
   return (
     <div
       className="voice-watch-strip"
@@ -804,6 +809,8 @@ export function WatchStrip({
       )}
       {viewOwner || hasMenu ? (
         <PictureMenu
+          open={optionsOpen}
+          onOpen={setOptionsOpen}
           liveOwner={viewOwner}
           picture={picture}
           name={label}
@@ -823,7 +830,6 @@ export function WatchStrip({
       <button
         type="button"
         className="voice-watch-button"
-        data-viewer-close=""
         autoFocus={autoFocus}
         onClick={onExit}
       >

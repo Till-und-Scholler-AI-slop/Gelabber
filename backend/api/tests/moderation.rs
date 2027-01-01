@@ -1,61 +1,23 @@
 //! Kick, ban, invite-block and moderation delete (issue #15).
 
-use crate::common;
+use crate::common::{
+    self, create_server, give_role, post_for_id as post, registered, text_channel_id, two_users,
+};
 
 use std::time::Duration;
 
 use axum::http::{Method, StatusCode};
-use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-use tokio_tungstenite::tungstenite::http::header::COOKIE;
 
-use common::{Client, SESSION, serve_ws};
-
-type Ws =
-    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
-
-async fn two_users(pool: PgPool) -> (Client, Client) {
-    let mut owner = Client::new(pool.clone());
-    owner.bootstrap().await;
-    let res = owner
-        .register("owner@example.com", "test-pass-123", "Ada")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-
-    let mut member = Client::new(pool);
-    member.bootstrap().await;
-    let res = member
-        .register("member@example.com", "test-pass-123", "Bob")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    (owner, member)
-}
-
-async fn create_server(client: &mut Client, name: &str) -> Value {
-    let res = client
-        .send(Method::POST, "/api/servers", Some(json!({ "name": name })))
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    res.body
-}
+use common::ws::{Ws, connect, send, until};
+use common::{Client, serve_ws};
+use gelabber_api::AppState;
+use gelabber_api::gateway::delivery;
 
 async fn invite_and_join(owner: &mut Client, member: &mut Client, server_id: &str) -> String {
-    let invite = owner
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server_id}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    assert_eq!(invite.status, StatusCode::CREATED, "{}", invite.body);
-    let code = invite.body["code"].as_str().unwrap().to_owned();
-    let res = member
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let code = common::invite(owner, server_id).await;
+    common::join_by_code(member, &code).await;
     code
 }
 
@@ -66,26 +28,7 @@ async fn server_with_member(owner: &mut Client, member: &mut Client) -> Value {
     server
 }
 
-fn text_channel_id(server: &Value) -> String {
-    server["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|ch| ch["kind"] == "text")
-        .expect("text channel")["id"]
-        .as_str()
-        .unwrap()
-        .to_owned()
-}
-
-async fn me_id(client: &mut Client) -> String {
-    client.send(Method::GET, "/api/me", None).await.body["id"]
-        .as_str()
-        .unwrap()
-        .to_owned()
-}
-
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn owner_can_delete_someone_elses_message(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -116,7 +59,7 @@ async fn owner_can_delete_someone_elses_message(pool: PgPool) {
     assert_eq!(page.body["messages"], json!([]));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn manage_messages_lets_a_member_delete_foreign_rows(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -156,12 +99,12 @@ async fn manage_messages_lets_a_member_delete_foreign_rows(pool: PgPool) {
     assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn owner_can_kick_and_member_can_rejoin(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;
     let server_id = server["id"].as_str().unwrap().to_owned();
-    let member_id = me_id(&mut member).await;
+    let member_id = member.user_id().to_owned();
 
     let kicked = owner
         .send(
@@ -186,22 +129,14 @@ async fn owner_can_kick_and_member_can_rejoin(pool: PgPool) {
     let _ = code;
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn ban_blocks_invite_rejoin(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;
     let server_id = server["id"].as_str().unwrap().to_owned();
-    let member_id = me_id(&mut member).await;
+    let member_id = member.user_id().to_owned();
 
-    let invite = owner
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server_id}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    assert_eq!(invite.status, StatusCode::CREATED);
-    let code = invite.body["code"].as_str().unwrap().to_owned();
+    let code = common::invite(&mut owner, &server_id).await;
 
     let banned = owner
         .send(
@@ -249,12 +184,12 @@ async fn ban_blocks_invite_rejoin(pool: PgPool) {
     assert_eq!(rejoined.status, StatusCode::OK, "{}", rejoined.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn ban_revokes_the_banned_members_invites(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
     let server_id = server["id"].as_str().unwrap().to_owned();
-    let member_id = me_id(&mut member).await;
+    let member_id = member.user_id().to_owned();
 
     let own = member
         .send(
@@ -276,12 +211,7 @@ async fn ban_revokes_the_banned_members_invites(pool: PgPool) {
     assert_eq!(banned.status, StatusCode::NO_CONTENT, "{}", banned.body);
 
     // A second account must not get back in through the banned user's link.
-    let mut second = Client::new(pool);
-    second.bootstrap().await;
-    let res = second
-        .register("second@example.com", "test-pass-123", "Bob2")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let mut second = registered(&common::state(pool), "second@example.com", "Bob2").await;
     let join = second
         .send(Method::POST, &format!("/api/invites/{own_code}/join"), None)
         .await;
@@ -307,12 +237,12 @@ async fn ban_revokes_the_banned_members_invites(pool: PgPool) {
     assert_ne!(codes[0], own_code);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_held_server_row_cannot_stall_a_ban(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
     let server_id = server["id"].as_str().unwrap().to_owned();
-    let member_id = me_id(&mut member).await;
+    let member_id = member.user_id().to_owned();
     // The owner's requests give up after 200 ms instead of 5 s.
     let mut quick = common::state(pool.clone());
     quick.server_lock_wait = Duration::from_millis(200);
@@ -356,13 +286,13 @@ async fn a_held_server_row_cannot_stall_a_ban(pool: PgPool) {
     assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn kick_and_ban_are_admin_only_and_cannot_target_owner(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;
     let server_id = server["id"].as_str().unwrap();
-    let owner_id = me_id(&mut owner).await;
-    let member_id = me_id(&mut member).await;
+    let owner_id = owner.user_id().to_owned();
+    let member_id = member.user_id().to_owned();
 
     let denied = member
         .send(
@@ -404,42 +334,8 @@ async fn kick_and_ban_are_admin_only_and_cannot_target_owner(pool: PgPool) {
     assert_eq!(missing.body["fields"]["user_id"], "required");
 }
 
-/// A role the owner creates and gives to `member`; its id.
-async fn give_role(
-    owner: &mut Client,
-    member: &mut Client,
-    server_id: &str,
-    name: &str,
-    permissions: Value,
-) -> String {
-    let res = owner
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server_id}/roles"),
-            Some(json!({ "name": name, "color": "blue", "permissions": permissions })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let role = res.body["id"].as_str().unwrap().to_owned();
-    let user = me_id(member).await;
-    let res = owner
-        .send(
-            Method::PUT,
-            &format!("/api/servers/{server_id}/members/{user}/roles"),
-            Some(json!({ "role_ids": [role] })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    role
-}
-
 async fn third_member(pool: PgPool, owner: &mut Client, server_id: &str) -> Client {
-    let mut other = Client::new(pool);
-    other.bootstrap().await;
-    let res = other
-        .register("other@example.com", "test-pass-123", "Cara")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let mut other = registered(&common::state(pool), "other@example.com", "Cara").await;
     invite_and_join(owner, &mut other, server_id).await;
     other
 }
@@ -460,17 +356,17 @@ async fn moderate(
 }
 
 /// GEL-317: moderate_members through a role reaches a member without one.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn moderate_members_member_can_kick(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
     let server_id = server["id"].as_str().unwrap();
-    let mut other = third_member(pool, &mut owner, server_id).await;
-    let other_id = me_id(&mut other).await;
+    let other = third_member(pool, &mut owner, server_id).await;
+    let other_id = other.user_id().to_owned();
     give_role(
         &mut owner,
-        &mut member,
         server_id,
+        member.user_id(),
         "Moderation",
         json!(["moderate_members"]),
     )
@@ -487,14 +383,14 @@ async fn moderate_members_member_can_kick(pool: PgPool) {
 }
 
 /// GEL-317: kick and ban reach only members ranked below the caller.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn kick_and_ban_reach_only_members_ranked_below(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
     let server_id = server["id"].as_str().unwrap();
-    let mut other = third_member(pool.clone(), &mut owner, server_id).await;
-    let other_id = me_id(&mut other).await;
-    let member_id = me_id(&mut member).await;
+    let other = third_member(pool.clone(), &mut owner, server_id).await;
+    let other_id = other.user_id().to_owned();
+    let member_id = member.user_id().to_owned();
 
     // Both hold no role: equal rank, even with the flag from the base role.
     let res = owner
@@ -512,11 +408,11 @@ async fn kick_and_ban_reach_only_members_ranked_below(pool: PgPool) {
     }
 
     // Cara above Bob, then on the same role: still refused.
-    let higher = give_role(&mut owner, &mut other, server_id, "Leitung", json!([])).await;
+    let higher = give_role(&mut owner, server_id, other.user_id(), "Leitung", json!([])).await;
     let mods = give_role(
         &mut owner,
-        &mut member,
         server_id,
+        member.user_id(),
         "Moderation",
         json!(["moderate_members"]),
     )
@@ -536,16 +432,11 @@ async fn kick_and_ban_reach_only_members_ranked_below(pool: PgPool) {
     }
 
     // A role below Bob's: he may ban; someone outside the server too.
-    let lower = give_role(&mut owner, &mut other, server_id, "Gäste", json!([])).await;
+    let lower = give_role(&mut owner, server_id, other.user_id(), "Gäste", json!([])).await;
     let res = moderate(&mut member, server_id, "ban", &other_id).await;
     assert_eq!(res.status, StatusCode::NO_CONTENT, "{lower}: {}", res.body);
-    let mut stranger = Client::new(pool);
-    stranger.bootstrap().await;
-    let res = stranger
-        .register("stranger@example.com", "test-pass-123", "Dora")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let stranger_id = me_id(&mut stranger).await;
+    let stranger = registered(&common::state(pool), "stranger@example.com", "Dora").await;
+    let stranger_id = stranger.user_id().to_owned();
     let res = moderate(&mut member, server_id, "ban", &stranger_id).await;
     assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
 
@@ -556,12 +447,12 @@ async fn kick_and_ban_reach_only_members_ranked_below(pool: PgPool) {
 
 /// v0.10: kick, ban and the ban list moved from manage_server to
 /// moderate_members.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn manage_server_alone_cannot_moderate(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;
     let server_id = server["id"].as_str().unwrap();
-    let owner_id = me_id(&mut owner).await;
+    let owner_id = owner.user_id().to_owned();
 
     let granted = owner
         .send(
@@ -600,51 +491,7 @@ async fn manage_server_alone_cannot_moderate(pool: PgPool) {
     }
 }
 
-async fn connect_ws(addr: std::net::SocketAddr, cookie: &str) -> Ws {
-    let mut request = format!("ws://{addr}/ws")
-        .into_client_request()
-        .expect("ws request");
-    request.headers_mut().insert(
-        COOKIE,
-        format!("{SESSION}={cookie}")
-            .parse()
-            .expect("cookie header"),
-    );
-    let (ws, response) = tokio_tungstenite::connect_async(request)
-        .await
-        .unwrap_or_else(|err| panic!("ws connect failed: {err}"));
-    assert_eq!(response.status(), StatusCode::SWITCHING_PROTOCOLS);
-    ws
-}
-
-async fn recv_json(ws: &mut Ws) -> Value {
-    let msg = tokio::time::timeout(Duration::from_secs(2), ws.next())
-        .await
-        .expect("ws recv timeout")
-        .expect("ws closed")
-        .expect("ws error");
-    match msg {
-        Message::Text(text) => serde_json::from_str(text.as_str()).expect("json frame"),
-        other => panic!("expected text frame, got {other:?}"),
-    }
-}
-
-async fn recv_until(ws: &mut Ws, pred: impl Fn(&Value) -> bool) -> Value {
-    loop {
-        let frame = recv_json(ws).await;
-        if pred(&frame) {
-            return frame;
-        }
-    }
-}
-
-async fn send_json(ws: &mut Ws, value: Value) {
-    ws.send(Message::Text(value.to_string().into()))
-        .await
-        .expect("ws send");
-}
-
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn delete_fans_out_on_the_channel_topic(pool: PgPool) {
     let (addr, state) = serve_ws(pool).await;
     let mut owner = Client::with_state(state.clone());
@@ -671,26 +518,25 @@ async fn delete_fans_out_on_the_channel_topic(pool: PgPool) {
     assert_eq!(posted.status, StatusCode::CREATED);
     let message_id = posted.body["id"].as_str().unwrap();
 
-    let cookie = member.jar.get(SESSION).cloned().expect("session");
-    let mut ws = connect_ws(addr, &cookie).await;
-    send_json(
+    let mut ws = connect(addr, &member).await;
+    send(
         &mut ws,
         json!({ "op": "s", "s": server_id, "c": channel_id }),
     )
     .await;
-    let _ok = recv_until(&mut ws, |f| f["op"] == "ok").await;
+    let _ok = until(&mut ws, |f| f["op"] == "ok").await;
 
     let deleted = owner
         .send(Method::DELETE, &format!("/api/messages/{message_id}"), None)
         .await;
     assert_eq!(deleted.status, StatusCode::NO_CONTENT);
 
-    let event = recv_until(&mut ws, |f| f["op"] == "e" && f["t"] == "d").await;
+    let event = until(&mut ws, |f| f["op"] == "e" && f["t"] == "d").await;
     assert_eq!(event["i"], message_id);
     assert_eq!(event["c"], channel_id);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn kick_revokes_the_socket_and_blocks_resubscribe(pool: PgPool) {
     let (addr, state) = serve_ws(pool).await;
     let mut owner = Client::with_state(state.clone());
@@ -706,12 +552,11 @@ async fn kick_revokes_the_socket_and_blocks_resubscribe(pool: PgPool) {
 
     let server = server_with_member(&mut owner, &mut member).await;
     let server_id = server["id"].as_str().unwrap().to_owned();
-    let member_id = me_id(&mut member).await;
+    let member_id = member.user_id().to_owned();
 
-    let cookie = member.jar.get(SESSION).cloned().expect("session");
-    let mut ws = connect_ws(addr, &cookie).await;
-    send_json(&mut ws, json!({ "op": "s", "s": server_id })).await;
-    let _ok = recv_until(&mut ws, |f| f["op"] == "ok").await;
+    let mut ws = connect(addr, &member).await;
+    send(&mut ws, json!({ "op": "s", "s": server_id })).await;
+    let _ok = until(&mut ws, |f| f["op"] == "ok").await;
 
     let kicked = owner
         .send(
@@ -722,12 +567,12 @@ async fn kick_revokes_the_socket_and_blocks_resubscribe(pool: PgPool) {
         .await;
     assert_eq!(kicked.status, StatusCode::NO_CONTENT, "{}", kicked.body);
 
-    let err = recv_until(&mut ws, |f| f["op"] == "err").await;
+    let err = until(&mut ws, |f| f["op"] == "err").await;
     assert_eq!(err["e"], "kicked");
     assert_eq!(err["s"], server_id);
 
-    send_json(&mut ws, json!({ "op": "s", "s": server_id })).await;
-    let denied = recv_until(&mut ws, |f| f["op"] == "err").await;
+    send(&mut ws, json!({ "op": "s", "s": server_id })).await;
+    let denied = until(&mut ws, |f| f["op"] == "err").await;
     assert_eq!(denied["e"], "not_found");
 }
 
@@ -772,18 +617,18 @@ async fn prune(client: &mut Client, server_id: &str, days: i32, roles: bool) -> 
 
 /// GEL-126: the preview counts what the prune removes; role holders only on
 /// request, never the owner; a pruned member may come back by invite.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn prune_removes_inactive_members_the_count_announced(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
     let server_id = server["id"].as_str().unwrap();
-    let mut other = third_member(pool.clone(), &mut owner, server_id).await;
+    let other = third_member(pool.clone(), &mut owner, server_id).await;
     let (owner_id, member_id, other_id) = (
-        me_id(&mut owner).await,
-        me_id(&mut member).await,
-        me_id(&mut other).await,
+        owner.user_id().to_owned(),
+        member.user_id().to_owned(),
+        other.user_id().to_owned(),
     );
-    give_role(&mut owner, &mut other, server_id, "Gäste", json!([])).await;
+    give_role(&mut owner, server_id, other.user_id(), "Gäste", json!([])).await;
 
     // Everyone counts as active from the start.
     let res = prunable(&mut owner, server_id, 7, true).await;
@@ -832,13 +677,13 @@ async fn prune_removes_inactive_members_the_count_announced(pool: PgPool) {
 
 /// A prune writes one `member.prune` entry per removed member to the audit
 /// log (GEL-140); a prune that removes nobody writes none.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn prune_logs_each_removed_member(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
     let server_id = server["id"].as_str().unwrap();
-    let mut other = third_member(pool.clone(), &mut owner, server_id).await;
-    let (member_id, other_id) = (me_id(&mut member).await, me_id(&mut other).await);
+    let other = third_member(pool.clone(), &mut owner, server_id).await;
+    let (member_id, other_id) = (member.user_id().to_owned(), other.user_id().to_owned());
 
     let res = prune(&mut owner, server_id, 30, false).await;
     assert_eq!(res.body["count"], 0, "{}", res.body);
@@ -870,7 +715,7 @@ async fn prune_logs_each_removed_member(pool: PgPool) {
 
 /// GEL-126: a moderator prunes only whom they outrank, never themselves;
 /// activity keeps a member; everyone else is refused.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn prune_respects_rank_activity_and_permission(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -878,9 +723,9 @@ async fn prune_respects_rank_activity_and_permission(pool: PgPool) {
     let channel_id = text_channel_id(&server);
     let mut other = third_member(pool.clone(), &mut owner, server_id).await;
     let (owner_id, member_id, other_id) = (
-        me_id(&mut owner).await,
-        me_id(&mut member).await,
-        me_id(&mut other).await,
+        owner.user_id().to_owned(),
+        member.user_id().to_owned(),
+        other.user_id().to_owned(),
     );
 
     // Not a moderator yet.
@@ -895,11 +740,11 @@ async fn prune_respects_rank_activity_and_permission(pool: PgPool) {
     assert_eq!(res.body["fields"]["days"], "invalid");
 
     // Cara holds a role above Bob's moderator role: the earlier one.
-    give_role(&mut owner, &mut other, server_id, "Leitung", json!([])).await;
+    give_role(&mut owner, server_id, other.user_id(), "Leitung", json!([])).await;
     give_role(
         &mut owner,
-        &mut member,
         server_id,
+        member.user_id(),
         "Moderation",
         json!(["moderate_members"]),
     )
@@ -942,19 +787,6 @@ async fn prune_respects_rank_activity_and_permission(pool: PgPool) {
     assert_eq!(res.body["count"], 0, "{}", res.body);
 }
 
-/// Posts `content` to `channel` and returns the message's id.
-async fn post(client: &mut Client, channel: &str, content: &str) -> String {
-    let res = client
-        .send(
-            Method::POST,
-            &format!("/api/channels/{channel}/messages"),
-            Some(json!({ "content": content })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    res.body["id"].as_str().unwrap().to_owned()
-}
-
 async fn ban(client: &mut Client, server_id: &str, body: Value) -> common::Response {
     client
         .send(
@@ -973,13 +805,13 @@ async fn message_exists(pool: &PgPool, id: &str) -> bool {
         .unwrap()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_bans_reason_reaches_the_list_and_the_banned_invite_page(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;
     let server_id = server["id"].as_str().unwrap().to_owned();
-    let owner_id = me_id(&mut owner).await;
-    let member_id = me_id(&mut member).await;
+    let owner_id = owner.user_id().to_owned();
+    let member_id = member.user_id().to_owned();
     let invite = owner
         .send(
             Method::POST,
@@ -1026,12 +858,12 @@ async fn a_bans_reason_reaches_the_list_and_the_banned_invite_page(pool: PgPool)
     assert_eq!(join.body["reason"], "spam", "{}", join.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_ban_takes_only_the_offered_message_windows(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;
     let server_id = server["id"].as_str().unwrap().to_owned();
-    let member_id = me_id(&mut member).await;
+    let member_id = member.user_id().to_owned();
 
     for seconds in [json!(60), json!(-3600), json!(1_209_600)] {
         let res = ban(
@@ -1049,7 +881,7 @@ async fn a_ban_takes_only_the_offered_message_windows(pool: PgPool) {
     assert_eq!(list.body, json!([]));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_ban_deletes_the_members_messages_of_the_window_in_that_server(pool: PgPool) {
     let mut state = common::state(pool.clone());
     // The cleanup row the deletion queues stays for the test to see.
@@ -1069,7 +901,7 @@ async fn a_ban_deletes_the_members_messages_of_the_window_in_that_server(pool: P
     let channel = text_channel_id(&server);
     let other_server = server_with_member(&mut owner, &mut member).await;
     let other_channel = text_channel_id(&other_server);
-    let member_id = me_id(&mut member).await;
+    let member_id = member.user_id().to_owned();
 
     let recent = post(&mut member, &channel, "eben").await;
     let earlier = post(&mut member, &channel, "vorhin").await;
@@ -1129,7 +961,7 @@ async fn a_ban_deletes_the_members_messages_of_the_window_in_that_server(pool: P
     assert_eq!((attachments, queued), (0, 1));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn messages_a_ban_deletes_disappear_live(pool: PgPool) {
     let (addr, state) = serve_ws(pool).await;
     let mut owner = Client::with_state(state.clone());
@@ -1145,14 +977,13 @@ async fn messages_a_ban_deletes_disappear_live(pool: PgPool) {
     let server = server_with_member(&mut owner, &mut member).await;
     let server_id = server["id"].as_str().unwrap().to_owned();
     let channel = text_channel_id(&server);
-    let member_id = me_id(&mut member).await;
+    let member_id = member.user_id().to_owned();
     let first = post(&mut member, &channel, "eins").await;
     let second = post(&mut member, &channel, "zwei").await;
 
-    let cookie = owner.jar.get(SESSION).cloned().expect("session");
-    let mut ws = connect_ws(addr, &cookie).await;
-    send_json(&mut ws, json!({ "op": "s", "s": server_id, "c": channel })).await;
-    let _ok = recv_until(&mut ws, |f| f["op"] == "ok").await;
+    let mut ws = connect(addr, &owner).await;
+    send(&mut ws, json!({ "op": "s", "s": server_id, "c": channel })).await;
+    let _ok = until(&mut ws, |f| f["op"] == "ok").await;
 
     let res = ban(
         &mut owner,
@@ -1165,7 +996,7 @@ async fn messages_a_ban_deletes_disappear_live(pool: PgPool) {
     let mut gone = Vec::new();
     tokio::time::timeout(common::ws::WAIT, async {
         while gone.len() < 2 {
-            let event = recv_until(&mut ws, |f| {
+            let event = until(&mut ws, |f| {
                 f["op"] == "e" && f["t"] == "d" && f["c"] == channel.as_str()
             })
             .await;
@@ -1178,6 +1009,163 @@ async fn messages_a_ban_deletes_disappear_live(pool: PgPool) {
     let mut expected = vec![first, second];
     expected.sort();
     assert_eq!(gone, expected);
+}
+
+/// Bob, a member of Ada's server, with two messages in its text channel,
+/// and Ada's socket on that channel.
+struct Spam {
+    ada: Client,
+    bob: Client,
+    server: String,
+    channel: String,
+    messages: Vec<String>,
+    ws: Ws,
+}
+
+async fn spam(state: &AppState) -> Spam {
+    let addr = common::serve_ws_state(state.clone()).await;
+    let mut ada = registered(state, "owner@example.com", "Ada").await;
+    let mut bob = registered(state, "member@example.com", "Bob").await;
+    let team = server_with_member(&mut ada, &mut bob).await;
+    let server = team["id"].as_str().unwrap().to_owned();
+    let channel = text_channel_id(&team);
+    let mut messages = vec![
+        post(&mut bob, &channel, "eins").await,
+        post(&mut bob, &channel, "zwei").await,
+    ];
+    messages.sort();
+    let mut ws = connect(addr, &ada).await;
+    send(&mut ws, json!({ "op": "s", "s": server, "c": channel })).await;
+    until(&mut ws, |f| f["op"] == "ok").await;
+    Spam {
+        ada,
+        bob,
+        server,
+        channel,
+        messages,
+        ws,
+    }
+}
+
+impl Spam {
+    /// Waits for the delete events of both messages.
+    async fn gone(&mut self) {
+        let mut gone = Vec::new();
+        while gone.len() < self.messages.len() {
+            let event = until(&mut self.ws, |f| {
+                f["op"] == "e" && f["t"] == "d" && f["c"] == self.channel.as_str()
+            })
+            .await;
+            gone.push(event["i"].as_str().unwrap().to_owned());
+        }
+        gone.sort();
+        assert_eq!(gone, self.messages);
+    }
+}
+
+/// Keeps the deletion waiting until the transaction ends.
+async fn hold_channel<'a>(
+    pool: &'a PgPool,
+    channel: &str,
+) -> sqlx::Transaction<'a, sqlx::Postgres> {
+    let mut held = pool.begin().await.unwrap();
+    delivery::lock_channel(&mut held, channel.parse().unwrap())
+        .await
+        .unwrap();
+    held
+}
+
+/// Waits until no ban's deletion is stored any more.
+async fn deletions_done(pool: &PgPool) {
+    tokio::time::timeout(common::ws::WAIT, async {
+        while sqlx::query_scalar::<_, i64>("SELECT count(*) FROM ban_deletions")
+            .fetch_one(pool)
+            .await
+            .unwrap()
+            > 0
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the deletion ends");
+}
+
+/// GEL-879: the moderator's client gave up while the messages were being
+/// deleted. What Bob writes after an unban in the middle stays.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn a_bans_deletion_outlives_its_request(pool: PgPool) {
+    let state = common::ws_state(pool.clone());
+    let mut w = spam(&state).await;
+    let bob_id = w.bob.user_id().to_owned();
+    let other = common::new_channel(&mut w.ada, &w.server, "zwei", "text").await;
+
+    let held = hold_channel(&pool, &w.channel).await;
+    let body = json!({ "user_id": bob_id, "delete_messages_seconds": 86400 });
+    tokio::select! {
+        res = ban(&mut w.ada, &w.server, body) => panic!("answered early: {}", res.status),
+        () = common::advisory_waiters(&pool, 1, || false) => {}
+    }
+
+    let unbanned = w
+        .ada
+        .send(
+            Method::DELETE,
+            &format!("/api/servers/{}/bans/{bob_id}", w.server),
+            None,
+        )
+        .await;
+    assert_eq!(unbanned.status, StatusCode::NO_CONTENT, "{}", unbanned.body);
+    invite_and_join(&mut w.ada, &mut w.bob, &w.server).await;
+    let later = post(&mut w.bob, &other, "wieder da").await;
+
+    held.rollback().await.unwrap();
+    w.gone().await;
+    deletions_done(&pool).await;
+    assert!(message_exists(&pool, &later).await, "a later message went");
+}
+
+/// GEL-879: a deletion that takes long does not keep the moderator waiting.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn a_ban_answers_while_a_long_deletion_goes_on(pool: PgPool) {
+    let mut state = common::ws_state(pool.clone());
+    state.ban_deletion_wait = Duration::ZERO;
+    let mut w = spam(&state).await;
+    let held = hold_channel(&pool, &w.channel).await;
+    let body = json!({ "user_id": w.bob.user_id(), "delete_messages_seconds": 86400 });
+    let res = ban(&mut w.ada, &w.server, body).await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    assert!(message_exists(&pool, &w.messages[0]).await);
+    held.rollback().await.unwrap();
+    w.gone().await;
+}
+
+/// GEL-879: the API stopped in the middle of a deletion; the next one
+/// finishes it.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn a_restarted_server_finishes_a_bans_deletion(pool: PgPool) {
+    let mut state = common::ws_state(pool.clone());
+    state.workers.ban_deletions = None;
+    let mut w = spam(&state).await;
+    sqlx::query("UPDATE messages SET created_at = now() - interval '5 minutes'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO ban_deletions (server_id, user_id, written_from, written_to) \
+         VALUES ($1::uuid, $2::uuid, now() - interval '1 hour', now() - interval '2 minutes')",
+    )
+    .bind(&w.server)
+    .bind(w.bob.user_id())
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let mut restarted = common::ws_state(pool.clone());
+    restarted.workers.ban_deletions = Some(Duration::from_millis(50));
+    let _app = gelabber_api::app(restarted);
+    w.gone().await;
+    deletions_done(&pool).await;
 }
 
 fn voice_channel_id(server: &Value) -> String {
@@ -1269,13 +1257,13 @@ fn assert_timed_out(res: &common::Response, until: &Value, what: &str) {
 /// GEL-113: while the timeout runs the member neither writes, edits,
 /// reacts nor gets a media ticket, but keeps the granted flags; once its
 /// time has passed everything works again without anyone lifting it.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_timeout_stops_writing_reacting_and_voice_until_it_ends(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
     let server_id = server["id"].as_str().unwrap();
     let (text, voice) = (text_channel_id(&server), voice_channel_id(&server));
-    let member_id = me_id(&mut member).await;
+    let member_id = member.user_id().to_owned();
     let own = post_message(&mut member, &text, "vorher").await;
     assert_eq!(own.status, StatusCode::CREATED, "{}", own.body);
     let own_id = own.body["id"].as_str().unwrap().to_owned();
@@ -1326,13 +1314,13 @@ async fn a_timeout_stops_writing_reacting_and_voice_until_it_ends(pool: PgPool) 
 
 /// GEL-113: a lift ends the timeout at once; lifting none is fine too.
 /// Setting again replaces the end, also with a shorter one.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn lifting_a_timeout_ends_it_early(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;
     let server_id = server["id"].as_str().unwrap();
     let text = text_channel_id(&server);
-    let member_id = me_id(&mut member).await;
+    let member_id = member.user_id().to_owned();
 
     let week = time_out(
         &mut owner,
@@ -1372,7 +1360,7 @@ async fn lifting_a_timeout_ends_it_early(pool: PgPool) {
 
 /// GEL-113: a member seated in voice loses the seat when timed out, and the
 /// gateway refuses a new join with `timed_out` until the lift.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_timeout_cuts_the_voice_seat_and_refuses_a_join(pool: PgPool) {
     let (addr, state) = serve_ws(pool).await;
     let mut owner = Client::with_state(state.clone());
@@ -1389,7 +1377,7 @@ async fn a_timeout_cuts_the_voice_seat_and_refuses_a_join(pool: PgPool) {
     let server_id = server["id"].as_str().unwrap();
     let sid: uuid::Uuid = server_id.parse().unwrap();
     let voice = voice_channel_id(&server);
-    let member_id = me_id(&mut member).await;
+    let member_id = member.user_id().to_owned();
     let mut ws = common::ws::connect(addr, &member).await;
     let join = json!({ "op": "sig", "t": "j", "s": server_id, "c": voice });
     common::ws::send(&mut ws, join.clone()).await;
@@ -1398,11 +1386,7 @@ async fn a_timeout_cuts_the_voice_seat_and_refuses_a_join(pool: PgPool) {
     let ticket = media_ticket(&mut member, &voice).await;
     assert_eq!(ticket.status, StatusCode::OK, "{}", ticket.body);
     let authority = || async {
-        let mut redis = redis::Client::open(common::redis_url())
-            .unwrap()
-            .get_multiplexed_async_connection()
-            .await
-            .unwrap();
+        let mut redis = common::redis().await;
         let key = gelabber_shared::ticket::member_authority_key(sid, member_id.parse().unwrap());
         redis::cmd("GET")
             .arg(key)
@@ -1436,16 +1420,16 @@ async fn a_timeout_cuts_the_voice_seat_and_refuses_a_join(pool: PgPool) {
 /// GEL-113: nobody times out themselves or the owner, a moderator only
 /// members ranked below them, only members, and only for the offered
 /// lengths.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_timeout_reaches_only_members_ranked_below_for_offered_lengths(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
     let server_id = server["id"].as_str().unwrap();
     let mut other = third_member(pool.clone(), &mut owner, server_id).await;
     let (owner_id, member_id, other_id) = (
-        me_id(&mut owner).await,
-        me_id(&mut member).await,
-        me_id(&mut other).await,
+        owner.user_id().to_owned(),
+        member.user_id().to_owned(),
+        other.user_id().to_owned(),
     );
     let minute = json!({ "seconds": 60 });
 
@@ -1459,8 +1443,8 @@ async fn a_timeout_reaches_only_members_ranked_below_for_offered_lengths(pool: P
     assert_eq!(res.body["error"], "forbidden", "the owner, by themselves");
     let mods = give_role(
         &mut owner,
-        &mut member,
         server_id,
+        member.user_id(),
         "Moderation",
         json!(["moderate_members"]),
     )
@@ -1535,13 +1519,13 @@ async fn a_timeout_reaches_only_members_ranked_below_for_offered_lengths(pool: P
 }
 
 /// GEL-113: leaving and rejoining does not end a timeout.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_timeout_outlives_leaving_and_rejoining(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;
     let server_id = server["id"].as_str().unwrap();
     let text = text_channel_id(&server);
-    let member_id = me_id(&mut member).await;
+    let member_id = member.user_id().to_owned();
     let res = time_out(
         &mut owner,
         server_id,
@@ -1568,13 +1552,13 @@ async fn a_timeout_outlives_leaving_and_rejoining(pool: PgPool) {
 
 /// GEL-113: the owner holds every flag, so a member who gets the server
 /// loses their timeout with the handover, also after handing it back.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn getting_the_server_ends_a_timeout(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;
     let server_id = server["id"].as_str().unwrap();
     let text = text_channel_id(&server);
-    let (owner_id, member_id) = (me_id(&mut owner).await, me_id(&mut member).await);
+    let (owner_id, member_id) = (owner.user_id().to_owned(), member.user_id().to_owned());
     time_out(
         &mut owner,
         server_id,
@@ -1608,13 +1592,13 @@ async fn getting_the_server_ends_a_timeout(pool: PgPool) {
 }
 
 /// GEL-113: a member's timeout reaches moderators and the member alone.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn only_moderators_and_the_member_see_a_timeout(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
     let server_id = server["id"].as_str().unwrap();
     let mut other = third_member(pool, &mut owner, server_id).await;
-    let member_id = me_id(&mut member).await;
+    let member_id = member.user_id().to_owned();
     let res = time_out(
         &mut owner,
         server_id,
@@ -1649,8 +1633,8 @@ async fn only_moderators_and_the_member_see_a_timeout(pool: PgPool) {
 
     give_role(
         &mut owner,
-        &mut other,
         server_id,
+        other.user_id(),
         "Moderation",
         json!(["moderate_members"]),
     )
@@ -1661,12 +1645,12 @@ async fn only_moderators_and_the_member_see_a_timeout(pool: PgPool) {
 
 /// GEL-113, GEL-140: giving, changing and lifting a timeout is logged;
 /// lifting none is not.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_timeout_and_its_lift_are_logged(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;
     let server_id = server["id"].as_str().unwrap();
-    let member_id = me_id(&mut member).await;
+    let member_id = member.user_id().to_owned();
 
     let first = time_out(
         &mut owner,
@@ -1725,13 +1709,13 @@ async fn a_timeout_and_its_lift_are_logged(pool: PgPool) {
 /// GEL-113: `server_member_bits`, which the gateway, the access snapshot and
 /// push read, drops the same flags as `Membership::can` while a timeout
 /// runs, for an administrator too, and has them back once it ended.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn member_bits_drop_the_timeout_mask_while_it_runs(pool: PgPool) {
     use gelabber_api::servers::permissions::{Permission, Permissions};
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
     let server_id = server["id"].as_str().unwrap();
-    let member_id = me_id(&mut member).await;
+    let member_id = member.user_id().to_owned();
     let bits = || async {
         sqlx::query_scalar::<_, i32>("SELECT server_member_bits($1::uuid, $2::uuid)")
             .bind(server_id)
@@ -1747,8 +1731,8 @@ async fn member_bits_drop_the_timeout_mask_while_it_runs(pool: PgPool) {
     assert_eq!(bits().await, granted.minus(Permissions::TIMEOUT).bits());
     give_role(
         &mut owner,
-        &mut member,
         server_id,
+        member.user_id(),
         "Admins",
         json!(["administrator"]),
     )
@@ -1768,11 +1752,7 @@ async fn member_bits_drop_the_timeout_mask_while_it_runs(pool: PgPool) {
 
 /// An account named `name` that belongs to no server.
 async fn account(pool: PgPool, email: &str, name: &str) -> Client {
-    let mut client = Client::new(pool);
-    client.bootstrap().await;
-    let res = client.register(email, "test-pass-123", name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
+    registered(&common::state(pool), email, name).await
 }
 
 async fn is_member(pool: &PgPool, server_id: &str, user_id: &str) -> bool {
@@ -1808,12 +1788,12 @@ fn sorted(ids: &[&str]) -> Value {
 /// accounts outside the server alike, and names the rest as refused: the
 /// caller, the owner, a member not ranked below the caller and an id with
 /// no account. A banned account's join request goes.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_bulk_ban_bans_whom_it_may_and_names_the_rest(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
     let server_id = server["id"].as_str().unwrap();
-    let mut other = third_member(pool.clone(), &mut owner, server_id).await;
+    let other = third_member(pool.clone(), &mut owner, server_id).await;
     let mut fourth = account(pool.clone(), "dora@example.com", "Dora").await;
     invite_and_join(&mut owner, &mut fourth, server_id).await;
     let stranger = account(pool.clone(), "erik@example.com", "Erik").await;
@@ -1826,11 +1806,11 @@ async fn a_bulk_ban_bans_whom_it_may_and_names_the_rest(pool: PgPool) {
     .await
     .unwrap();
     // Cara's role ranks above Bob's moderator role: the earlier one.
-    give_role(&mut owner, &mut other, server_id, "Leitung", json!([])).await;
+    give_role(&mut owner, server_id, other.user_id(), "Leitung", json!([])).await;
     give_role(
         &mut owner,
-        &mut member,
         server_id,
+        member.user_id(),
         "Moderation",
         json!(["moderate_members"]),
     )
@@ -1887,7 +1867,7 @@ async fn a_bulk_ban_bans_whom_it_may_and_names_the_rest(pool: PgPool) {
 
 /// GEL-121: the reason and the message window of a bulk ban apply to every
 /// banned account, and each gets its own `member.ban` entry with the reason.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_bulk_ban_gives_each_target_the_reason_and_the_message_deletion(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -1939,7 +1919,7 @@ async fn a_bulk_ban_gives_each_target_the_reason_and_the_message_deletion(pool: 
 /// GEL-121: `user_ids` is a list of 1 to 50 distinct account ids;
 /// duplicates count once. The reason and the window are checked as for
 /// one target.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn bulk_bans_and_kicks_check_their_ids(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -1998,14 +1978,14 @@ async fn bulk_bans_and_kicks_check_their_ids(pool: PgPool) {
 
 /// GEL-121: a bulk ban or kick needs `moderate_members` (403) and a caller
 /// who is a member (404); neither changes anything.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn bulk_bans_and_kicks_need_moderate_members(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
     let server_id = server["id"].as_str().unwrap();
     let mut outsider = account(pool.clone(), "erik@example.com", "Erik").await;
-    let mut other = third_member(pool.clone(), &mut owner, server_id).await;
-    let cara = me_id(&mut other).await;
+    let other = third_member(pool.clone(), &mut owner, server_id).await;
+    let cara = other.user_id().to_owned();
 
     for action in ["bans", "kicks"] {
         let body = json!({ "user_ids": [cara] });
@@ -2028,7 +2008,7 @@ async fn bulk_bans_and_kicks_need_moderate_members(pool: PgPool) {
 /// GEL-121: a bulk kick removes the members it may, refuses anyone who is
 /// no member, and logs one `member.kick` entry with the reason per member.
 /// A kicked member may come back by invite.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_bulk_kick_removes_members_and_refuses_the_rest(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;

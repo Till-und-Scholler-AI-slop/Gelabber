@@ -29,6 +29,7 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
 }));
 
 import { useSession } from "../auth/store.ts";
+import { InboxPanel } from "../components/InboxPanel.tsx";
 import { MessagePane } from "../components/MessagePane.tsx";
 import { clearToasts } from "../components/toasts.ts";
 import { Toasts } from "../components/Toasts.tsx";
@@ -38,11 +39,13 @@ import { localDateTime } from "../lib/localDateTime.ts";
 import type { ReadState } from "../messages/readState.ts";
 import type { Message } from "../messages/types.ts";
 import type { Bookmark, Mark, Saved } from "./api.ts";
-import { BookmarkDialogs } from "./BookmarkDialogs.tsx";
-import { closeBookmarkDialogs } from "./dialogStore.ts";
+import { closeSaved } from "./dialogStore.ts";
+import { ReminderDialog } from "./ReminderDialog.tsx";
 import "../components/ui/ui.css";
 import "../index.css";
 import "../components/chat.css";
+import { signIn } from "../auth/session.testing.ts";
+import { fakeRead } from "../messages/readState.testing.ts";
 
 const HOUR = 3_600_000;
 const bea = { id: "u2", name: "Bea", avatar_url: null };
@@ -79,20 +82,12 @@ const row = (id: string, more: Partial<Bookmark> = {}): Bookmark => ({
   saved: inChannel(messages.find((known) => known.id === id) ?? messages[0]!),
   ...more,
 });
-/** Read to its end: any other answer moves what a test is clicking. */
-const read: ReadState = {
-  channel_id: "c1",
-  server_id: "s1",
+const read = fakeRead({
   read_message_id: "m2",
   read_at: "2026-11-27T08:02:00Z",
   read_order: 2,
-  membership_at: "2026-11-01T00:00:00Z",
   latest_order: 2,
-  unread_count: 0,
-  mention_count: 0,
-  suppress_everyone: false,
-  content_hidden: false,
-};
+});
 
 /** What the server says of unread messages. */
 let unread: ReadState[];
@@ -164,31 +159,16 @@ beforeEach(() => {
       );
       return body === null
         ? new Response(null, { status: 204 })
-        : new Response(JSON.stringify(body), {
-            status,
-            headers: { "Content-Type": "application/json" },
-          });
+        : Response.json(body, { status });
     }),
   );
   // Not `login`: it would sign the test pages beside this one out.
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "u1",
-      email: "ada@example.com",
-      name: "Ada",
-      username: "ada",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("u1", "Ada");
 });
 
 afterEach(() => {
   setTimeFormat("auto");
-  closeBookmarkDialogs();
+  closeSaved();
   clearToasts();
   useSession.setState({ status: "unknown", user: null });
   localStorage.clear();
@@ -214,7 +194,8 @@ async function open() {
         />
         <UserPanel />
       </div>
-      <BookmarkDialogs />
+      <InboxPanel />
+      <ReminderDialog />
       <Toasts>{null}</Toasts>
     </QueryClientProvider>,
   );
@@ -235,7 +216,7 @@ async function menuOf(text: string) {
   await expect.element(page.getByRole("menu")).toBeVisible();
 }
 const question = () => page.getByRole("dialog", { name: "Erinnerung" });
-const list = () => page.getByRole("dialog", { name: "Gespeichert" });
+const list = () => page.getByRole("tabpanel", { name: "Gespeichert" });
 const inList = (text: string) =>
   list().getByRole("article").filter({ hasText: text });
 const ahead = (at: string | null | undefined) =>
@@ -265,12 +246,13 @@ describe("a message's menu", () => {
   it("saves the message with a reminder in three hours, and changes it", async () => {
     await open();
     await menuOf("Wer kommt mit?");
-    await entry("Erinnern…").click();
-    for (const name of ["In 30 Minuten", "In 1 Stunde", "Morgen um 09:00"])
+    await entry("Mehr").click();
+    await entry("Erinnern …").click();
+    for (const name of ["In 30 Min.", "In 1 Std.", "Morgen um 09:00"])
       await expect
         .element(question().getByRole("button", { name }))
         .toBeVisible();
-    await question().getByRole("button", { name: "In 3 Stunden" }).click();
+    await question().getByRole("button", { name: "In 3 Std." }).click();
     await expect.element(question()).not.toBeInTheDocument();
     await expect.poll(marks).toBe(1);
     expect(Math.abs(ahead(rows[0]!.remind_at) - 3 * HOUR)).toBeLessThan(60_000);
@@ -278,7 +260,11 @@ describe("a message's menu", () => {
     const later = new Date(Date.now() + 48 * HOUR);
     later.setSeconds(0, 0);
     await menuOf("Wer kommt mit?");
-    await entry("Erinnerung ändern…").click();
+    await entry("Mehr").click();
+    await entry("Erinnerung ändern …").click();
+    await question()
+      .getByRole("button", { name: "Datum und Uhrzeit wählen …" })
+      .click();
     await question()
       .getByLabelText("Datum und Uhrzeit")
       .fill(localDateTime(later));
@@ -294,15 +280,15 @@ describe("a message's menu", () => {
     setTimeFormat("h12");
     await open();
     await menuOf("Wer kommt mit?");
-    await entry("Erinnern…").click();
+    await entry("Mehr").click();
+    await entry("Erinnern …").click();
     await expect
       .element(question().getByRole("button", { name: "Morgen um 9:00 AM" }))
       .toBeVisible();
   });
 
   it("says at the limit to remove some first, and keeps the question open", async () => {
-    const full =
-      "Du kannst bis zu 500 Nachrichten speichern. Entferne zuerst einige.";
+    const full = "Höchstens 500 gespeichert. Entferne zuerst eine.";
     await open();
     refusal = { status: 409, error: "bookmarks_full" };
     await menuOf("Wer kommt mit?");
@@ -312,15 +298,20 @@ describe("a message's menu", () => {
 
     refusal = { status: 409, error: "bookmarks_full" };
     await menuOf("Wer kommt mit?");
-    await entry("Erinnern…").click();
-    await question().getByRole("button", { name: "In 1 Stunde" }).click();
+    await entry("Mehr").click();
+    await entry("Erinnern …").click();
+    await question().getByRole("button", { name: "In 1 Std." }).click();
     await expect.element(question().getByRole("alert")).toHaveTextContent(full);
   });
 
   it("refuses a time that is past or over a year ahead", async () => {
     await open();
     await menuOf("Wer kommt mit?");
-    await entry("Erinnern…").click();
+    await entry("Mehr").click();
+    await entry("Erinnern …").click();
+    await question()
+      .getByRole("button", { name: "Datum und Uhrzeit wählen …" })
+      .click();
     const when = question().getByLabelText("Datum und Uhrzeit");
     const confirm = question().getByRole("button", {
       name: "Erinnern",
@@ -329,12 +320,12 @@ describe("a message's menu", () => {
     await when.fill(localDateTime(new Date(Date.now() - HOUR)));
     await confirm.click();
     await expect
-      .element(question().getByText(/mindestens eine Minute/))
+      .element(question().getByText("Wähle eine spätere Zeit."))
       .toBeVisible();
     await when.fill(localDateTime(new Date(Date.now() + 400 * 24 * HOUR)));
     await confirm.click();
     await expect
-      .element(question().getByText(/höchstens ein Jahr im Voraus/))
+      .element(question().getByText("Höchstens ein Jahr im Voraus."))
       .toBeVisible();
     expect(changes).toEqual([]);
   });
@@ -380,7 +371,7 @@ describe("the Saved list", () => {
       .elements()
       .map((article) => article.textContent);
     expect(shown).toHaveLength(4);
-    expect(shown[0]).toContain("#planung · Verein");
+    expect(shown[0]).toContain("#planung, Verein");
     expect(shown[0]).toContain("Bea");
     expect(shown[0]).toContain("Fällig seit:");
     expect(shown[1]).toContain("Wer kommt mit?");
@@ -421,9 +412,9 @@ describe("the Saved list", () => {
     await open();
     await panelButton().click();
     await expect
-      .element(list().getByText("hilfe › Wer hat Zeit? · Verein"))
+      .element(list().getByText("hilfe › Wer hat Zeit?, Verein"))
       .toBeVisible();
-    await expect.element(list().getByText("filme · Verein")).toBeVisible();
+    await expect.element(list().getByText("filme, Verein")).toBeVisible();
     expect(list().element().textContent).not.toContain("Er stirbt");
   });
 
@@ -455,9 +446,9 @@ describe("the Saved list", () => {
     await open();
     await panelButton().click();
     await inList("Wer kommt mit?")
-      .getByRole("button", { name: "Erinnern…" })
+      .getByRole("button", { name: "Erinnern …" })
       .click();
-    await question().getByRole("button", { name: "In 30 Minuten" }).click();
+    await question().getByRole("button", { name: "In 30 Min." }).click();
     await expect
       .element(inList("Wer kommt mit?").getByText(/^Erinnerung: /))
       .toBeVisible();
@@ -475,7 +466,7 @@ describe("the Saved list", () => {
     await open();
     await panelButton().click();
     await inList("Wer kommt mit?")
-      .getByRole("button", { name: "Springen" })
+      .getByRole("button", { name: "Springen: Bea, Wer kommt mit?" })
       .click();
     await expect.element(list()).not.toBeInTheDocument();
     expect(navigate).toHaveBeenCalledExactlyOnceWith({
@@ -495,7 +486,7 @@ describe("the Saved list", () => {
       gone
         .getByRole("button")
         .elements()
-        .map((button) => button.textContent),
+        .map((button) => button.getAttribute("aria-label")),
     ).toEqual(["Entfernen"]);
     await gone.getByRole("button", { name: "Entfernen" }).click();
     await expect

@@ -41,7 +41,7 @@ pub fn typing_dots(ui: &Ui, left: Pos2, style: TypingStyle, color: Color32) {
         );
     }
     if style != TypingStyle::Still {
-        ui.ctx().request_repaint();
+        super::motion::keep_moving(ui.ctx());
     }
 }
 

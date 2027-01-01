@@ -9,7 +9,7 @@ import { useId, useState, type FormEvent } from "react";
 import { Modal } from "../components/Modal.tsx";
 import { Button } from "../components/ui/Button.tsx";
 import { Checkbox } from "../components/ui/Checkbox.tsx";
-import { ChipGroup } from "../components/ui/ChipGroup.tsx";
+import { Strip } from "../components/ui/Strip.tsx";
 import { serverNow } from "../api/client.ts";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
@@ -21,12 +21,13 @@ import { useRenderAt } from "./timeout.ts";
 import type { JoinsPause, Server } from "./types.ts";
 
 /** The pause while it runs, else `null`. */
-function activeJoinsPause(
+export function activeJoinsPause(
   pause: JoinsPause | null | undefined,
-  now: number = serverNow(),
 ): JoinsPause | null {
   if (!pause) return null;
-  return pause.until === null || Date.parse(pause.until) > now ? pause : null;
+  return pause.until === null || Date.parse(pause.until) > serverNow()
+    ? pause
+    : null;
 }
 
 /** "Beitritte pausiert bis 18:30 Uhr" and "Fortsetzen", while a pause
@@ -148,7 +149,7 @@ function PauseForm({
         <span className="ui-label" aria-hidden>
           {label}
         </span>
-        <ChipGroup
+        <Strip
           label={label}
           options={PAUSE_HOURS.map((value) => ({
             value: chipOf(value),

@@ -3,13 +3,16 @@
 // events, the gateway, the access proxy, the page going to the background and
 // the notification tap are synthetic (OS installation and system
 // notifications remain device checks).
-/* global process, URL, window, navigator, caches, document, console, Event,
+/* global Buffer, process, URL, window, navigator, caches, document, console, Event,
    fetch, localStorage, getComputedStyle, self, NotificationEvent, setTimeout,
    ServiceWorkerRegistration, indexedDB, DataTransfer, File */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import {
+  cp,
+  mkdir,
   mkdtemp,
+  readdir,
   readFile,
   rename,
   rm,
@@ -21,7 +24,11 @@ import { createServer, request as forward } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import { chromium, devices } from "playwright";
+
+import { compressible } from "./compress-assets.mjs";
+import { writeDifferences } from "./release-differences.mjs";
 
 const origin = new URL(process.env.GELABBER_PWA_URL ?? "http://127.0.0.1:4173");
 assert(
@@ -276,6 +283,100 @@ function secured(response, what) {
   );
 }
 
+/** A request without what fetch adds: the bytes as nginx sends them. */
+const raw = (path, headers) =>
+  new Promise((resolve, reject) => {
+    forward(url(path), { headers }, (response) => {
+      const chunks = [];
+      response.on("data", (chunk) => chunks.push(chunk));
+      response.on("error", reject);
+      response.on("end", () =>
+        resolve({
+          status: response.statusCode,
+          headers: response.headers,
+          body: Buffer.concat(chunks),
+        }),
+      );
+    })
+      .on("error", reject)
+      .end();
+  });
+
+// Every hashed text file as brotli, gzip and uncompressed (GEL-845). A wrong
+// encoding, or one a cache cannot tell from the others, is a blank app.
+async function encodings() {
+  const files = await compressible(dist);
+  // A kind of file the build did not make before needs a decision: compress
+  // it (scripts/compress-assets.mjs) or name it here.
+  const covered = new Set(files.map(({ name }) => name));
+  for (const name of await readdir(join(dist, "assets"))) {
+    if (covered.has(name) || /\.(?:gz|woff2)$/.test(name)) continue;
+    const { size } = await stat(join(dist, "assets", name));
+    assert(size < 1024, `${name} has no compressed copies`);
+  }
+  assert(files.length > 0, `no hashed text files in ${dist}`);
+  const plain = (body) => body;
+  const cases = [
+    ["gzip, deflate, br, zstd", "br", brotliDecompressSync],
+    ["gzip, deflate", "gzip", gunzipSync],
+    ["br;q=0, gzip", "gzip", gunzipSync],
+    ["identity", undefined, plain],
+    [undefined, undefined, plain],
+  ];
+  for (const { name, raw: file } of files) {
+    const path = `/assets/${name}`;
+    const etags = new Map();
+    // The entry files may go out as a difference to an older one (GEL-1060).
+    const vary = name.startsWith("index-")
+      ? "Accept-Encoding, Available-Dictionary"
+      : "Accept-Encoding";
+    for (const [accepted, encoding, decode] of cases) {
+      const what = `${path} for ${accepted}`;
+      const headers = accepted ? { "accept-encoding": accepted } : {};
+      const answer = await raw(path, headers);
+      assert.equal(answer.status, 200, what);
+      assert.equal(answer.headers["content-encoding"], encoding, what);
+      assert.equal(answer.headers.vary, vary, what);
+      assert.match(
+        answer.headers["content-type"],
+        name.endsWith(".js") ? /javascript/ : /text\/css/,
+        what,
+      );
+      assert.equal(
+        answer.headers["cache-control"],
+        "public, max-age=31536000, immutable",
+        what,
+      );
+      assert(decode(answer.body).equals(file), `${what}: not the file`);
+      if (encoding) assert(answer.body.length < file.length, what);
+      etags.set(encoding, answer.headers.etag);
+      const again = await raw(path, {
+        ...headers,
+        "if-none-match": answer.headers.etag,
+      });
+      assert.equal(again.status, 304, what);
+    }
+    assert.equal(new Set(etags.values()).size, 3, `${path}: one ETag each`);
+    // A part is a part of what the whole answer was.
+    for (const accepted of ["br", "identity"]) {
+      const headers = { "accept-encoding": accepted };
+      const whole = await raw(path, headers);
+      const part = await raw(path, { ...headers, range: "bytes=100-199" });
+      assert.equal(part.status, 206, path);
+      assert(part.body.equals(whole.body.subarray(100, 200)), path);
+      assert.equal(
+        part.headers["content-encoding"],
+        whole.headers["content-encoding"],
+        path,
+      );
+    }
+    assert.equal((await raw(`/br${path}`, {})).status, 404, path);
+  }
+  console.log(
+    `PASS: ${files.length} hashed files as brotli, gzip and uncompressed, each the file itself with its own ETag`,
+  );
+}
+
 async function serving() {
   const html = await (await get("/")).text();
   // The built shell's inline script must be the one the policy pins, or the
@@ -342,17 +443,15 @@ async function serving() {
       "public, max-age=31536000, immutable",
       asset,
     );
-    // Below gzip_min_length (nginx.conf) nginx sends the file as it is.
-    // (the build's runtime chunk is smaller); a gzipped one has no length.
-    const length = response.headers.get("content-length");
-    assert.equal(
-      response.headers.get("content-encoding"),
-      length !== null && Number(length) < 1024 ? null : "gzip",
-      asset,
-    );
     assert.match(
       response.headers.get("content-type"),
       asset.endsWith(".js") ? /javascript/ : /text\/css/,
+      asset,
+    );
+    // Kept as a dictionary for the next release's file (GEL-1060).
+    assert.equal(
+      response.headers.get("use-as-dictionary"),
+      `match="/assets/index-*.${asset.endsWith(".js") ? "js" : "css"}"`,
       asset,
     );
     secured(response, asset);
@@ -419,7 +518,7 @@ async function serving() {
     "the built shell must ask for the manifest with cookies",
   );
   console.log(
-    "PASS: app shell never stored (no-store) and sent with its Content-Security-Policy and fetch directives, security headers everywhere, hashed assets immutable and gzip, missing files 404, small favicon",
+    "PASS: app shell never stored (no-store) and sent with its Content-Security-Policy and fetch directives, security headers everywhere, hashed assets immutable, missing files 404, small favicon",
   );
 }
 
@@ -475,7 +574,7 @@ async function androidInstallAndOffline() {
   await page.evaluate(() => window.dispatchEvent(new Event("appinstalled")));
   await page
     .getByRole("status")
-    .filter({ hasText: "bereits als App" })
+    .filter({ hasText: "schon installiert" })
     .waitFor();
   assert.equal(await installButton(page).count(), 0);
   const cacheEntries = await page.evaluate(async () => {
@@ -675,7 +774,11 @@ async function savedConversations() {
   server.answers = new Promise((resolve) => (answer = resolve));
   await page.reload();
   await text("Hallo von Ada").waitFor();
-  await page.getByText("Gespeicherte Nachrichten.", { exact: false }).waitFor();
+  await page
+    .getByText("Gespeicherte Nachrichten, sie werden gerade aktualisiert.", {
+      exact: false,
+    })
+    .waitFor();
   assert.equal(await field.count(), 0, "no writing before the server answered");
   answer();
   await field.waitFor();
@@ -695,7 +798,7 @@ async function savedConversations() {
   await page.locator(`a[href$="/d/${GRACE.id}"]`).first().click();
   await text("Hallo von Grace").waitFor();
   await page
-    .getByText("Offline – gespeicherte Nachrichten.", { exact: false })
+    .getByText("Offline. Das sind gespeicherte Nachrichten.", { exact: false })
     .waitFor();
   assert.equal(await field.count(), 0, "no writing without a connection");
   // The app itself is not stored: a start without the network is the offline
@@ -752,7 +855,7 @@ async function installPanelPlacement() {
   await ios.close();
 
   // Inside the installed app there is nothing left to install, but the App
-  // area stays listed and says so (GEL-133).
+  // area stays listed, with its other settings (GEL-133).
   const installed = await contextFor(devices["Pixel 7"], {
     standalone: true,
     authenticated: true,
@@ -763,16 +866,15 @@ async function installPanelPlacement() {
     .getByRole("link", { name: "Darstellung", exact: true })
     .waitFor();
   const appArea = standalonePage.getByRole("link", {
-    name: "App",
+    name: "App & Hilfe",
     exact: true,
   });
   assert.equal(await appArea.count(), 1);
   await appArea.click();
   await standalonePage
-    .getByText("Gelabber ist bereits als App geöffnet oder installiert.", {
-      exact: true,
-    })
+    .getByRole("heading", { name: "App & Hilfe", exact: true })
     .waitFor();
+  assert.equal(await installEntry(standalonePage).count(), 0);
   assert.equal(await installButton(standalonePage).count(), 0);
   await installed.close();
   const installedAnonymous = await contextFor(devices["Pixel 7"], {
@@ -785,9 +887,7 @@ async function installPanelPlacement() {
     .waitFor();
   assert.equal(await installEntry(standaloneLogin).count(), 0);
   await installedAnonymous.close();
-  console.log(
-    "PASS: standalone mode lists the App area, says it is installed and offers no install",
-  );
+  console.log("PASS: standalone mode lists the App area and offers no install");
 
   // A desktop browser gets the panel on the login page only once it offers a
   // prompt, and without the phone wording.
@@ -810,8 +910,13 @@ async function installPanelPlacement() {
   });
   const settingsPage = await settings.newPage();
   await settingsPage.goto(url("/settings"));
-  await settingsPage.getByRole("link", { name: "App", exact: true }).click();
-  await installHeading(settingsPage).waitFor();
+  await settingsPage
+    .getByRole("link", { name: "App & Hilfe", exact: true })
+    .click();
+  await installEntry(settingsPage).click();
+  await settingsPage
+    .getByText("Wähle im Browsermenü", { exact: false })
+    .waitFor();
   assert.equal(
     await settingsPage.evaluate(
       () => document.documentElement.scrollWidth > window.innerWidth,
@@ -1528,6 +1633,7 @@ async function secondDeployment() {
   const { atime, mtime } = await stat(indexFile);
   const weeksAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
   const profile = await mkdtemp(join(tmpdir(), "gelabber-pwa-smoke-"));
+  const previous = await mkdtemp(join(tmpdir(), "gelabber-pwa-previous-"));
   const entryOf = (page) =>
     page.evaluate(
       () =>
@@ -1564,12 +1670,26 @@ async function secondDeployment() {
     assert.equal(await entryOf(page), `/assets/${entry}`);
     await page.goto(`http://127.0.0.1:${elsewhere.address().port}/`);
 
-    // Deploy: same code under a new hashed name, the old file is gone.
-    await rename(join(dist, "assets", entry), join(dist, "assets", nextEntry));
+    // Deploy: same code under a new hashed name, the old file is gone. The
+    // image build writes the difference to it (GEL-1061).
+    await mkdir(join(previous, "old"));
+    await cp(join(dist, "assets", entry), join(previous, "old", entry));
+    for (const folder of [["assets"], ["br", "assets"]])
+      await rename(
+        join(dist, ...folder, entry),
+        join(dist, ...folder, nextEntry),
+      );
+    await writeDifferences(dist, previous);
     await writeFile(indexFile, html.replace(entry, nextEntry));
 
+    const script = page.waitForResponse(url(`/assets/${nextEntry}`));
     await page.goBack();
     assert.equal(page.url(), url("/login"));
+    assert.equal(
+      (await (await script).allHeaders())["content-encoding"],
+      "dcz",
+      "a browser with the old build must get the new entry as a difference to it",
+    );
     assert.equal(
       await entryOf(page),
       `/assets/${nextEntry}`,
@@ -1600,21 +1720,25 @@ async function secondDeployment() {
     await context?.close().catch(() => {});
     elsewhere.close();
     elsewhere.closeAllConnections();
-    await rename(
-      join(dist, "assets", nextEntry),
-      join(dist, "assets", entry),
-    ).catch(() => {});
+    for (const folder of [["assets"], ["br", "assets"]])
+      await rename(
+        join(dist, ...folder, nextEntry),
+        join(dist, ...folder, entry),
+      ).catch(() => {});
+    await rm(join(dist, "dcz"), { recursive: true, force: true });
     await writeFile(indexFile, html);
     await utimes(indexFile, atime, mtime);
     await rm(profile, { recursive: true, force: true });
+    await rm(previous, { recursive: true, force: true });
   }
   console.log(
-    "PASS: second deployment with new asset names is loaded when going back to the app, on the next launch and after reload; removed chunk is a 404",
+    "PASS: second deployment with new asset names is loaded, as a difference to the old one, when going back to the app, on the next launch and after reload; removed chunk is a 404",
   );
 }
 
 try {
   await serving();
+  await encodings();
   await androidInstallAndOffline();
   await manifestBehindAccessProxy();
   await installPanelPlacement();

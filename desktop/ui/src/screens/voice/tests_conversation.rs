@@ -11,7 +11,7 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 use crate::app::testkit::{
-    ALLGEMEIN, FakeApi, HOME, LENA, Reply, click_node, click_role, id_of, launcher, wait_for,
+    ALLGEMEIN, FakeApi, HOME, LENA, Reply, click_node, click_role, gone, id_of, launcher, wait_for,
     wait_for_label, wait_for_path, wait_until, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
@@ -108,10 +108,6 @@ fn ring(api: &FakeApi, id: u8) {
 
 const CARD: &str = "Jonas ruft an";
 
-fn gone(h: &mut Harness<'_, Launcher>, label: &str) {
-    wait_for(h, "it to go", |h| h.query_by_label(label).is_none());
-}
-
 fn has(h: &Harness<'_, Launcher>, role: Role, label: &str) -> bool {
     h.query_all(By::new().role(role))
         .any(|n| n.accesskit_node().label().as_deref() == Some(label))
@@ -141,7 +137,7 @@ fn a_conversation_is_called_from_its_header_and_a_running_call_joined() {
         has(h, Role::Button, "Anrufen")
     });
     roster(&api, GROUP, &[JONAS, MIRA]);
-    wait_for_label(&mut h, "Anruf läuft · 2 Personen");
+    wait_for_label(&mut h, "Anruf läuft, 2 Personen");
     assert!(!has(&h, Role::Button, "Anrufen"));
     click_role(&mut h, Role::Button, "Beitreten");
     assert_eq!(joined(&call), Some((GROUP.to_owned(), false)));
@@ -157,9 +153,7 @@ fn a_conversation_that_is_not_callable_has_no_call_button() {
     let _config = TempConfig::new("call-not-callable");
     let (api, _) = api(false, 204);
     let (mut h, _) = start(&api, &format!("/d/{DM}"));
-    wait_until(&mut h, "the header", |h| {
-        has(h, Role::Button, "Angepinnte Nachrichten")
-    });
+    wait_until(&mut h, "the header", |h| has(h, Role::Button, "Suche"));
     assert!(!has(&h, Role::Button, "Anrufen"));
 }
 
@@ -280,7 +274,7 @@ fn the_caller_sees_how_the_others_answer() {
 
 /// In its call the conversation's page is the stage of a voice channel with
 /// the conversation beside it, without what only a server has; the call bar
-/// names it elsewhere and leads back. With the chat closed nothing there
+/// names it elsewhere and its connection leads back. With the chat closed nothing there
 /// counts as read.
 #[test]
 fn a_conversations_call_has_the_stage_and_its_chat() {
@@ -292,10 +286,10 @@ fn a_conversations_call_has_the_stage_and_its_chat() {
     wait_until(&mut h, "Jonas on the stage", |h| {
         has(h, Role::Button, "Optionen für Jonas")
     });
-    let state = |state: &str| h.query_all_by_label(state).count();
-    assert_eq!((state("Im Anruf"), state("Im Raum")), (2, 0));
+    let state = |state: &str| h.query_all_by_label_contains(state).count();
+    assert_eq!((state(", Im Anruf"), state(", Im Raum")), (2, 0));
     for server_only in [
-        "Leute holen",
+        "Mitglieder anrufen",
         "Mitgliederliste ausblenden",
         "Mitgliederliste einblenden",
     ] {
@@ -318,6 +312,14 @@ fn a_conversations_call_has_the_stage_and_its_chat() {
     let elsewhere = format!("/s/{HOME}/c/{ALLGEMEIN}");
     h.state_mut().app().expect("the app").navigate(&elsewhere);
     wait_for_path(&mut h, &elsewhere);
-    click_role(&mut h, Role::Link, "Verbunden: Jonas");
+    click_node(&mut h, "the call in the bar", |h| {
+        h.query_all_by_role(Role::Button)
+            .find(|n| {
+                let label = n.accesskit_node().label();
+                label.is_some_and(|l| l.starts_with("Jonas: ") && l.contains("Details"))
+            })
+            .map(id_of)
+    });
+    click_role(&mut h, Role::MenuItem, "Zurück zum Anruf");
     wait_for_path(&mut h, &format!("/d/{DM}"));
 }

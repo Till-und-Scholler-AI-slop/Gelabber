@@ -189,12 +189,16 @@ export function Surface({
   readOnly: string | null;
 }) {
   const t = useT(servers);
-  const { elements, full, canUndo } = useStore(board.view);
+  const { elements, full, canUndo, partial } = useStore(board.view);
   const [host, setHost] = useState<HTMLDivElement | null>(null);
   const [bars, setBars] = useState<HTMLDivElement | null>(null);
   const area = useArea(host, bars);
   const skin = useSkin(host);
   const [view, setView] = useState<View | null>(null);
+  // While the board is still coming, the view takes in all that came, until
+  // someone lays a hand on it.
+  const [follows, setFollows] = useState(true);
+  const [fitted, setFitted] = useState<readonly Drawn[] | null>(null);
   const scale = view?.scale ?? 1;
   // Looking at a board everyone keeps leaves nothing on it by accident.
   const [picked, setPicked] = useState<Tool>("move");
@@ -229,7 +233,16 @@ export function Surface({
     );
     return showAll(box, box ? free() : area!);
   };
-  if (!view && area && skin) setView(everything());
+  if (area && skin && (!view || (follows && fitted !== elements))) {
+    setView(everything());
+    setFitted(elements);
+    if (!partial) setFollows(false);
+  }
+  /** The view someone chose themselves. */
+  const lookAt = (next: (was: View) => View) => {
+    setFollows(false);
+    setView((was) => next(was!));
+  };
 
   const paintDraft = () => {
     if (!draft.current || !area || !skin || !view) return;
@@ -267,13 +280,10 @@ export function Surface({
     [members],
   );
   const shownPerson = useShownPerson();
-  const nameOf = useCallback(
-    (id: string) => {
-      const name = names.get(id);
-      return name === undefined ? null : shownPerson({ id, name }).name;
-    },
-    [names, shownPerson],
-  );
+  const nameOf = (id: string) => {
+    const name = names.get(id);
+    return name === undefined ? null : shownPerson({ id, name }).name;
+  };
   const labelOf = (note: DrawnNote) => {
     const name = nameOf(note.author_id);
     const { text } = note.shape.data;
@@ -297,8 +307,10 @@ export function Surface({
 
   const writeNote = (note: DrawnNote) =>
     setWriting({ id: note.id, ...note.shape.data });
-  const newNote = (at: Point) =>
+  const newNote = (at: Point) => {
+    setFollows(false);
     setWriting({ id: null, color, ...onBoard(at), text: "" });
+  };
   const newNoteInMiddle = () => {
     const middle = toBoard(view!, {
       x: area!.width / 2,
@@ -422,14 +434,14 @@ export function Surface({
         const [a, b] = before;
         const [c, d] = after;
         const spread = distance(c, d) / Math.max(1, distance(a, b));
-        setView((was) =>
-          zoomTo(was!, was!.scale * spread, middleOf(a, b), middleOf(c, d)),
+        lookAt((was) =>
+          zoomTo(was, was.scale * spread, middleOf(a, b), middleOf(c, d)),
         );
       }
     }
     switch (now?.kind) {
       case "pan":
-        setView((was) => panBy(was!, at.x - now.at.x, at.y - now.at.y));
+        lookAt((was) => panBy(was, at.x - now.at.x, at.y - now.at.y));
         gesture.current = { kind: "pan", at };
         break;
       case "pen": {
@@ -524,8 +536,8 @@ export function Surface({
   };
 
   const zoomAround = (to: number) =>
-    setView((was) =>
-      zoomTo(was!, to, { x: area!.width / 2, y: area!.height / 2 }),
+    lookAt((was) =>
+      zoomTo(was, to, { x: area!.width / 2, y: area!.height / 2 }),
     );
 
   const onWheel = useEffectEvent((event: WheelEvent) => {
@@ -539,10 +551,9 @@ export function Surface({
         (-Math.sign(dy) * Math.min(25, Math.abs(dy))) / 100,
       );
       const at = place(event);
-      setView((was) => zoomTo(was!, was!.scale * factor, at));
-    } else if (event.shiftKey && dx === 0)
-      setView((was) => panBy(was!, -dy, 0));
-    else setView((was) => panBy(was!, -dx, -dy));
+      lookAt((was) => zoomTo(was, was.scale * factor, at));
+    } else if (event.shiftKey && dx === 0) lookAt((was) => panBy(was, -dy, 0));
+    else lookAt((was) => panBy(was, -dx, -dy));
   });
   useEffect(() => {
     // React's own listener is passive and could not keep the page still.
@@ -599,7 +610,7 @@ export function Surface({
 
   const showNote = (note: Note) => {
     const box = skin!.layout.boxOf(note);
-    setView((was) => reveal(was!, box, free()));
+    lookAt((was) => reveal(was, box, free()));
   };
   const onNoteKey = (id: string, event: ReactKeyboardEvent) => {
     const index = notes.findIndex((note) => note.id === id);
@@ -640,7 +651,7 @@ export function Surface({
   }, []);
 
   return (
-    <div className="whiteboard">
+    <div className="whiteboard" onPointerDownCapture={() => setFollows(false)}>
       <div
         ref={setHost}
         className="whiteboard-surface"
@@ -710,9 +721,17 @@ export function Surface({
           </>
         ) : null}
       </div>
+      <div role="status">
+        {partial ? (
+          <span className="whiteboard-more">
+            <span className="lr-message-spinner" aria-hidden="true" />
+            <span className="sr-only">{t("whiteboard.more")}</span>
+          </span>
+        ) : null}
+      </div>
       <div ref={setBars} className="whiteboard-bars">
         <div className="whiteboard-bars__middle">
-          {full && !readOnly ? (
+          {full && !partial && !readOnly ? (
             <p role="status" className="whiteboard-notice">
               {t("whiteboard.full")}
             </p>
@@ -737,7 +756,10 @@ export function Surface({
           scale={scale}
           onStep={(way) => zoomAround(scaleStep(scale, way))}
           onReset={() => zoomAround(1)}
-          onShowAll={() => setView(everything())}
+          onShowAll={() => {
+            setFollows(true);
+            setFitted(null);
+          }}
         />
       </div>
     </div>

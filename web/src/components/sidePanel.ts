@@ -22,12 +22,12 @@ export function useSidePanel(next: (() => void) | null): void {
 }
 
 /**
- * Shows or hides the panel of the open page. Nothing without one, nor in
- * Kino, which covers it. Focus inside the panel moves to its button before
+ * Shows or hides the panel of the open page. Nothing without one.
+ * Focus inside the panel moves to its button before
  * the panel goes, so it does not fall back to the page.
  */
 export function toggleSidePanel(): void {
-  if (!toggle || document.documentElement.hasAttribute("data-kino")) return;
+  if (!toggle) return;
   const panel = document.querySelector(".member-panel-drawer");
   if (panel?.contains(document.activeElement))
     document

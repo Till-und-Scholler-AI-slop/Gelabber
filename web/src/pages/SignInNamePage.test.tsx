@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "../api/client.ts";
+import { errorMessage } from "../auth/rules.ts";
 import type { OidcPending } from "../auth/types.ts";
 import { setLocale } from "../i18n/locale.ts";
 import type { PublicPages } from "../public/pages.ts";
@@ -88,11 +89,11 @@ describe("the name step of a first sign-in", () => {
   it("asks for the name as registration does, with its hint (GEL-243)", () => {
     const html = render(LENA);
     expect(html).toMatch(/<label[^>]*for="name"[^>]*>Name<\/label>/);
-    expect(html).toContain("Für andere sichtbar.");
+    expect(html).toContain("So sehen dich andere.");
     setLocale("en", { persist: false });
     const english = render(LENA);
     expect(english).toMatch(/<label[^>]*for="name"[^>]*>Name<\/label>/);
-    expect(english).toContain("Visible to others.");
+    expect(english).toContain("This is how others see you.");
   });
 
   it("suggests a username for the provider's name (GEL-269)", () => {
@@ -136,6 +137,7 @@ describe("the name step of a first sign-in", () => {
     expect(html).toContain("<h1>Name wählen</h1>");
     expect(html).not.toContain("Anmeldung abgelaufen");
     expect(html).not.toContain("<form");
+    expect(html).toContain(errorMessage("network"));
   });
 
   it("speaks English too", () => {

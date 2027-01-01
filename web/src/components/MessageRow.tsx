@@ -43,7 +43,7 @@ import {
   isUploading,
   type SendAttempt,
 } from "../messages/pending.ts";
-import { isPendingId } from "../messages/queries.ts";
+import { isPendingId } from "../servers/pendingId.ts";
 import type { FileEdit } from "../messages/api.ts";
 import { normaliseContent, validateContent } from "../messages/rules.ts";
 import type {
@@ -73,7 +73,8 @@ import { AvatarFrame } from "./AvatarFrame.tsx";
 import { recordEmojiUse } from "../messages/emojiUsage.ts";
 import { DraftField } from "./DraftField.tsx";
 import { FileSummary } from "./FileSummary.tsx";
-import { EmojiPickerLoader, ReactionBar } from "./ReactionBar.tsx";
+import { AddReactionButton, ReactionBar } from "./ReactionBar.tsx";
+import { EmojiTray } from "./Tray.tsx";
 import { useServerEmoji } from "./serverEmojiContext.ts";
 import { emojiForDraft } from "../messages/emojiCodes.ts";
 import { useReaction } from "./useReaction.ts";
@@ -106,7 +107,6 @@ import {
 } from "./longPress.ts";
 import { useSwipeToReply } from "./useSwipeToReply.ts";
 import { messageKey, type MessageKey } from "./messageKeys.ts";
-import { Modal } from "./Modal.tsx";
 import { Button } from "./ui/Button.tsx";
 import { Checkbox } from "./ui/Checkbox.tsx";
 import { copyText } from "../servers/clipboard.ts";
@@ -120,6 +120,7 @@ import { useEmojiConversion, useWhenReady } from "./useEmojiConversion.ts";
 import { useFormatting } from "./useFormatting.tsx";
 import { useSuggestions } from "./useSuggestions.tsx";
 import {
+  byId,
   fromWire,
   namesIn,
   mentionsMe,
@@ -243,7 +244,7 @@ function MessageRowFailed({
         {typeof author === "string" && author ? (
           <span className="lr-message-failed-meta">
             {author}
-            {time ? ` · ${time}` : ""}
+            {time ? `, ${time}` : ""}
           </span>
         ) : null}
         <span>{t("row.failed")}</span>
@@ -416,7 +417,6 @@ function MessageRowContent({
     setEditEmoji(false);
     setDraft(fromWire(message.content, members, roles, channels, serverEmoji));
   };
-  const cancelEdit = finishEditing;
   const saveEdit = () => {
     // "Abbrechen" there comes back to the editor, which stays open.
     if (emptied) {
@@ -503,16 +503,14 @@ function MessageRowContent({
     canReport &&
     !message.author.deleted &&
     !message.author.webhook &&
-    !members.some((member) => member.id === message.author.id);
+    !byId(members).has(message.author.id.toLowerCase());
   const reply = asReply(message.reply);
   const forward = asForward(message.forward);
   const editAlt =
     mine && !pending && !readOnly && !message.forward
       ? { messageId: message.id, channelId: message.channel_id }
       : undefined;
-  const [reactionSlot, setReactionSlot] = useState<HTMLSpanElement | null>(
-    null,
-  );
+  const addReaction = useRef<HTMLButtonElement>(null);
 
   const conversation = useContext(ConversationPath);
   const counts = useContext(CountsUnread);
@@ -537,7 +535,7 @@ function MessageRowContent({
       : {
           react: offerReactions ? reaction.toggle : undefined,
           moreReactions: offerReactions
-            ? () => reaction.setPicking(true)
+            ? () => reaction.setPicking("all")
             : undefined,
           viewReactions:
             reaction.reactions.length > 0
@@ -596,26 +594,23 @@ function MessageRowContent({
                       ),
                   )
               : undefined,
-          flag: canFlag
-            ? () =>
-                openReport({
-                  kind: "flag",
-                  id: message.id,
-                  author: { id: message.author.id, name: authorName },
-                  excerpt:
-                    plainLine(message) ??
-                    (readable(message.content) ||
-                      message.attachments.map(attachmentLabel).join(", ")),
-                })
-            : undefined,
-          report: canReport
-            ? () =>
-                openReport({
-                  kind: "message",
-                  id: message.id,
-                  author: { id: message.author.id, name: authorName },
-                })
-            : undefined,
+          report:
+            canReport || canFlag
+              ? () =>
+                  openReport({
+                    kind: "message",
+                    id: message.id,
+                    author: { id: message.author.id, name: authorName },
+                    excerpt:
+                      plainLine(message) ??
+                      (readable(message.content) ||
+                        message.attachments.map(attachmentLabel).join(", ")),
+                    to: [
+                      ...(canFlag ? (["moderators"] as const) : []),
+                      ...(canReport ? (["operator"] as const) : []),
+                    ],
+                  })
+              : undefined,
           banAuthor: canBanAuthor
             ? () =>
                 banAuthor({ id: message.author.id, name: message.author.name })
@@ -813,7 +808,9 @@ function MessageRowContent({
             },
           )
         : null}
-      <span ref={setReactionSlot} className="lr-message-reaction-slot" />
+      {offerReactions && reaction.userId ? (
+        <AddReactionButton buttonRef={addReaction} reaction={reaction} />
+      ) : null}
       {canReply ? (
         <IconButton
           label={t("row.reply")}
@@ -827,6 +824,7 @@ function MessageRowContent({
       ) : null}
       {showEdit ? (
         <IconButton
+          wide
           buttonRef={editButton}
           label={t("row.editLabel")}
           title={t("row.edit")}
@@ -942,7 +940,7 @@ function MessageRowContent({
             canModerate={canModerate}
             readOnly={readOnly}
             reaction={reaction}
-            addSlot={reactionSlot}
+            addButton={addReaction}
           />
         </div>
         {actions}
@@ -1025,7 +1023,7 @@ function MessageRowContent({
             canModerate={canModerate}
             readOnly={readOnly}
             reaction={reaction}
-            addSlot={reactionSlot}
+            addButton={addReaction}
           />
           {status ? <p className="lr-message-status-line">{status}</p> : null}
           {failure}
@@ -1133,7 +1131,8 @@ function MessageRowContent({
                     return;
                   if (event.key === "Escape") {
                     event.preventDefault();
-                    cancelEdit();
+                    if (editEmoji) setEditEmoji(false);
+                    else finishEditing();
                   }
                   if (
                     event.key === "Enter" &&
@@ -1165,11 +1164,12 @@ function MessageRowContent({
                   type="button"
                   title={t("composer.insertEmoji")}
                   aria-label={t("composer.insertEmoji")}
-                  onClick={() => setEditEmoji(true)}
+                  aria-expanded={editEmoji}
+                  onClick={() => setEditEmoji((was) => !was)}
                 >
                   <SmileIcon size={16} />
                 </button>
-                <button type="button" onClick={cancelEdit}>
+                <button type="button" onClick={finishEditing}>
                   {tc("cancel")}
                 </button>
                 <button type="submit" disabled={Boolean(error)}>
@@ -1188,20 +1188,20 @@ function MessageRowContent({
               {edited}
             </div>
           ) : (
-            !editing && editedAlone
+            editedAlone
           )}
         </div>
         {/* Outside the form: Enter in the picker's search would submit it
             and save the half-edited message. */}
-        {editing ? (
-          <Modal
-            open={editEmoji}
-            onClose={() => setEditEmoji(false)}
-            title={t("composer.insertEmoji")}
-            wide
-          >
-            {editEmoji ? <EmojiPickerLoader onSelect={insertEmoji} /> : null}
-          </Modal>
+        {editing && editEmoji ? (
+          <EmojiTray
+            label={t("composer.insertEmoji")}
+            onClose={() => {
+              setEditEmoji(false);
+              editInput.current?.focus();
+            }}
+            onSelect={insertEmoji}
+          />
         ) : null}
         {editing ? editSuggestions.dialog : null}
         {!editing && gif ? (
@@ -1225,7 +1225,7 @@ function MessageRowContent({
             canModerate={canModerate}
             readOnly={readOnly}
             reaction={reaction}
-            addSlot={reactionSlot}
+            addButton={addReaction}
           />
         )}
         {failure}
@@ -1420,7 +1420,6 @@ function ReplyHeader({ replyId, reply }: { replyId: string; reply: Reply }) {
       <p className="lr-reply-header is-blocked">
         <ReplyIcon size={13} />
         <span>{tb("quote.folded")}</span>
-        {" · "}
         <button
           type="button"
           className="lr-blocked-fold__show"
@@ -1482,7 +1481,7 @@ function RowFiles({
   editAlt?: AltTextTarget;
 }) {
   const t = useT(forums);
-  const files = message.attachments ?? [];
+  const files = message.attachments;
   const above = useContext(FilesAbove) === message.id;
   return above && files.length > 0 ? (
     <p className="lr-files-above">{t("card.files", { count: files.length })}</p>
@@ -1519,8 +1518,8 @@ function ForwardHeader({ forward }: { forward: Forward }) {
       <ForwardIcon size={13} />
       <span className="lr-reply-excerpt">
         {t("forward.label")}
-        {origin ? ` · ${originName(origin, hidden) ?? t("forward.dm")}` : null}
-        {" · "}
+        {origin ? `, ${originName(origin, hidden) ?? t("forward.dm")}` : null}
+        {", "}
         <MessageTime at={created_at}>{formatWhen(created_at)}</MessageTime>
       </span>
       {origin ? (
@@ -1573,6 +1572,7 @@ function IconButton({
   onClick,
   children,
   menu,
+  wide = false,
 }: {
   buttonRef?: Ref<HTMLButtonElement>;
   label: string;
@@ -1582,6 +1582,8 @@ function IconButton({
   children: ReactNode;
   /** Opens a menu: whether it is open. */
   menu?: boolean;
+  /** Not in a narrow window. */
+  wide?: boolean;
 }) {
   return (
     <button
@@ -1592,7 +1594,7 @@ function IconButton({
       aria-haspopup={menu === undefined ? undefined : "menu"}
       aria-expanded={menu}
       onClick={onClick}
-      className="lr-message-action"
+      className={`lr-message-action${wide ? " is-wide-only" : ""}`}
     >
       {children}
     </button>

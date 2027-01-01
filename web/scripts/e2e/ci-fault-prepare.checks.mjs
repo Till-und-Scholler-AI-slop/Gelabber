@@ -3,10 +3,9 @@
 import { test } from "node:test";
 import { Buffer } from "node:buffer";
 import assert from "node:assert/strict";
-import vm from "node:vm";
-import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { parseEnv, promisify } from "node:util";
+import { loadMocked } from "./mocked-module.mjs";
 
 const secret = "PRIVATE-connection-secret";
 async function prepareProbe(overrides = {}, failSql = false) {
@@ -61,28 +60,11 @@ async function prepareProbe(overrides = {}, failSql = false) {
       },
     },
   };
-  const context = vm.createContext({
+  await loadMocked("./ci-fault-prepare.mjs", mocks, {
     process: fakeProcess,
     URL,
     console: { error: (message) => messages.push(message) },
   });
-  const source = await readFile(
-    new URL("./ci-fault-prepare.mjs", import.meta.url),
-    "utf8",
-  );
-  const module = new vm.SourceTextModule(source, { context });
-  await module.link(async (name) => {
-    const exports = mocks[name] ?? (await import(name));
-    return new vm.SyntheticModule(
-      Object.keys(exports),
-      function () {
-        for (const [key, value] of Object.entries(exports))
-          this.setExport(key, value);
-      },
-      { context },
-    );
-  });
-  await module.evaluate();
   return { calls, files, messages, exitCode: fakeProcess.exitCode };
 }
 

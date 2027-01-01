@@ -18,29 +18,32 @@ to fix a failure.
   chore); the pull request targets it and says `Fixes GEL-<n>`. One pull
   request per fix.
 - Merge only when the maintainer who owns the pull request says so, once
-  `ci-ok` is green. The rafistack queue (`.agents/toolkit.json`) merges its
-  own pull requests into the development line once `ci-ok` is green and its
-  review gate approved them.
+  `ci-ok` is green.
 
 ## Checks
 
-- Web (`web/`): `npm run lint`, `npm test` (Chromium for
-  `*.browser.test.tsx`: `npx playwright install chromium-headless-shell`),
-  `npm run test:checks`, `npm run build`.
+Run the tests of what you changed, as the commands below do. CI runs the full
+suites on every pull request; a full run here is for a change that CI cannot
+test or a failure that only the whole suite shows.
+
+- Web (`web/`): `npm run lint`, `npm test -- src/<folder or file>` (Chromium
+  for `*.browser.test.tsx`: `npx playwright install chromium-headless-shell`).
+  Full: `npm test`, `npm run test:checks`, `npm run build`.
 - Backend (`backend/`): `cargo fmt --all -- --check`,
-  `cargo clippy --locked --workspace --all-targets -- -D warnings`; tests
+  `CARGO_PROFILE_DEV_DEBUG=0 DOCS_RS=1 cargo clippy --locked --workspace --all-targets -- -D warnings`
+  (the push hook's settings; others compile every dependency again). Tests
   need Postgres, Redis and MinIO, and a Postgres and a Redis server per
   concurrent run, which `.claude/skills/test-services/own-postgres.sh` starts:
-  `.claude/skills/test-services/own-postgres.sh sh -c 'cd backend && cargo nextest run --locked --workspace'`.
-- Deploy and CI scripts: `python3 -m unittest discover -s deploy/compose/tests`
-  with the PyYAML that `deploy/compose/tests/requirements.txt` pins;
-  `python3 deploy/compose/tests/run_parallel.py` runs the same tests on all
-  cores, as CI does.
+  `.claude/skills/test-services/own-postgres.sh sh -c 'cd backend && cargo nextest run --locked --workspace -E "test(<name>)"'`.
+  Full: the same without `-E`.
+- Deploy and CI scripts: `python3 -m unittest <test_module>` in
+  `deploy/compose/tests`, with the PyYAML that its `requirements.txt` pins.
+  Full: `python3 deploy/compose/tests/run_parallel.py`, on all cores, as CI does.
 - Desktop: `desktop/README.md`.
 - Git hooks (`git config core.hooksPath .githooks`): the fast checks on
   commit, and on push the lint and type checks `.agents/toolkit.json` lists
-  for each package the pushed commits change. Before a push, run the tests of
-  what you changed; CI runs the full suites and builds (`ciOnly`).
+  for each package the pushed commits change; CI runs the full suites and
+  builds (`ciOnly`).
 
 ## Judgment
 

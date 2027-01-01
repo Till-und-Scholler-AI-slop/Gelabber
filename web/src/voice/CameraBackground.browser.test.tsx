@@ -9,6 +9,7 @@ import {
   replaceBackground,
   releaseBackground,
   setBackgroundWorkerForTests,
+  useBackgroundProblem,
   type BackgroundWorker,
 } from "./background.ts";
 import type { FromWorker, ToWorker } from "./backgroundMessages.ts";
@@ -23,6 +24,12 @@ import {
 import { voice } from "./sessionState.ts";
 import { resetMediaSettingsForTests, useMediaSettings } from "./settings.ts";
 import { MediaSettingsForm } from "./VoiceSettings.tsx";
+import { silentGateway } from "./gateway.testing.ts";
+
+vi.mock(
+  "@tanstack/react-router",
+  () => import("../components/settingsLink.testing.tsx"),
+);
 
 const SLOW = "Dieses Gerät ist zu langsam für den Hintergrund der Kamera.";
 const ROOM = [200, 60, 20] as const;
@@ -88,15 +95,7 @@ beforeEach(() => {
   });
   configureVoice({
     userId: () => "me",
-    gateway: {
-      send: sent,
-      onSig: () => () => {},
-      onErr: () => () => {},
-      onReady: () => () => {},
-      onAccount: () => () => {},
-      silent: () => false,
-      reconnect: () => {},
-    },
+    gateway: silentGateway(sent),
     getUserMedia: async () => openCamera(),
   });
   useVoice.setState({ status: "joined", serverId: "s", channelId: "c" });
@@ -126,6 +125,24 @@ describe("the camera with a background effect on air", () => {
     expect(onAir()).toBeNull();
     expect(effect.terminated).toBe(true);
     expect(ended(cameras[0]!)).toBe(true);
+  });
+
+  it("blames the camera, not the effect, when it was unplugged while the effect loaded", async () => {
+    await render(<Toasts />);
+    configureVoice({
+      getUserMedia: async () => {
+        const camera = openCamera();
+        camera.getTracks().forEach((track) => track.stop());
+        return camera;
+      },
+    });
+    choose("blur");
+    turnCameraOn();
+    await expect
+      .element(page.getByText("Die Kamera ist nicht verfügbar."))
+      .toBeVisible();
+    expect(useBackgroundProblem.getState().effect).toBeNull();
+    expect(workers).toEqual([]);
   });
 
   it("turns the camera off when a picture takes over 40 ms, says so and offers it without the effect", async () => {
@@ -195,6 +212,7 @@ describe("the camera with a background effect on air", () => {
       await expect.poll(() => room.readyState).toBe("ended");
       expect(onAir()!.getVideoTracks()[0]!.enabled).toBe(true);
       expect(onAir()).not.toBe(cameras[1]);
+      expect(published.length > 0).toBe(connection === "with");
       for (const track of published)
         expect(cameras.flatMap((c) => c.getTracks())).not.toContain(track);
 
@@ -258,10 +276,11 @@ describe("the setting", () => {
   });
 
   it("is off at first, shows the effect in the preview and says when the device is too slow", async () => {
-    await render(<MediaSettingsForm section="video" />);
+    await render(<MediaSettingsForm />);
     await expect.element(setting()).toHaveValue("off");
+    await userEvent.click(page.getByRole("button", { name: "Kamera testen" }));
     await expect.poll(() => cameras.length).toBe(1);
-    await userEvent.selectOptions(setting(), "Weichzeichnen");
+    choose("blur");
     const effect = await worker(1);
     expect(ended(cameras[0]!)).toBe(true);
     effect.says({ type: "running" });
@@ -287,9 +306,9 @@ describe("the setting", () => {
   it("is hidden in a browser that cannot run an effect, unless one is chosen", async () => {
     setBackgroundWorkerForTests();
     vi.stubGlobal("OffscreenCanvas", undefined);
-    await render(<MediaSettingsForm section="video" />);
+    await render(<MediaSettingsForm />);
     await expect
-      .element(page.getByRole("combobox", { name: "Gerät" }))
+      .element(page.getByRole("combobox", { name: "Kamera", exact: true }))
       .toBeVisible();
     await expect.element(setting()).not.toBeInTheDocument();
     choose("sea");

@@ -18,7 +18,7 @@ use uuid::Uuid;
 use super::leases::{Occupied, SeatExit};
 use super::protocol::{
     CatchUp, Event, EventDraft, LiveLimit, LiveTopic, Moderated, REDIS_PREFIX, RemovalReason,
-    Roster, ServerFrame, SigEvent, SigKind, Topic, TrackKind, VoiceEntry, plan_catch_up,
+    Roster, ServerFrame, SigKind, Topic, TrackKind, VoiceEntry, plan_catch_up,
 };
 use super::whiteboard::{WhiteboardCursor, WhiteboardFrame};
 use crate::auth::session::EndReason;
@@ -39,20 +39,15 @@ pub use event_log::EventLog;
 /// backed-up socket pays for the larger bound.
 pub const OUTBOUND_CAPACITY: usize = 1024;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct ConnId(u64, Uuid);
+pub struct ConnId(Uuid);
 
 impl ConnId {
     pub fn redis_id(self) -> Uuid {
-        self.1
-    }
-
-    pub fn as_u64(self) -> u64 {
         self.0
     }
 }
 
 pub(super) struct Inner {
-    next_id: AtomicU64,
     started: AtomicBool,
     pub(super) delivery_started: AtomicBool,
     pub(super) delivery_scan: Mutex<super::delivery::ScanCursor>,
@@ -74,6 +69,9 @@ pub(super) struct Inner {
     media_sessions: Mutex<HashMap<String, (Uuid, std::time::Instant)>>,
     /// Sockets per account on this process, upgrades in flight included.
     per_account: std::sync::Mutex<HashMap<Uuid, usize>>,
+    /// Sockets that ended moments ago and still count as connected
+    /// ([`Gateway::wait_to_leave`]).
+    leaving: std::sync::Mutex<HashMap<ConnId, Leaving>>,
     /// Set once the process shuts down ([`Gateway::drain`]).
     shutdown: tokio::sync::watch::Sender<bool>,
     /// How long a voice seat lives without a refresh, in ms
@@ -84,6 +82,12 @@ pub(super) struct Inner {
 pub(crate) type VoiceTime = HashMap<(Uuid, chrono::NaiveDate), u64>;
 
 impl Inner {
+    pub(super) fn leaving(&self) -> std::sync::MutexGuard<'_, HashMap<ConnId, Leaving>> {
+        self.leaving
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     fn voice_time(&self) -> std::sync::MutexGuard<'_, VoiceTime> {
         self.voice_time
             .lock()
@@ -115,6 +119,56 @@ impl Drop for SocketSlot {
                 counts.remove(&self.user_id);
             }
         }
+    }
+}
+
+/// A socket that ended, while its account still counts as connected.
+pub(super) struct Leaving {
+    user_id: Uuid,
+    /// [`Socket::session`]'s fingerprint.
+    session: String,
+    now: Arc<tokio::sync::Notify>,
+}
+
+impl Leaving {
+    /// Whether `target` names it: an account or session that is cut off does
+    /// not come back in a moment, and one that is back needs no wait.
+    fn named_by(&self, target: &Recheck) -> bool {
+        match target {
+            Recheck::User(user_id) => self.user_id == *user_id,
+            Recheck::Session(session) => self.session == *session,
+            Recheck::Server(_) | Recheck::Channel(_) => false,
+        }
+    }
+}
+
+/// Sockets that may wait at once on this process. One more leaves without a
+/// wait, so a flood of short connections cannot pile up tasks.
+pub(super) const MAX_LEAVING: usize = 4096;
+
+/// A place among the [`Leaving`], given back on drop.
+pub(super) struct LeaveWait {
+    inner: Arc<Inner>,
+    id: ConnId,
+    now: Arc<tokio::sync::Notify>,
+}
+
+impl LeaveWait {
+    /// Resolves after `wait`, or as soon as [`ConnTable::end_waits`] names
+    /// it or the process shuts down.
+    pub(super) async fn over(&self, wait: Duration) {
+        let mut shutdown = self.inner.shutdown.subscribe();
+        tokio::select! {
+            _ = tokio::time::sleep(wait) => {}
+            _ = self.now.notified() => {}
+            _ = shutdown.wait_for(|on| *on) => {}
+        }
+    }
+}
+
+impl Drop for LeaveWait {
+    fn drop(&mut self) {
+        self.inner.leaving().remove(&self.id);
     }
 }
 
@@ -155,8 +209,12 @@ pub(super) struct Socket {
     /// goes and no voice seat is left there, the server leaves `servers`
     /// and `access` too, so its presence, signaling and rosters stop.
     scopes: HashMap<Topic, Uuid>,
-    /// DM ids in `servers` (a DM topic is `s == c`). They keep presence and
-    /// signaling fan-out, but have no voice roster to refresh. Groups too.
+    /// Those of `scopes`' servers whose presence snapshot this socket got
+    /// ([`ConnTable::claim_presence`]): the frames since keep it current.
+    presence_sent: HashSet<Uuid>,
+    /// DM ids in `servers` (a DM topic is `s == c`), groups too. They keep
+    /// presence and signaling fan-out; their voice roster is refreshed only
+    /// for a call ([`VoiceRoster::refresh_rosters`]).
     pub(super) dms: HashSet<Uuid>,
     /// The groups among `dms` (GEL-311), each with when the account last
     /// joined it: it reads nothing written before
@@ -261,8 +319,8 @@ pub struct Gateway {
     pub connections: ConnTable,
     pub events: EventLog,
     pub voice: VoiceRoster,
+    pub(super) checks: super::checks::SharedChecks,
     presence_ttl: Duration,
-    typing_ttl: Duration,
 }
 
 impl ConnTable {
@@ -270,7 +328,6 @@ impl ConnTable {
         Self {
             redis,
             inner: Arc::new(Inner {
-                next_id: AtomicU64::new(1),
                 started: AtomicBool::new(false),
                 delivery_started: AtomicBool::new(false),
                 delivery_scan: Mutex::new(super::delivery::ScanCursor::default()),
@@ -285,6 +342,7 @@ impl ConnTable {
                 voice_time: std::sync::Mutex::default(),
                 media_sessions: Mutex::new(HashMap::new()),
                 per_account: std::sync::Mutex::new(HashMap::new()),
+                leaving: std::sync::Mutex::new(HashMap::new()),
                 shutdown: tokio::sync::watch::channel(false).0,
                 voice_lease_ms: AtomicU64::new(super::leases::VOICE_LEASE_MS),
             }),
@@ -293,10 +351,7 @@ impl ConnTable {
 
     pub async fn attach(&self, user_id: Uuid, tx: mpsc::Sender<ServerFrame>) -> ConnId {
         self.ensure_subscriber();
-        let id = ConnId(
-            self.inner.next_id.fetch_add(1, Ordering::Relaxed),
-            Uuid::new_v4(),
-        );
+        let id = ConnId(Uuid::new_v4());
         self.inner.sockets.write().await.insert(
             id,
             Socket {
@@ -305,6 +360,7 @@ impl ConnTable {
                 access: HashMap::new(),
                 servers: HashSet::new(),
                 scopes: HashMap::new(),
+                presence_sent: HashSet::new(),
                 dms: HashSet::new(),
                 groups: HashMap::new(),
                 voice_rosters: HashMap::new(),
@@ -334,6 +390,33 @@ impl ConnTable {
         if let Some(socket) = self.inner.sockets.write().await.get_mut(&id) {
             socket.servers.insert(server_id);
             socket.scopes.insert(topic, server_id);
+        }
+    }
+
+    /// Whether the socket still needs the presence snapshot of `server_id`,
+    /// whose topic it watches; from now on it does not. Call it before the
+    /// snapshot is read, so that a removal or `resync` meanwhile counts, and
+    /// [`Self::release_presence`] when none could be read.
+    pub(super) async fn claim_presence(&self, id: ConnId, server_id: Uuid) -> bool {
+        let mut sockets = self.inner.sockets.write().await;
+        let Some(socket) = sockets.get_mut(&id) else {
+            return false;
+        };
+        socket.scopes.values().any(|sid| *sid == server_id)
+            && socket.presence_sent.insert(server_id)
+    }
+
+    pub(super) async fn release_presence(&self, id: ConnId, server_id: Uuid) {
+        if let Some(socket) = self.inner.sockets.write().await.get_mut(&id) {
+            socket.presence_sent.remove(&server_id);
+        }
+    }
+
+    /// Before a `resync` goes out: presence frames may be lost, so the
+    /// subscribes that answer it get every snapshot again.
+    pub(super) async fn release_all_presence(&self, id: ConnId) {
+        if let Some(socket) = self.inner.sockets.write().await.get_mut(&id) {
+            socket.presence_sent.clear();
         }
     }
 
@@ -435,12 +518,15 @@ impl ConnTable {
     /// Drop the topic and, with the last topic of its server, the server.
     /// A voice seat on that server keeps it: signaling and the membership
     /// recheck still need it. Presence keys stay; the user is still online
-    /// and `clear_conn` reads the user's Redis server set on detach.
+    /// and [`Gateway::leave`] reads the user's Redis server set on detach.
     pub async fn unsubscribe(&self, id: ConnId, topic: Topic) {
         if let Some(socket) = self.inner.sockets.write().await.get_mut(&id) {
             socket.topics.remove(&topic);
             socket.catching_up.remove(&topic);
             if let Some(server) = socket.scopes.remove(&topic) {
+                if !socket.scopes.values().any(|sid| *sid == server) {
+                    socket.presence_sent.remove(&server);
+                }
                 socket.release(server);
             }
         }
@@ -479,45 +565,23 @@ impl ConnTable {
         }
     }
 
+    /// Ends the waits of the [`Leaving`] that `target` names.
+    pub(super) fn end_waits(&self, target: &Recheck) {
+        for socket in self.inner.leaving().values() {
+            if socket.named_by(target) {
+                socket.now.notify_one();
+            }
+        }
+    }
+
     /// Sockets open on this API process (`GET /api/operator/usage`).
     pub async fn socket_count(&self) -> usize {
         self.inner.sockets.read().await.len()
     }
 }
 
-impl VoiceRoster {
-    /// Fan-out a live signaling frame. No seq, no replay list.
-    pub async fn publish_sig(&self, event: SigEvent) -> Result<(), ApiError> {
-        self.connections.ensure_subscriber();
-        let raw = ServerFrame::sig(event.clone())
-            .to_json()
-            .map_err(|err| ApiError::Internal(format!("serialize sig: {err}")))?;
-        let channel = voice_redis_channel(event.c);
-        self.connections
-            .with_conn(|mut conn| {
-                let channel = channel.clone();
-                let raw = raw.clone();
-                async move {
-                    redis::cmd("PUBLISH")
-                        .arg(channel)
-                        .arg(raw)
-                        .query_async::<()>(&mut conn)
-                        .await
-                }
-            })
-            .await
-            .map_err(redis_err)?;
-        Ok(())
-    }
-}
-
 impl Gateway {
-    pub fn new(
-        redis: redis::Client,
-        replay: usize,
-        presence_ttl: Duration,
-        typing_ttl: Duration,
-    ) -> Self {
+    pub fn new(redis: redis::Client, replay: usize, presence_ttl: Duration) -> Self {
         let connections = ConnTable::new(redis);
         Self {
             connections: connections.clone(),
@@ -526,8 +590,8 @@ impl Gateway {
                 connections: connections.clone(),
             },
             voice: VoiceRoster { connections },
+            checks: Default::default(),
             presence_ttl,
-            typing_ttl,
         }
     }
 
@@ -545,10 +609,6 @@ impl Gateway {
 
     pub fn presence_ttl(&self) -> Duration {
         self.presence_ttl
-    }
-
-    pub fn typing_ttl(&self) -> Duration {
-        self.typing_ttl
     }
 
     pub async fn detach(&self, id: ConnId) -> Option<(Uuid, HashSet<Uuid>, HashSet<(Uuid, Uuid)>)> {
@@ -664,6 +724,7 @@ impl Gateway {
             socket.dms.remove(&server_id);
             socket.groups.remove(&server_id);
             socket.scopes.retain(|_, sid| *sid != server_id);
+            socket.presence_sent.remove(&server_id);
             socket.voice_rosters.remove(&server_id);
             let whiteboard = socket.whiteboards.remove(&server_id);
             socket.topics.remove(&Topic::Server(server_id));
@@ -751,14 +812,41 @@ impl Gateway {
         *self.connections.inner.shutdown.borrow()
     }
 
+    /// Lets a socket that is about to detach count as connected for a while
+    /// (GEL-1080). Registered before the detach, so a revocation finds it
+    /// either among the sockets or here. `None` once too many wait.
+    pub(super) fn wait_to_leave(
+        &self,
+        id: ConnId,
+        user_id: Uuid,
+        session: String,
+    ) -> Option<LeaveWait> {
+        let inner = self.connections.inner.clone();
+        let now = Arc::new(tokio::sync::Notify::new());
+        let mut leaving = inner.leaving();
+        if leaving.len() >= MAX_LEAVING {
+            return None;
+        }
+        let entry = Leaving {
+            user_id,
+            session,
+            now: now.clone(),
+        };
+        leaving.insert(id, entry);
+        drop(leaving);
+        Some(LeaveWait { inner, id, now })
+    }
+
     /// Close every socket of this process with 1012 and wait, at most
-    /// `timeout`, until they ran their cleanup. HTTP graceful shutdown does
+    /// `timeout`, until they ran their cleanup and those that ended just
+    /// before told the others. HTTP graceful shutdown does
     /// not wait for upgraded sockets, so the caller runs this first.
     pub async fn drain(&self, timeout: Duration) {
         self.connections.inner.shutdown.send_replace(true);
         let deadline = tokio::time::Instant::now() + timeout;
         while tokio::time::Instant::now() < deadline
-            && !self.connections.inner.sockets.read().await.is_empty()
+            && !(self.connections.inner.sockets.read().await.is_empty()
+                && self.connections.inner.leaving().is_empty())
         {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
@@ -839,16 +927,7 @@ impl Gateway {
         // and a slow Redis must not hold the response.
         let published = tokio::time::timeout(
             Duration::from_millis(500),
-            self.connections.with_conn(|mut conn| {
-                let raw = raw.clone();
-                async move {
-                    redis::cmd("PUBLISH")
-                        .arg(RECHECK_CHANNEL)
-                        .arg(raw)
-                        .query_async::<()>(&mut conn)
-                        .await
-                }
-            }),
+            self.connections.publish(RECHECK_CHANNEL, &raw),
         )
         .await;
         match published {
@@ -881,6 +960,17 @@ impl Gateway {
             .await
             .get(&id)
             .is_some_and(|socket| !socket.rooms.is_empty())
+    }
+
+    /// The membership of `server_id` as of the socket's last access check;
+    /// `None` for a conversation or a server it holds no access to.
+    pub(super) async fn held_revision(
+        &self,
+        id: ConnId,
+        server_id: Uuid,
+    ) -> Option<crate::servers::membership::Revision> {
+        let sockets = self.connections.inner.sockets.read().await;
+        sockets.get(&id)?.access.get(&server_id).copied()
     }
 
     /// Where this socket's user reads `server_id`'s history from, as of the
@@ -1005,24 +1095,18 @@ impl Gateway {
         // DMs are channel rows too. A channel limited to roles the user does
         // not hold counts as gone. `talks` is the channel's "who writes / who
         // speaks" list (GEL-92).
-        let rows: Vec<(Uuid, bool)> = if wanted.is_empty() {
-            Vec::new()
-        } else {
-            sqlx::query_as(
-                "SELECT id, channel_talks_to(id, $2) FROM channels \
-                 WHERE id = ANY($1) AND channel_visible_to(id, $2)",
-            )
-            .bind(&wanted)
-            .bind(user_id)
-            .fetch_all(&mut *db)
-            .await?
-        };
-        let existing: HashSet<Uuid> = rows.iter().map(|(cid, _)| *cid).collect();
-        let silent: HashSet<Uuid> = rows
-            .iter()
-            .filter(|(_, talks)| !talks)
-            .map(|(cid, _)| *cid)
-            .collect();
+        let mut existing = HashSet::new();
+        let mut silent = HashSet::new();
+        if !wanted.is_empty() {
+            let rows =
+                crate::servers::membership::channel_access(&mut *db, user_id, &wanted).await?;
+            for channel in rows.into_iter().filter(|channel| channel.sees) {
+                existing.insert(channel.id);
+                if !channel.talks {
+                    silent.insert(channel.id);
+                }
+            }
+        }
         for (sid, revision) in access {
             let current = revisions.get(&sid).copied();
             if current.is_none_or(|now| now.0 != revision.0) {
@@ -1147,6 +1231,29 @@ impl Gateway {
         Ok(())
     }
 
+    /// Everyone with a voice seat in `server_id`: the seats of every API
+    /// process, and those this one's sockets hold.
+    pub async fn seated(&self, server_id: Uuid) -> Result<HashSet<Uuid>, ApiError> {
+        let seats = self.voice_snapshot(server_id).await?;
+        let mut users: HashSet<Uuid> = seats.into_iter().map(|seat| seat.u).collect();
+        users.extend(
+            self.connections
+                .inner
+                .sockets
+                .read()
+                .await
+                .values()
+                .filter(|socket| {
+                    socket
+                        .rooms
+                        .values()
+                        .any(|seat| seat.server_id == server_id)
+                })
+                .map(|socket| socket.user_id),
+        );
+        Ok(users)
+    }
+
     /// Cut voice for `user_ids` after a permission reduction: one rotation
     /// pipeline and one socket table scan for all of them.
     pub async fn revoke_voice_access(
@@ -1262,10 +1369,6 @@ impl Gateway {
         }
     }
 
-    pub fn ensure_subscriber(&self) {
-        self.connections.ensure_subscriber()
-    }
-
     /// Tests: what a Pub/Sub reconnect does to this process's sockets.
     pub async fn resync(&self) {
         self.connections.resync_sockets().await
@@ -1345,16 +1448,7 @@ impl Gateway {
         self.connections.unsubscribe(id, topic).await
     }
 
-    pub(super) async fn with_conn<T, F, Fut>(&self, op: F) -> Result<T, redis::RedisError>
-    where
-        F: FnMut(redis::aio::MultiplexedConnection) -> Fut,
-        Fut: std::future::Future<Output = Result<T, redis::RedisError>>,
-    {
-        self.with_redis(op).await
-    }
-
-    /// The cached command connection for callers outside the gateway (the
-    /// media session lease worker). It reconnects and retries `op` once on
+    /// The cached command connection. It reconnects and retries `op` once on
     /// an I/O error, so `op` must be safe to repeat.
     pub async fn with_redis<T, F, Fut>(&self, op: F) -> Result<T, redis::RedisError>
     where
@@ -1370,20 +1464,16 @@ impl Gateway {
         self.events.publish(draft).await
     }
 
+    pub async fn publish_all(&self, drafts: Vec<EventDraft>) -> Vec<(Uuid, ApiError)> {
+        self.events.publish_all(drafts).await
+    }
+
     pub async fn current_seq(&self, topic: Topic) -> Result<u64, ApiError> {
         self.events.current_seq(topic).await
     }
 
     pub async fn load_log(&self, topic: Topic) -> Result<Vec<Event>, ApiError> {
         self.events.load_log(topic).await
-    }
-
-    pub async fn catch_up(
-        &self,
-        topic: Topic,
-        client_n: Option<u64>,
-    ) -> Result<(u64, CatchUp<Event>), ApiError> {
-        self.events.catch_up(topic, client_n).await
     }
 
     pub async fn in_voice(&self, id: ConnId, server_id: Uuid, channel_id: Uuid) -> bool {
@@ -1631,11 +1721,6 @@ impl Gateway {
             .await
     }
 
-    /// Fan-out a live signaling frame. No seq, no replay list.
-    pub async fn publish_sig(&self, event: SigEvent) -> Result<(), ApiError> {
-        self.voice.publish_sig(event).await
-    }
-
     pub async fn set_voice_watch(
         &self,
         id: ConnId,
@@ -1711,21 +1796,36 @@ impl Gateway {
         let raw = serde_json::to_string(frame)
             .map_err(|err| ApiError::Internal(format!("serialize user frame: {err}")))?;
         self.connections.ensure_subscriber();
-        let channel = format!("{USER_PREFIX}{user}");
         self.connections
-            .with_conn(|mut conn| {
-                let channel = channel.clone();
-                let raw = raw.clone();
-                async move {
-                    redis::cmd("PUBLISH")
-                        .arg(channel)
-                        .arg(raw)
-                        .query_async::<()>(&mut conn)
-                        .await
-                }
-            })
+            .publish(&format!("{USER_PREFIX}{user}"), &raw)
             .await
             .map_err(redis_err)
+    }
+
+    /// [`Self::publish_user`] for many accounts of one change, in their order
+    /// and many per round trip. Returns the accounts whose frame failed.
+    pub async fn publish_users(
+        &self,
+        frames: impl IntoIterator<Item = (Uuid, &super::protocol::UserFrame)>,
+    ) -> Vec<(Uuid, ApiError)> {
+        self.connections.ensure_subscriber();
+        let mut failed = Vec::new();
+        let mut commands = Vec::new();
+        for (user, frame) in frames {
+            match serde_json::to_string(frame) {
+                Ok(raw) => {
+                    let mut command = redis::cmd("PUBLISH");
+                    command.arg(format!("{USER_PREFIX}{user}")).arg(raw);
+                    commands.push((user, command));
+                }
+                Err(err) => failed.push((
+                    user,
+                    ApiError::Internal(format!("serialize user frame: {err}")),
+                )),
+            }
+        }
+        failed.extend(self.connections.run_all(None, commands).await);
+        failed
     }
 
     /// Sends `frame` to every socket on every API process. Call it after
@@ -1743,16 +1843,7 @@ impl Gateway {
         // response to a change that is committed already.
         let published = tokio::time::timeout(
             Duration::from_millis(500),
-            self.connections.with_conn(|mut conn| {
-                let raw = raw.clone();
-                async move {
-                    redis::cmd("PUBLISH")
-                        .arg(BROADCAST_CHANNEL)
-                        .arg(raw)
-                        .query_async::<()>(&mut conn)
-                        .await
-                }
-            }),
+            self.connections.publish(BROADCAST_CHANNEL, &raw),
         )
         .await;
         match published {
@@ -1768,7 +1859,7 @@ pub fn voice_redis_channel(channel_id: Uuid) -> String {
 }
 
 /// The `vst` frames of a voice channel (GEL-162). Not on
-/// [`voice_redis_channel`], where every message is a [`SigEvent`].
+/// [`voice_redis_channel`], where every message is a [`super::protocol::SigEvent`].
 pub(super) const VOICE_STATUS_PREFIX: &str = "gb:vst:";
 
 pub(super) fn voice_status_channel(channel_id: Uuid) -> String {
@@ -1791,7 +1882,6 @@ mod resilience_tests {
             redis::Client::open(std::env::var("REDIS_URL").unwrap()).unwrap(),
             512,
             Duration::from_secs(10),
-            Duration::from_secs(2),
         )
     }
     fn event(s: Uuid, c: Uuid, n: u64) -> Event {

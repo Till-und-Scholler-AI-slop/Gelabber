@@ -68,7 +68,7 @@ export function attachPinsRefresh(
   channelId: string,
   gateway: Pick<
     Gateway,
-    "onPin" | "onEvent" | "onGap" | "onReady" | "onResync"
+    "onPin" | "onEvent" | "onGap" | "onCaughtUp" | "onResync"
   >,
 ): () => void {
   const queryKey = pinsKey(stamp, channelId);
@@ -88,7 +88,7 @@ export function attachPinsRefresh(
     gateway.onGap((gap) => {
       if (gap.c === channelId) refresh();
     }),
-    gateway.onReady(refresh),
+    gateway.onCaughtUp(refresh),
     gateway.onResync(refresh),
   ];
   return () => {

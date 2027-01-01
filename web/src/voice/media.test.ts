@@ -124,6 +124,12 @@ describe("media v4 envelopes", () => {
     ])
       expect(decodeMediaFrame({ ...consumer, ...change })).toBeNull();
   });
+  it("takes whether a camera's full layer is wanted", () => {
+    const frame = { op: "fullLayer", producerId: "camera", wanted: false };
+    expect(decodeMediaFrame(frame)).toEqual(frame);
+    for (const change of [{ producerId: undefined }, { wanted: undefined }])
+      expect(decodeMediaFrame({ ...frame, ...change })).toBeNull();
+  });
   it("takes the room's video codecs with a revision", () => {
     const codecs = {
       op: "codecs",
@@ -395,7 +401,7 @@ describe("media error messages", () => {
       "You are in calls on too many devices.",
     );
     // A code it does not know reads as the connection failing.
-    expect(mediaErrorMessage("whatever")).toBe("The voice connection failed.");
+    expect(mediaErrorMessage("whatever")).toBe("Not connected. Try again.");
   });
 });
 
@@ -423,16 +429,18 @@ describe("GEL-237: why a call lost its media", () => {
 
   it("says which side is the problem and what to try, in both languages", () => {
     expect(lostCallMessage("serverDown")).toBe(
-      "Der Sprachserver antwortet nicht. Bitte später noch einmal versuchen.",
+      "Der Sprachserver antwortet nicht. Versuche es später.",
     );
     expect(lostCallMessage("networkBlocked")).toContain("Firewall");
-    expect(lostCallMessage("seatConflict")).toContain("Sprachplatz");
+    expect(lostCallMessage("seatConflict")).toBe(
+      "Verbindung getrennt. Tritt noch einmal bei.",
+    );
     useLocale.setState({ locale: "en" });
     expect(lostCallMessage("networkBlocked")).toBe(
-      "The connection is probably blocked on your side. Check your firewall and VPN, and whether UDP is allowed.",
+      "Connection blocked. Check your firewall and VPN.",
     );
     expect(lostCallMessage("connectionLost")).toBe(
-      "The voice connection could not be restored. Please join again.",
+      "Connection lost. Join again.",
     );
   });
 

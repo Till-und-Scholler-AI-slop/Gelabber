@@ -78,7 +78,6 @@ export type StatsEntry = {
   id: string;
   type: string;
   timestamp?: number;
-  ssrc?: number;
   kind?: string;
   mimeType?: string;
   codecId?: string;
@@ -109,7 +108,6 @@ export type StatsEntry = {
   selected?: boolean;
   nominated?: boolean;
   state?: string;
-  iceState?: string;
   localCandidateId?: string;
   remoteCandidateId?: string;
   selectedCandidatePairId?: string;
@@ -119,7 +117,6 @@ export type StatsEntry = {
   trackIdentifier?: string;
   trackId?: string;
   mediaSourceId?: string;
-  mid?: string;
   localId?: string;
   fractionLost?: number;
 };
@@ -333,7 +330,6 @@ let logoutInstalled = false;
 
 const NUMERIC_FIELDS = [
   "timestamp",
-  "ssrc",
   "bytesSent",
   "bytesReceived",
   "packetsSent",
@@ -360,13 +356,11 @@ const NUMERIC_FIELDS = [
 ] as const;
 
 const STRING_FIELDS = [
-  "type",
   "kind",
   "mimeType",
   "codecId",
   "qualityLimitationReason",
   "state",
-  "iceState",
   "localCandidateId",
   "remoteCandidateId",
   "selectedCandidatePairId",
@@ -374,9 +368,7 @@ const STRING_FIELDS = [
   "trackIdentifier",
   "trackId",
   "mediaSourceId",
-  "mid",
   "localId",
-  "id",
 ] as const;
 
 const ICE_TOKENS = new Set([
@@ -469,7 +461,6 @@ function sanitizeEntry(
     if (num !== undefined) entry[field] = num;
   }
   for (const field of STRING_FIELDS) {
-    if (field === "id" || field === "type") continue;
     const isId = field.endsWith("Id") || field === "trackIdentifier";
     const token = shortToken(
       source[field],
@@ -485,7 +476,6 @@ function sanitizeEntry(
   if (typeof source.selected === "boolean") entry.selected = source.selected;
   if (typeof source.nominated === "boolean") entry.nominated = source.nominated;
   if (entry.state && !ICE_TOKENS.has(entry.state)) delete entry.state;
-  if (entry.iceState && !ICE_TOKENS.has(entry.iceState)) delete entry.iceState;
   if (entry.kind !== "audio" && entry.kind !== "video") delete entry.kind;
   return entry;
 }
@@ -901,14 +891,12 @@ function strainOf(layers: readonly Layer[]): PictureStrain {
 
 function pictureOf(layers: readonly FlowStats[]): PictureStats {
   const { width, height, fps, codec } = largestRunning(layers);
-  const rates = layers.flatMap((flow) => flow.measuredBitrateBps ?? []);
   return {
     width,
     height,
     fps,
     codec,
-    bitrateBps:
-      rates.length > 0 ? rates.reduce((sum, rate) => sum + rate, 0) : null,
+    bitrateBps: sumKnown(layers.map((flow) => flow.measuredBitrateBps)),
   };
 }
 
@@ -1266,13 +1254,6 @@ export function detachDiagnostics(role: ConnectionRole): void {
   syncPolling();
 }
 
-export function diagnosticsPolling(): { voice: boolean; watch: boolean } {
-  return {
-    voice: polls.has("voice"),
-    watch: polls.has("watch"),
-  };
-}
-
 export function resetDiagnostics(): void {
   for (const role of ["voice", "watch"] as const) detachDiagnostics(role);
   baselines.clear();
@@ -1292,10 +1273,6 @@ export function installDiagnosticsLogoutReset(): void {
   logoutInstalled = true;
   void import("../auth/session.ts")
     .then(({ useSession }) => {
-      if (typeof useSession?.subscribe !== "function") {
-        logoutInstalled = false;
-        return;
-      }
       useSession.subscribe((state, previous) => {
         if (previous.user && !state.user) resetDiagnostics();
       });
@@ -1531,18 +1508,10 @@ export type CallQualityLevel = 1 | 2 | 3 | 4;
 export type CallQuality = {
   /** 4 is good, 1 is bad. */
   level: CallQualityLevel;
-  label: string;
   rttMs: number | null;
   /** The worst audio loss in either direction, 0–1. */
   loss: number | null;
   path: TransportSnapshot["path"];
-};
-
-const QUALITY_LABEL: Record<CallQualityLevel, DiagnosticsKey> = {
-  4: "quality.good",
-  3: "quality.fair",
-  2: "quality.weak",
-  1: "quality.poor",
 };
 
 function steps(value: number | null, limits: readonly number[]): number {
@@ -1551,11 +1520,21 @@ function steps(value: number | null, limits: readonly number[]): number {
   return over === -1 ? limits.length : over;
 }
 
-function worst(values: (number | null)[]): number | null {
-  const known = values.filter(
+const known = (values: readonly (number | null)[]): number[] =>
+  values.filter(
     (value): value is number => value !== null && Number.isFinite(value),
   );
-  return known.length > 0 ? Math.max(...known) : null;
+
+/** The sum of the values measured; null when there is none. */
+export function sumKnown(values: readonly (number | null)[]): number | null {
+  const numbers = known(values);
+  return numbers.length > 0 ? numbers.reduce((a, b) => a + b, 0) : null;
+}
+
+/** The highest of the values measured; null when there is none. */
+export function worst(values: readonly (number | null)[]): number | null {
+  const numbers = known(values);
+  return numbers.length > 0 ? Math.max(...numbers) : null;
 }
 
 /** How the call's own connection is doing, from its latest sample: round
@@ -1576,71 +1555,8 @@ export function callQuality(
     )) as CallQualityLevel;
   return {
     level,
-    label: translate(diagnostics, QUALITY_LABEL[level]),
     rttMs,
     loss,
     path: snapshot.transport.path,
   };
-}
-
-function percent(ratio: number): string {
-  return translate(diagnostics, "percent", {
-    percent: Math.round(ratio * 100),
-  });
-}
-
-/** The tooltip line: "Verbindung: gut · 38 ms · 0 % Verlust". */
-export function callQualitySummary(quality: CallQuality): string {
-  return [
-    translate(diagnostics, "quality.summary", { label: quality.label }),
-    quality.rttMs === null ? null : `${Math.round(quality.rttMs)} ms`,
-    quality.loss === null
-      ? null
-      : translate(diagnostics, "quality.lossSummary", {
-          percent: percent(quality.loss),
-        }),
-  ]
-    .filter(Boolean)
-    .join(" · ");
-}
-
-/** One plain sentence above the raw figures: "Verbindung gut. Direkt
- * verbunden, kaum Verlust." */
-export function callQualityVerdict(quality: CallQuality): string {
-  const head = translate(diagnostics, "quality.verdict", {
-    label: quality.label,
-  });
-  const detail = callQualityDetail(quality);
-  return detail ? `${head} ${detail}` : head;
-}
-
-/** What the verdict says after its first sentence: "Direkt verbunden,
- * kaum Verlust." Null when there is nothing to add. */
-export function callQualityDetail(quality: CallQuality): string | null {
-  const details = [
-    quality.path === "direct"
-      ? translate(diagnostics, "quality.direct")
-      : quality.path === "turn"
-        ? translate(diagnostics, "quality.relay")
-        : null,
-    quality.loss === null
-      ? null
-      : quality.loss < CALL_QUALITY_LIMITS.loss[0]
-        ? translate(diagnostics, "quality.lowLoss")
-        : translate(
-            diagnostics,
-            quality.loss < CALL_QUALITY_LIMITS.loss[1]
-              ? "quality.someLoss"
-              : "quality.highLoss",
-            { percent: percent(quality.loss) },
-          ),
-    quality.rttMs !== null && quality.rttMs >= CALL_QUALITY_LIMITS.rttMs[1]
-      ? translate(diagnostics, "quality.highDelay", {
-          ms: String(Math.round(quality.rttMs)),
-        })
-      : null,
-  ].filter(Boolean);
-  if (details.length === 0) return null;
-  const sentence = details.join(", ");
-  return `${sentence[0]!.toUpperCase()}${sentence.slice(1)}.`;
 }

@@ -1,12 +1,16 @@
-"""Which pull request run a push to main reuses (.github/workflows/scripts/tested_tree.py)."""
-import importlib.util
+"""Which pull request run a push reuses (.github/workflows/scripts/tested_tree.py)."""
+import io
+import json
 import os
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
+from script_module import load_script
 import workflow_data
+from workflow_expressions import condition
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / '.github/workflows/scripts/tested_tree.py'
@@ -16,14 +20,7 @@ HEAD = 'b' * 40
 TREE = 'c' * 40
 
 
-def load():
-    spec = importlib.util.spec_from_file_location('tested_tree', SCRIPT)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-tested_tree = load()
+tested_tree = load_script('tested_tree', SCRIPT)
 
 
 def pull(**changes):
@@ -83,16 +80,15 @@ class StandsForTest(unittest.TestCase):
     def test_same_tree_with_every_area(self):
         self.assertTrue(tested_tree.stands_for(tested_tree.record(ALL, SHA, TREE), TREE))
 
-    def test_a_record_of_an_older_run_still_stands(self):
-        # Runs before GEL-474 also recorded the commit they were tested on; their records live 30 days.
-        tested = {**tested_tree.record(ALL, SHA, TREE, candidate=True), 'base': 'd' * 40}
-        self.assertTrue(tested_tree.stands_for(tested, TREE))
-        self.assertTrue(tested_tree.stands_for(tested, TREE, candidate=True))
-
     def test_another_tree_or_fewer_areas_are_no_reuse(self):
         self.assertFalse(tested_tree.stands_for(tested_tree.record(ALL, SHA, TREE), 'f' * 40))
         self.assertFalse(tested_tree.stands_for(tested_tree.record({**ALL, 'desktop': 'false'}, SHA, TREE), TREE))
         self.assertFalse(tested_tree.stands_for({'tree': TREE, 'areas': list(tested_tree.AREAS)}, TREE))
+
+    def test_a_run_of_some_crates_tests_is_no_reuse(self):
+        self.assertFalse(tested_tree.stands_for(tested_tree.record(ALL, SHA, TREE, crates={'gelabber-api'}), TREE))
+        old = {key: value for key, value in tested_tree.record(ALL, SHA, TREE).items() if key != 'crates'}
+        self.assertTrue(tested_tree.stands_for(old, TREE))
 
     def test_a_run_that_skipped_the_core_tests_is_no_reuse(self):
         # A pull request that changed no input of the media core's tests skips them (GEL-559).
@@ -113,6 +109,99 @@ class CandidateTest(unittest.TestCase):
         self.assertFalse(tested_tree.stands_for(tested_tree.record(ALL, SHA, TREE), TREE, candidate=True))
         self.assertFalse(tested_tree.stands_for(tested_tree.record(ALL, SHA, 'f' * 40, candidate=True),
                                                 TREE, candidate=True))
+
+
+class PassedTest(unittest.TestCase):
+    """The areas a push to a version branch does not run again (GEL-771)."""
+
+    KEYS = ('v0-rust-lint-Linux-x64-1', 'v0-rust-native-debian-1-Linux-x64-2', 'node-cache-Linux-x64-npm-3')
+    API = {'gelabber-api'}
+
+    def passed(self, paths=('backend/api/src/lib.rs', 'web/src/main.tsx'), keys=KEYS, crates=API, tree=TREE,
+               base='v0.14', target='v0.14', areas=ALL):
+        """`passed` for a push of TREE to v0.14, against a fake GitHub."""
+        tested = tested_tree.record(areas, SHA, tree, crates=crates, target=target)
+
+        def gh(*args):
+            if args[:2] == ('run', 'download'):
+                (Path(args[args.index('--dir') + 1]) / 'tested-tree.json').write_text(json.dumps(tested))
+                return ''
+            path = args[-1]
+            if path.endswith('/pulls'):
+                return json.dumps([pull(base={'ref': base})])
+            if '/actions/caches?ref=refs/heads/v0.14&' in path:
+                return json.dumps({'actions_caches': [{'key': key} for key in keys]})
+            return json.dumps([{'workflow_runs': [run(1)]}])
+
+        with mock.patch.object(tested_tree, 'gh', gh), mock.patch('sys.stderr', io.StringIO()):
+            return tested_tree.passed(REPO, 'v0.14', SHA, TREE, list(paths))
+
+    def test_what_the_pull_requests_run_passed_on_this_tree(self):
+        self.assertEqual(self.passed(), {'backend', 'web', 'deploy'})
+        self.assertEqual(self.passed(areas={**ALL, 'web': 'false'}), {'backend', 'deploy'})
+
+    def test_another_tree_or_base_passed_nothing(self):
+        self.assertEqual(self.passed(tree='f' * 40), set())
+        self.assertEqual(self.passed(base='v0.13'), set())
+
+    def test_a_push_that_changes_a_cache_key_runs_everything_and_saves_the_caches(self):
+        self.assertEqual(self.passed(paths=['web/src/main.tsx', 'backend/Cargo.lock']), set())
+
+    def test_an_area_whose_caches_the_branch_lost_runs_and_saves_them(self):
+        for missing, left in ((0, {'web', 'deploy'}), (1, {'web', 'deploy'}), (2, {'backend', 'deploy'})):
+            with self.subTest(missing=self.KEYS[missing]):
+                keys = [key for key in self.KEYS if key != self.KEYS[missing]]
+                self.assertEqual(self.passed(keys=keys), left)
+
+    def test_the_backend_runs_when_the_push_needs_more_crates(self):
+        # The push also holds a commit whose own push run was cancelled (GEL-363).
+        shared = ['backend/shared/src/lib.rs']
+        self.assertEqual(self.passed(paths=shared), {'web', 'deploy'})
+        self.assertEqual(self.passed(paths=shared, crates=None), {'backend', 'web', 'deploy'})
+
+    def test_a_retargeted_pull_request_did_not_test_this_branchs_upgrade(self):
+        # Retargeting starts no new run; upgrade-from.sh reads the base branch.
+        self.assertEqual(self.passed(target='feature/gel-1-x'), {'web', 'deploy'})
+
+    def test_a_record_without_crates_does_not_stand_for_the_backend(self):
+        tested = tested_tree.record(ALL, SHA, TREE, target='v0.14')
+        old = {key: value for key, value in tested.items() if key != 'crates'}
+        self.assertEqual(tested_tree.reusable(old, TREE, 'v0.14', self.API, self.KEYS), {'web', 'deploy'})
+
+
+class RepeatedTest(unittest.TestCase):
+    """An earlier green run of a pull request with the same merge (GEL-772)."""
+
+    def repeated(self, tested, repo=REPO):
+        def gh(*args):
+            if args[:2] == ('run', 'download'):
+                if tested is None:
+                    raise subprocess.CalledProcessError(1, 'gh')
+                (Path(args[args.index('--dir') + 1]) / 'tested-tree.json').write_text(json.dumps(tested))
+                return ''
+            self.assertIn('branch=fix%2Fgel-1-x&', args[-1])
+            return json.dumps({'workflow_runs': [run(7, head_repository={'full_name': repo})]})
+
+        with mock.patch.object(tested_tree, 'gh', gh), mock.patch('sys.stderr', io.StringIO()):
+            return tested_tree.repeated(REPO, 'fix/gel-1-x', TREE, 'v0.14', HEAD)
+
+    def test_the_same_tree_on_the_same_base(self):
+        tested = tested_tree.record(ALL, SHA, TREE, target='v0.14', base=HEAD)
+        self.assertEqual(self.repeated(tested), (7, tested))
+
+    def test_anything_else_runs_again(self):
+        same = {'areas': ALL, 'sha': SHA, 'tree': TREE, 'target': 'v0.14', 'base': HEAD}
+        for name, tested, repo in (
+                ('tree', tested_tree.record(**{**same, 'tree': 'f' * 40}), REPO),
+                # The diff, and so the areas and crates, can differ.
+                ('base', tested_tree.record(**{**same, 'base': 'f' * 40}), REPO),
+                ('target', tested_tree.record(**{**same, 'target': 'v0.13'}), REPO),
+                ('no base recorded', tested_tree.record(**{**same, 'base': None}), REPO),
+                ('candidate', tested_tree.record(**same, candidate=True), REPO),
+                ('fork', tested_tree.record(**same), 'someone/Gelabber'),
+                ('no record', None, REPO)):
+            with self.subTest(name):
+                self.assertIsNone(self.repeated(tested, repo))
 
 
 class CacheInputsTest(unittest.TestCase):
@@ -172,6 +261,23 @@ class WorkflowTest(unittest.TestCase):
         # main reuses the merged pull request's run; a version branch only finds where its changes start.
         self.assertEqual(self.reuse('refs/heads/main'), ['since', 'find'])
         self.assertEqual(self.reuse('refs/heads/v0.14'), ['since'])
+
+    def test_a_pull_request_looks_for_an_earlier_run_unless_re_run(self):
+        step = self.steps['Earlier run of this tree']
+        context = {'github.event_name': 'pull_request', 'github.run_attempt': 1, 'github.repository': REPO,
+                   'steps.candidate.outputs.candidate': 'false',
+                   'github.event.pull_request.head.repo.full_name': REPO}
+        for change, looks in (({}, True), ({'github.run_attempt': 2}, False),
+                              ({'steps.candidate.outputs.candidate': 'true'}, False),
+                              ({'github.event_name': 'push'}, False),
+                              ({'github.event.pull_request.head.repo.full_name': 'someone/Gelabber'}, False)):
+            with self.subTest(change):
+                self.assertIs(condition(step['if'], {**context, **change}.__getitem__), looks)
+        self.assertIn('steps.repeat.outputs.run', self.steps['Areas']['env']['REUSED_RUN'])
+        # The copied record of the earlier run is uploaded, not a new one without areas.
+        record = self.steps['Record the tested tree']['if']
+        for found, records in (('7', False), ('', True)):
+            self.assertIs(condition(record, {**context, 'steps.repeat.outputs.run': found}.__getitem__), records)
 
     def test_pull_requests_record_the_tree_find_reads(self):
         record, upload = self.steps['Record the tested tree'], self.steps['Upload the tested tree']

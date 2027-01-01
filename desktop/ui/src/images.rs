@@ -3,7 +3,8 @@
 //! thread, scaled down there to what the device takes and the place shows,
 //! and uploaded as textures. Decoded pictures share a byte budget: what was
 //! not drawn lately makes room, least recently drawn first, and is fetched
-//! again when it is drawn again. A picture that failed is asked for again
+//! again when it is drawn again; so is what was not drawn for some minutes
+//! ([`Images::drop_unseen`]). A picture that failed is asked for again
 //! after a while. Animated GIFs and WebPs keep every frame with its delay,
 //! up to a cap; text attachments are fetched here too.
 
@@ -68,12 +69,74 @@ impl Animation {
 /// How large a picture is kept.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Fit {
-    /// Up to what covers the monitor (the lightbox, artwork, avatars).
+    /// Up to what covers the monitor (the lightbox, artwork, a large avatar).
     Full,
+    /// An avatar in a row ([`Fit::of_avatar`]): up to what covers a square of
+    /// [`ROW_SIDE`] pixels.
+    Row,
     /// Up to what covers [`AVATAR`]: an avatar that plays, wherever it does.
     Avatar,
     /// Inside the chat: up to what covers [`INLINE`] at the screen's scale.
     Inline,
+    /// What stands in a spoiler's place: its colours, and nothing one could
+    /// read or recognise.
+    Blurred,
+}
+
+/// The widest place, in points, that shows an avatar at [`Fit::Row`].
+const ROW: f32 = 64.0;
+/// The side of a [`Fit::Row`] in pixels. The renderer has no mipmaps: from
+/// 64 pixels a row's 36 points look softer than from the whole picture.
+const ROW_SIDE: u32 = 128;
+
+impl Fit {
+    /// For an uploaded avatar `width` points wide at the screen's `scale`.
+    pub fn of_avatar(width: f32, scale: f32) -> Self {
+        if width <= ROW && ROW * scale <= ROW_SIDE as f32 {
+            Self::Row
+        } else {
+            Self::Full
+        }
+    }
+}
+
+/// `image` for a [`Fit::Row`], scaled so that its detail stays sharp.
+fn row_sized(image: ColorImage) -> ColorImage {
+    let [w, h] = image.resolution();
+    let limit = Limit {
+        max_side: usize::MAX,
+        cover: Some([ROW_SIDE; 2]),
+    };
+    let [to_w, to_h] = fitted(w as u32, h as u32, &limit);
+    if [to_w as usize, to_h as usize] == [w, h] {
+        return image;
+    }
+    let whole = image::RgbaImage::from_fn(w as u32, h as u32, |x, y| {
+        image::Rgba(image[(x as usize, y as usize)].to_array())
+    });
+    let filter = image::imageops::FilterType::Lanczos3;
+    let mut small = image::imageops::resize(&whole, to_w, to_h, filter);
+    // The filter overshoots; a premultiplied colour stays within its alpha.
+    for image::Rgba([r, g, b, a]) in small.pixels_mut() {
+        for colour in [r, g, b] {
+            *colour = (*colour).min(*a);
+        }
+    }
+    ColorImage::from_rgba_premultiplied([to_w as usize, to_h as usize], small.as_raw())
+}
+
+/// A blurred picture's size in pixels, and how far each of them spreads.
+const BLURRED: [f32; 2] = [32.0, 32.0];
+const SPREAD: f32 = 4.0;
+
+/// `image` out of focus.
+fn blurred(image: &ColorImage) -> ColorImage {
+    let [w, h] = image.resolution();
+    let sharp = image::RgbaImage::from_fn(w as u32, h as u32, |x, y| {
+        image::Rgba(image[(x as usize, y as usize)].to_array())
+    });
+    let soft = image::imageops::blur(&sharp, SPREAD);
+    ColorImage::from_rgba_premultiplied([w, h], soft.as_raw())
 }
 
 /// The largest box the chat shows a picture in: a link preview's image is
@@ -87,6 +150,16 @@ const AVATAR: [f32; 2] = [256.0, 256.0];
 
 /// Decoded pictures and frames kept at once, in bytes of RGBA.
 const BUDGET: usize = 256 * 1024 * 1024;
+/// How long a picture stays that is no longer on screen, long enough for a
+/// look elsewhere or a short call: coming back then loads nothing.
+const UNSEEN: Duration = Duration::from_secs(10 * 60);
+/// The same while the window is minimised or in the tray.
+const UNSEEN_AWAY: Duration = Duration::from_secs(5 * 60);
+/// What is no larger stays: avatars, emoji and icons of up to 128×128 are
+/// little together, and missing they would show all over a page.
+const SMALL: usize = 128 * 128 * 4;
+/// How often [`Images::drop_unseen`] looks at all pictures at most.
+const LOOK_EVERY: Duration = Duration::from_secs(30);
 /// What one animation may hold; a larger one shows its first frame,
 /// marked as [`Images::capped`].
 const ANIMATION_MAX: usize = 64 * 1024 * 1024;
@@ -100,6 +173,9 @@ pub const MAX_PIXELS: u64 = 50_000_000;
 /// with each failure up to [`RETRY_MAX`].
 const RETRY_FIRST: Duration = Duration::from_secs(30);
 const RETRY_MAX: Duration = Duration::from_secs(15 * 60);
+/// Pictures under way at once while those an outage left out are asked for
+/// again, as many as a browser asks one server for.
+const AFTER_OUTAGE: usize = 6;
 
 enum Kind {
     Loading,
@@ -110,7 +186,7 @@ enum Kind {
         capped: bool,
         bytes: usize,
     },
-    /// Dropped for the budget; fetched again when it is drawn.
+    /// Dropped for the budget or unseen for long; fetched again when it is drawn.
     Evicted,
     Failed {
         at: Instant,
@@ -118,6 +194,9 @@ enum Kind {
         /// Why the bytes can never show: not fetched again by itself, only
         /// by [`Images::retry`].
         never: Option<Undecodable>,
+        /// When it was asked for, if no server answered: the next connection
+        /// is worth another try before the wait is over.
+        unanswered: Option<Instant>,
     },
 }
 
@@ -144,6 +223,10 @@ struct Cache {
     budget: usize,
     /// The pass that last evicted.
     evicted: (ViewportId, u64),
+    /// When [`Images::drop_unseen`] last looked.
+    looked: Instant,
+    /// Since when the gateway is open.
+    connected: Option<Instant>,
 }
 
 impl Default for Cache {
@@ -153,6 +236,8 @@ impl Default for Cache {
             bytes: 0,
             budget: BUDGET,
             evicted: (ViewportId::ROOT, u64::MAX),
+            looked: Instant::now(),
+            connected: None,
         }
     }
 }
@@ -203,6 +288,12 @@ impl Images {
         &self.client
     }
 
+    /// Every pass: since when the gateway is open. The pictures asked for
+    /// before that got no answer are asked for again as they are drawn.
+    pub fn connected(&self, since: Option<Instant>) {
+        self.cache.lock().connected = since;
+    }
+
     /// The image behind `url` (a server path like `/api/avatars/…` or an
     /// absolute URL); starts loading it the first time. An animation is
     /// its first frame here; [`Self::frame`] plays it.
@@ -246,6 +337,7 @@ impl Images {
                 cache.evicted = (pass.0, pass.1);
                 _evicted = evict(ctx, &mut cache, &key);
             }
+            let connected = cache.connected;
             let entry = cache.entries.entry(key).or_insert_with(|| Entry {
                 kind: Kind::Evicted,
                 used: used_now(ctx),
@@ -266,8 +358,17 @@ impl Images {
                     at,
                     failures,
                     never,
+                    unanswered,
                 } => {
-                    if never.is_some() || at.elapsed() < retry_after(*failures) {
+                    let left = retry_after(*failures).saturating_sub(at.elapsed());
+                    // At the limit this waits for one under way, whose end
+                    // draws the next frame.
+                    let back = unanswered.is_some_and(|asked| Some(asked) < connected)
+                        && self.loading.load(Ordering::Acquire) < AFTER_OUTAGE;
+                    if never.is_some() || !(back || left.is_zero()) {
+                        if never.is_none() {
+                            ctx.request_repaint_after(left);
+                        }
                         return (ImageState::Failed, entry.size);
                     }
                     *failures
@@ -299,8 +400,9 @@ impl Images {
         let scale = ctx.pixels_per_point().max(1.0);
         let cover = match fit {
             Fit::Full => ctx.input(|i| i.viewport().monitor_size).map(|m| m * scale),
-            Fit::Avatar => Some(Vec2::from(AVATAR)),
+            Fit::Row | Fit::Avatar => Some(Vec2::from(AVATAR)),
             Fit::Inline => Some(Vec2::from(INLINE) * scale),
+            Fit::Blurred => Some(Vec2::from(BLURRED)),
         };
         let limit = Limit {
             // What the GPU device takes, as eframe reports it.
@@ -311,8 +413,12 @@ impl Images {
         let ctx = ctx.clone();
         let url = url.to_owned();
         let http = self.client.http().clone();
+        let asked = Instant::now();
         self.client.spawn(async move {
             let bytes = http.bytes(&url, gelabber_client::Download::Image).await;
+            // Also what a proxy says for a server that is away.
+            let unanswered = matches!(&bytes, Err(e) if e.fault().is_some()
+                || matches!(e.status(), Some(502..=504)));
             // Decoding a large PNG takes tens of milliseconds: not on the
             // UI thread and not on the two runtime workers.
             decode_off_thread(Box::new(move || {
@@ -330,17 +436,29 @@ impl Images {
                     Ok(Decoded { frames, capped }) => (frames, capped, None),
                     Err(never) => (Vec::new(), false, never),
                 };
+                let frames = match (fit, frames.first()) {
+                    (Fit::Blurred, Some((first, _))) => vec![(blurred(first), 0.0)],
+                    (Fit::Row, Some(_)) => frames
+                        .into_iter()
+                        .take(1)
+                        .map(|(first, delay)| (row_sized(first), delay))
+                        .collect(),
+                    _ => frames,
+                };
                 let bytes: usize = frames.iter().map(|(i, _)| i.pixels().len() * 4).sum();
                 let name = match fit {
                     Fit::Full => url.clone(),
+                    Fit::Row => format!("{url}@row"),
                     Fit::Avatar => format!("{url}@avatar"),
                     Fit::Inline => format!("{url}@inline"),
+                    Fit::Blurred => format!("{url}@blurred"),
                 };
                 let kind = match frames.len() {
                     0 => Kind::Failed {
                         at: Instant::now(),
                         failures: failures + 1,
                         never,
+                        unanswered: unanswered.then_some(asked),
                     },
                     1 => {
                         let (image, _) = frames.into_iter().next().expect("one frame");
@@ -404,6 +522,57 @@ impl Images {
         dropped
     }
 
+    /// Drops the pictures not drawn for [`UNSEEN`], or for [`UNSEEN_AWAY`]
+    /// while the window is `away`, and returns the textures that nothing
+    /// uses any more. What each window drew last stays, so a window comes
+    /// back as it was left.
+    pub fn drop_unseen(
+        &self,
+        ctx: &egui::Context,
+        away: bool,
+        now: Instant,
+    ) -> Vec<egui::TextureId> {
+        let limit = if away { UNSEEN_AWAY } else { UNSEEN };
+        // Freed after the lock is released.
+        let mut dropped = Vec::new();
+        {
+            let mut cache = self.cache.lock();
+            if now.saturating_duration_since(cache.looked) < LOOK_EVERY {
+                return Vec::new();
+            }
+            cache.looked = now;
+            let mut freed = 0;
+            for entry in cache.entries.values_mut() {
+                let (viewport, pass, at) = entry.used;
+                if let Kind::Ready { bytes, .. } = &entry.kind
+                    && *bytes > SMALL
+                    && now.saturating_duration_since(at) > limit
+                    && !(pass..=pass + 1).contains(&ctx.cumulative_pass_nr_for(viewport))
+                {
+                    freed += bytes;
+                    dropped.push(std::mem::replace(&mut entry.kind, Kind::Evicted));
+                }
+            }
+            cache.bytes -= freed;
+        }
+        let mut textures = Vec::new();
+        for kind in &dropped {
+            match kind {
+                Kind::Ready {
+                    animation: Some(animation),
+                    ..
+                } => textures.extend(animation.frames.iter().map(|(frame, _)| frame.id())),
+                Kind::Ready { texture, .. } => textures.push(texture.id()),
+                _ => {}
+            }
+        }
+        drop(dropped);
+        let held = ctx.tex_manager();
+        let held = held.read();
+        textures.retain(|id| held.meta(*id).is_none());
+        textures
+    }
+
     /// The picture as it is now: an animation's current frame while
     /// `play` (the browser animates; reduced motion stops it), else
     /// [`Self::shown`]. Repaints when the next frame is due.
@@ -441,6 +610,18 @@ impl Images {
         }
     }
 
+    /// The avatar at `url` in its other size, if that is there, counted as
+    /// drawn: it stands in while `fit` loads or when that failed.
+    pub fn stand_in(&self, ctx: &egui::Context, url: &str, fit: Fit) -> Option<TextureHandle> {
+        let other = match fit {
+            Fit::Row => Fit::Full,
+            Fit::Full => Fit::Row,
+            _ => return None,
+        };
+        self.peek(url, other)
+            .and_then(|_| self.shown(ctx, url, other).texture().cloned())
+    }
+
     /// Whether the picture at `fit` failed for good because it is too
     /// large to show, without counting as drawn.
     pub fn too_large(&self, url: &str, fit: Fit) -> bool {
@@ -470,19 +651,10 @@ impl Images {
 
     /// Asks for a picture that failed again ("Erneut laden").
     pub fn retry(&self, url: &str) {
-        let mut cache = self.cache.lock();
-        for fit in [Fit::Full, Fit::Avatar, Fit::Inline] {
-            let key = (url.to_owned(), fit);
-            if matches!(
-                cache.entries.get(&key),
-                Some(Entry {
-                    kind: Kind::Failed { .. },
-                    ..
-                })
-            ) {
-                cache.entries.remove(&key);
-            }
-        }
+        self.cache
+            .lock()
+            .entries
+            .retain(|(at, _), entry| at != url || !matches!(entry.kind, Kind::Failed { .. }));
     }
 
     /// When the picture at `url` last failed to load, if it did.
@@ -504,18 +676,23 @@ impl Images {
     #[cfg(test)]
     pub(crate) fn put(&self, ctx: &egui::Context, url: &str, size: [usize; 2]) {
         let image = egui::ColorImage::filled(size, egui::Color32::GOLD);
+        let bytes = size[0] * size[1] * 4;
         let entry = Entry {
             kind: Kind::Ready {
                 texture: ctx.load_texture(url, image, PHOTO),
                 animation: None,
                 capped: false,
-                bytes: 0,
+                bytes,
             },
             used: used_now(ctx),
             size: None,
         };
         let key = (url.to_owned(), Fit::Full);
-        self.cache.lock().entries.entry(key).or_insert(entry);
+        let mut cache = self.cache.lock();
+        if let std::collections::hash_map::Entry::Vacant(place) = cache.entries.entry(key) {
+            place.insert(entry);
+            cache.bytes += bytes;
+        }
     }
 
     /// Bytes of decoded pictures held now.
@@ -1327,6 +1504,46 @@ pub(crate) mod tests {
         settled.expect("drawn")
     }
 
+    /// A row's avatar keeps the fine detail of a large one, its proportions
+    /// and its transparent edge; a small one is kept as it is.
+    #[test]
+    fn a_row_avatar_is_small_and_sharp() {
+        let mut stripes = ColorImage::filled([256, 512], egui::Color32::TRANSPARENT);
+        for y in 0..512 {
+            for x in 0..128 {
+                let light = if x / 4 % 2 == 0 { 255 } else { 0 };
+                stripes[(x, y)] = egui::Color32::from_gray(light);
+            }
+        }
+        let small = row_sized(stripes);
+        assert_eq!(small.resolution(), [128, 256]);
+        let row: Vec<u8> = (8..56).map(|x| small[(x, 128)].r()).collect();
+        let (low, high) = (row.iter().min().unwrap(), row.iter().max().unwrap());
+        assert!(*low < 20 && *high > 235, "{row:?}");
+        for colour in small.pixels() {
+            let [r, g, b, a] = colour.to_array();
+            assert!(r <= a && g <= a && b <= a, "{colour:?}");
+        }
+        let tiny = ColorImage::filled([40, 30], egui::Color32::GOLD);
+        assert_eq!(row_sized(tiny.clone()), tiny);
+    }
+
+    /// A spoiler's stand-in keeps the colours and none of the shapes.
+    #[test]
+    fn a_blurred_picture_shows_no_shapes() {
+        let mut stripes = ColorImage::filled([32, 32], egui::Color32::BLACK);
+        for y in 0..32 {
+            for x in (0..32).filter(|x| x / 3 % 2 == 0) {
+                stripes[(x, y)] = egui::Color32::WHITE;
+            }
+        }
+        let soft = blurred(&stripes);
+        let row: Vec<u8> = (4..28).map(|x| soft[(x, 16)].r()).collect();
+        let (low, high) = (row.iter().min().unwrap(), row.iter().max().unwrap());
+        assert!(high - low < 40, "{row:?}");
+        assert!((60..200).contains(low), "{row:?}");
+    }
+
     #[test]
     fn a_picture_wider_than_the_device_takes_is_scaled_down() {
         let origin = serve(vec![("/wide.png", png(9000, 10))]);
@@ -1403,6 +1620,78 @@ pub(crate) mod tests {
         assert_eq!(images.held(), 8_000_000);
     }
 
+    /// GEL-1056: what is no longer on screen goes after some minutes, sooner
+    /// while the window is away, and loads again when it is drawn; what the
+    /// window last drew and small pictures stay.
+    #[test]
+    fn pictures_unseen_for_minutes_are_dropped() {
+        let origin = serve(vec![
+            ("/seen.png", png(400, 300)),
+            ("/left.png", png(400, 300)),
+            ("/left.gif", animated_gif(200, 200, 3)),
+            ("/face.png", png(128, 128)),
+        ]);
+        let images = Images::new(Client::new(&origin).expect("client"));
+        let ctx = egui::Context::default();
+        let draw = |urls: &'static [&'static str]| {
+            run_until(
+                &ctx,
+                2048,
+                |ctx| urls.iter().map(|u| images.get(ctx, u)).collect::<Vec<_>>(),
+                |s| s.iter().all(|s| matches!(s, ImageState::Ready(_))),
+            );
+        };
+        let there = |url: &str| images.peek(url, Fit::Full).is_some();
+        let all: &[&str] = &["/seen.png", "/left.png", "/left.gif", "/face.png"];
+        draw(all);
+        // An open window that nothing happens in draws for hours at most
+        // once a minute: what it shows is not unseen.
+        let start = Instant::now();
+        assert_eq!(images.drop_unseen(&ctx, false, start + UNSEEN * 6), []);
+        assert!(all.iter().all(|url| there(url)));
+
+        images.cache.lock().looked = start;
+        for _ in 0..3 {
+            draw(&["/seen.png"]);
+        }
+        let short = start + UNSEEN_AWAY + LOOK_EVERY;
+        assert_eq!(images.drop_unseen(&ctx, false, short), [], "a short look");
+        let away = images.drop_unseen(&ctx, true, short + LOOK_EVERY);
+        assert_eq!(away.len(), 4, "a still, 3 frames");
+        assert!(there("/seen.png") && there("/face.png"));
+        assert!(!there("/left.png") && !there("/left.gif"));
+        assert_eq!(images.held(), (400 * 300 + 128 * 128) * 4);
+        // Its box keeps its size, and drawing brings it back.
+        assert_eq!(
+            images.natural(&ctx, "/left.png", Fit::Full),
+            Some(egui::vec2(400.0, 300.0))
+        );
+        draw(&["/left.png"]);
+        for _ in 0..3 {
+            draw(&["/seen.png"]);
+        }
+        let long = Instant::now() + UNSEEN + LOOK_EVERY;
+        assert_eq!(images.drop_unseen(&ctx, false, long).len(), 1);
+    }
+
+    /// A picture that something else still holds is not handed out as free.
+    #[test]
+    fn a_dropped_picture_in_use_keeps_its_texture() {
+        let origin = serve(vec![("/a.png", png(400, 300)), ("/b.png", png(4, 4))]);
+        let images = Images::new(Client::new(&origin).expect("client"));
+        let ctx = egui::Context::default();
+        let ready = |s: &ImageState| matches!(s, ImageState::Ready(_));
+        let used = run_until(&ctx, 2048, |ctx| images.get(ctx, "/a.png"), ready);
+        for _ in 0..3 {
+            run_until(&ctx, 2048, |ctx| images.get(ctx, "/b.png"), ready);
+        }
+        let long = Instant::now() + UNSEEN + LOOK_EVERY;
+        assert_eq!(images.drop_unseen(&ctx, false, long), []);
+        assert!(images.peek("/a.png", Fit::Full).is_none());
+        let id = used.texture().expect("held").id();
+        assert!(ctx.tex_manager().read().meta(id).is_some());
+    }
+
     #[test]
     fn a_failed_picture_is_asked_for_again_later() {
         let origin = serve(vec![]);
@@ -1410,7 +1699,15 @@ pub(crate) mod tests {
         let ctx = egui::Context::default();
         let failed = |s: &ImageState| matches!(s, ImageState::Failed);
         run_until(&ctx, 2048, |ctx| images.get(ctx, "/gone.png"), failed);
-        assert!(matches!(images.get(&ctx, "/gone.png"), ImageState::Failed));
+        // An idle app draws nothing by itself: the picture asks for the frame.
+        let mut wait = Duration::MAX;
+        for _ in 0..5 {
+            let out = ctx.run_ui(Default::default(), |ui| {
+                assert!(failed(&images.get(ui.ctx(), "/gone.png")));
+            });
+            wait = out.viewport_output[&ViewportId::ROOT].repaint_delay;
+        }
+        assert!(wait <= RETRY_FIRST, "{wait:?}");
         // Once its wait is over, the next draw asks again.
         if let Some(Entry {
             kind: Kind::Failed { at, .. },
@@ -1427,6 +1724,110 @@ pub(crate) mod tests {
         run_until(&ctx, 2048, |ctx| images.get(ctx, "/gone.png"), failed);
         assert_eq!(retry_after(2), RETRY_FIRST * 2);
         assert_eq!(retry_after(30), RETRY_MAX);
+    }
+
+    /// A server that refuses every connection while `away`, and counts the
+    /// pictures asked for and the most asked for at once. None but
+    /// `/there/…` exist.
+    struct Flaky {
+        away: std::sync::atomic::AtomicBool,
+        asked: AtomicUsize,
+        now: AtomicUsize,
+        most: AtomicUsize,
+    }
+
+    fn flaky() -> (Arc<Flaky>, String) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let origin = format!("http://{}", listener.local_addr().expect("addr"));
+        let server = Arc::new(Flaky {
+            away: true.into(),
+            asked: 0.into(),
+            now: 0.into(),
+            most: 0.into(),
+        });
+        let of = server.clone();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                if of.away.load(Ordering::SeqCst) {
+                    continue;
+                }
+                let of = of.clone();
+                std::thread::spawn(move || {
+                    let mut head = [0; 4096];
+                    let read = stream.read(&mut head).unwrap_or(0);
+                    of.asked.fetch_add(1, Ordering::SeqCst);
+                    let now = of.now.fetch_add(1, Ordering::SeqCst) + 1;
+                    of.most.fetch_max(now, Ordering::SeqCst);
+                    // Long enough for the others to come in as well.
+                    std::thread::sleep(Duration::from_millis(30));
+                    of.now.fetch_sub(1, Ordering::SeqCst);
+                    let there = head[..read].starts_with(b"GET /there/");
+                    let (status, body) = match there {
+                        true => (200, png(4, 4)),
+                        false => (404, b"{}".to_vec()),
+                    };
+                    let length = body.len();
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 {status} X\r\nconnection: close\r\ncontent-length: {length}\r\n\r\n"
+                    );
+                    let _ = stream.write_all(&body);
+                });
+            }
+        });
+        (server, origin)
+    }
+
+    /// GEL-1114: pictures an outage left out do not wait out their 30 s once
+    /// the app is connected again, and come a few at a time.
+    #[test]
+    fn pictures_an_outage_left_out_come_back_with_the_connection() {
+        let (server, origin) = flaky();
+        let images = Images::new(Client::new(&origin).expect("client"));
+        let ctx = egui::Context::default();
+        let urls: Vec<_> = (0..20).map(|n| format!("/there/{n}.png")).collect();
+        let draw = |ctx: &egui::Context| -> Vec<ImageState> {
+            urls.iter().map(|url| images.get(ctx, url)).collect()
+        };
+        let failed = |all: &Vec<ImageState>| all.iter().all(|s| matches!(s, ImageState::Failed));
+        run_until(&ctx, 2048, draw, failed);
+        // Reachable again, but not connected yet: the wait goes on.
+        server.away.store(false, Ordering::SeqCst);
+        assert!(failed(&draw(&ctx)));
+
+        images.connected(Some(Instant::now()));
+        run_until(&ctx, 2048, draw, |all| {
+            all.iter().all(|s| matches!(s, ImageState::Ready(_)))
+        });
+        assert_eq!(server.asked.load(Ordering::SeqCst), urls.len());
+        assert!(server.most.load(Ordering::SeqCst) <= AFTER_OUTAGE);
+    }
+
+    /// One more try for each connection, however often the app draws, and
+    /// none for a picture the server said it does not have.
+    #[test]
+    fn a_new_connection_asks_once_and_not_for_a_missing_picture() {
+        let (server, origin) = flaky();
+        let images = Images::new(Client::new(&origin).expect("client"));
+        let ctx = egui::Context::default();
+        let failed = |s: &ImageState| matches!(s, ImageState::Failed);
+        let draw = |ctx: &egui::Context| images.get(ctx, "/gone.png");
+        run_until(&ctx, 2048, draw, failed);
+        // Connected, but this request finds nobody again.
+        images.connected(Some(Instant::now()));
+        assert!(matches!(draw(&ctx), ImageState::Loading));
+        run_until(&ctx, 2048, draw, failed);
+        assert!(failed(&draw(&ctx)));
+
+        server.away.store(false, Ordering::SeqCst);
+        images.connected(Some(Instant::now()));
+        assert!(matches!(draw(&ctx), ImageState::Loading));
+        run_until(&ctx, 2048, draw, failed);
+        // The server answered: 404.
+        images.connected(Some(Instant::now()));
+        assert!(failed(&draw(&ctx)));
+        assert_eq!(server.asked.load(Ordering::SeqCst), 1);
     }
 
     /// A PNG that says it is `width`×`height` and holds no pixels: enough
@@ -1597,5 +1998,42 @@ pub(crate) mod tests {
             decode_text(&[0x47, 0x72, 0xf6, 0xdf, 0x65, 0x20, 0x80]),
             "Größe €"
         );
+    }
+
+    /// Where the last frame shows the picture of `url` (or any texture of
+    /// that name), if it does.
+    pub(crate) fn pictured<S>(h: &egui_kittest::Harness<'_, S>, url: &str) -> Option<egui::Rect> {
+        let textures = h.ctx.tex_manager();
+        let textures = textures.read();
+        h.output().shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Rect(r) => {
+                let name = &textures.meta(r.brush.as_ref()?.fill_texture_id)?.name;
+                name.starts_with(url).then_some(r.rect)
+            }
+            _ => None,
+        })
+    }
+
+    /// Where `draw` shows the picture that the server has at `url`.
+    pub(crate) fn drawn_picture(
+        url: &'static str,
+        mut draw: impl FnMut(&mut egui::Ui, &Images),
+    ) -> egui::Rect {
+        let origin = serve(vec![(url, png(60, 20))]);
+        let images = Images::new(Client::new(&origin).expect("client"));
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(600.0, 500.0))
+            .build_ui(|ui| {
+                crate::fonts::install(ui.ctx());
+                crate::theme::ensure(ui.ctx());
+                draw(ui, &images);
+            });
+        let mut at = None;
+        crate::app::testkit::eventually(url, || {
+            h.step();
+            at = pictured(&h, url);
+            at.is_some()
+        });
+        at.expect("the picture")
     }
 }

@@ -301,12 +301,6 @@ const PALETTE = [
   "#3a3446",
 ];
 
-const SHAPES = AREAS.map(({ shape }) => () => {
-  const path = new Path2D();
-  shape(path);
-  return path;
-});
-
 /** The brush's way through an area's box: to and fro, slightly uneven. */
 const WAYS = AREAS.map(({ box: [x, y, w, h], brush }, area) => {
   const upright = h > w;
@@ -339,7 +333,11 @@ const BEGIN = STARTS[9];
 const ROUND = PAINTING - BEGIN + 7;
 
 export function paint(): Stream {
-  const shapes = SHAPES.map((make) => make());
+  const shapes = AREAS.map(({ shape }) => {
+    const path = new Path2D();
+    shape(path);
+    return path;
+  });
   return {
     still: 9,
     draw(ctx, w, h, t) {

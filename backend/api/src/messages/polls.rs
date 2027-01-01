@@ -26,10 +26,10 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 use super::{
-    Author, MESSAGE_BY_ID_SQL, Message, MessageRow, MessagingChannel, lock_access, message_for,
-    persist_event,
+    Author, Message, MessagingChannel, lock_access, message_for, persist_event,
     reactions::{current, may_react, settle},
     replies::Reader,
+    stored,
     system::SystemMessage,
 };
 use crate::{
@@ -343,7 +343,7 @@ async fn vote(
             crate::servers::membership::touch(&mut tx, member.server.id, user).await?;
         }
     }
-    let message = current(&mut tx, id, user, initial, &access).await?;
+    let message = current(&mut tx, id, user, &access).await?;
     let announce = written.contains(&false);
     settle(
         state,
@@ -428,7 +428,7 @@ async fn end(
     }
     let reader = access.reader(user.id);
     let closed = close(&mut tx, access.event_server_id(), id, Some(reader)).await?;
-    let message = current(&mut tx, id, user.id, initial, &access).await?;
+    let message = current(&mut tx, id, user.id, &access).await?;
     tx.commit().await?;
     if closed {
         info!(message_id = %id, by = %user.id, "poll ended early");
@@ -497,20 +497,6 @@ async fn close(
     persist_event(tx, server, EventKind::C, &mut line, None).await?;
     crate::forums::posts::line_added(tx, line.channel_id, line.created_at).await?;
     Ok(true)
-}
-
-/// Message `id`, which has no files, as `viewer` reads it, or everyone.
-async fn stored(
-    tx: &mut PgConnection,
-    id: Uuid,
-    viewer: Option<Uuid>,
-) -> Result<Message, ApiError> {
-    let row = sqlx::query_as::<_, MessageRow>(MESSAGE_BY_ID_SQL)
-        .bind(id)
-        .bind(viewer)
-        .fetch_one(&mut *tx)
-        .await?;
-    Ok(Message::from(row))
 }
 
 pub fn start(state: AppState) {

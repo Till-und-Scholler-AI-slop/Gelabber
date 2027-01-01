@@ -353,14 +353,28 @@ mod tests {
     fn a_text_in_every_language_leaves_the_current_one() {
         let _english = on_this_thread(Locale::En);
         assert_eq!(
-            in_every_language(settings::area_audio_label),
-            ["Audio", "Audio"]
+            in_every_language(settings::area_media_label),
+            ["Ton & Video", "Sound & video"]
         );
         assert_eq!(
             in_every_language(settings::area_appearance_label),
             ["Darstellung", "Appearance"]
         );
         assert_eq!(get(), Locale::En);
+    }
+
+    /// GEL-826: German said "1 Sekunden".
+    #[test]
+    fn german_counts_of_one_are_singular() {
+        let _german = on_this_thread(Locale::De);
+        assert_eq!(
+            auth::form_rate_limited(1),
+            "Zu viele Versuche. Warte 1 Sekunde."
+        );
+        assert_eq!(
+            auth::form_rate_limited(2),
+            "Zu viele Versuche. Warte 2 Sekunden."
+        );
     }
 
     #[test]

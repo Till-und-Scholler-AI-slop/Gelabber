@@ -36,11 +36,11 @@ caddy() {
     || { echo "renew: no CADDY_SHA256 in .github/workflows/ci.yml" >&2; exit 1; }
 }
 
-# The workflows' node-version follows the web image.
+# The node-version of every workflow that has one follows the web image.
 node() {
   n=$(sed -n 's/^FROM node:\([0-9][0-9.]*\)-.*/\1/p' web/Dockerfile | head -1)
   [ -n "$n" ] || { echo "renew: no Node version in web/Dockerfile" >&2; exit 1; }
-  replace_in_place "s/^( *node-version: )[0-9.]+\$/\1$n/" .github/workflows/ci.yml .github/workflows/e2e-extended.yml
+  replace_in_place "s/^( *node-version: )[0-9.]+\$/\1$n/" $(grep -l '^ *node-version: ' .github/workflows/*.yml)
 }
 
 # The desktop app's third-party notices, from desktop/Cargo.lock (CI job

@@ -9,9 +9,6 @@ export type WhatsNewEntry = { version: string; de: string; en: string };
 
 export const WHATS_NEW: readonly WhatsNewEntry[] = notesFile;
 
-/** The id of "Was ist neu" in Settings → Über, and the hash that leads there. */
-export const WHATS_NEW_SECTION = "whats-new";
-
 const SEEN_KEY = "gelabber.whatsNew";
 
 type Version = readonly [number, number, number];

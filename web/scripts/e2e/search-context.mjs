@@ -1,9 +1,10 @@
-/* global process, document, sessionStorage, localStorage, Event, console, setTimeout, Buffer, requestAnimationFrame, MessageChannel, getComputedStyle */
+/* global process, document, localStorage, Event, console, setTimeout, Buffer, requestAnimationFrame, MessageChannel, innerWidth */
 // Local browser integration for scoped search navigation; no physical-device claim.
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { chromium } from "playwright";
+import { channelState, joinSecondChannel, signIn } from "./chat-fixture.mjs";
 import { api, until, safeTarget } from "./harness.mjs";
 import { settle } from "./expected-failures.mjs";
 
@@ -130,7 +131,7 @@ async function actor(label, credentials) {
   await page.goto(`${base}/${credentials ? "login" : "register"}`);
   if (!credentials)
     await page
-      .getByLabel("Name", { exact: true })
+      .getByLabel("E-Mail-Adresse")
       .waitFor()
       .catch(async (error) => {
         await page.screenshot({
@@ -142,28 +143,9 @@ async function actor(label, credentials) {
         );
         throw error;
       });
-  if (!credentials) {
-    await page.getByLabel("Name", { exact: true }).fill(`Chat ${label}`);
-    await page
-      .getByLabel("Benutzername")
-      .fill(`chat.${randomBytes(6).toString("hex")}`);
-  }
-  await page.getByLabel("E-Mail-Adresse").fill(who.email);
-  await page.getByLabel("Passwort", { exact: true }).fill(password);
-  await page
-    .getByRole("button", {
-      name: credentials ? "Anmelden" : "Registrieren",
-      exact: true,
-    })
-    .click();
-  await page.waitForURL((url) => !/(login|register)$/.test(url.pathname));
-  who.id = (await api(who, "/auth/session")).body.user.id;
+  await signIn(who, label, credentials);
   return who;
 }
-const channelState = async (who, id) =>
-  (await api(who, "/messages/unread")).body.find(
-    (row) => row.channel_id === id,
-  );
 const send = async (who, id, content) => {
   for (let attempt = 0; attempt < 3; attempt++) {
     const r = await api(who, `/channels/${id}/messages`, "POST", { content });
@@ -193,25 +175,30 @@ try {
   const { id: channel, name: channelName } = created.body.channels.find(
     (c) => c.kind === "text",
   );
-  const second = (
-    await api(owner, `/servers/${server}/channels`, "POST", {
-      name: "draft-room",
-      kind: "text",
-    })
-  ).body.id;
-  const invite = (await api(owner, `/servers/${server}/invites`, "POST", {}))
-    .body.code;
-  assert.equal(
-    (await api(member, `/invites/${invite}/join`, "POST")).status,
-    200,
-  );
+  const second = await joinSecondChannel(owner, member, server);
   const path = `/s/${server}/c/${channel}`,
     other = `/s/${server}/c/${second}`;
   await member.page.goto(`${base}${other}`);
 
   const needle = "contextneedle";
   const target = await send(owner, channel, `${needle} original`);
-  for (let i = 0; i < 55; i++) await send(owner, channel, `filler ${i}`);
+  // The chat opens at its first unread message with the page around it: a
+  // found message in there would open in the list, so the unread ones are
+  // few and the rows tall enough that nothing older is loaded on the way.
+  const early = [];
+  for (let i = 0; i < 6; i++)
+    early.push(await send(owner, channel, `early${i} filler`));
+  const filler = [];
+  for (let i = 0; i < 50; i++)
+    filler.push(await send(owner, channel, `filler ${i}\nzwei\ndrei`));
+  assert.equal(
+    (
+      await api(member, `/channels/${channel}/read`, "PUT", {
+        message_id: filler[39].id,
+      })
+    ).status,
+    200,
+  );
   const latest = (await api(member, `/channels/${channel}/messages`)).body
     .messages;
   assert.ok(
@@ -263,16 +250,7 @@ try {
   // hidden list is in no accessibility tree, so `log` does not find it.
   const settleList = (offsetFromEnd, list = log) =>
     list.evaluate(async (el, offset) => {
-      // While the jump pills show, the list stops above them (GEL-213): a
-      // bottom margin shortens it and leaves its scroll position as it was.
-      // Its gap counts down to the bottom of that margin, which stays where
-      // it is when the pills come or go.
-      const state = () => [
-        el.scrollHeight,
-        el.clientHeight,
-        el.scrollTop,
-        parseFloat(getComputedStyle(el).marginBottom),
-      ];
+      const state = () => [el.scrollHeight, el.clientHeight, el.scrollTop];
       let still = 0;
       let last = state();
       // The composer may still be growing or shrinking (its animation) when
@@ -312,21 +290,17 @@ try {
           still = now.every((v, i) => v === last[i]) ? still + 1 : 0;
           last = now;
         }
-        const [height, visible, top, pillSpace] = last;
-        if (
-          top !== placed ||
-          Math.abs(height - top - visible - pillSpace - offset) <= 2
-        )
+        const [height, visible, top] = last;
+        if (top !== placed || Math.abs(height - top - visible - offset) <= 2)
           break;
       }
-      const [height, visible, top, pillSpace] = last;
+      const [height, visible, top] = last;
       return {
         held: still >= 5,
         height,
         visible,
         top,
-        pillSpace,
-        gap: height - top - visible - pillSpace,
+        gap: height - top - visible,
       };
     }, offsetFromEnd);
   await until(
@@ -348,10 +322,20 @@ try {
   const beforeUnread = (await channelState(member, channel)).unread_count;
   const search = async (value) => {
     // Typing filters in place (#377); there is no submit button.
-    await member.page
-      .getByRole("searchbox", { name: "Auf diesem Server suchen" })
-      .fill(value);
+    const field = member.page.getByRole("searchbox", {
+      name: "Auf diesem Server suchen",
+    });
+    if ((await field.count()) === 0)
+      await member.page
+        .getByRole("button", { name: "Suche", exact: true })
+        .click();
+    await field.fill(value);
   };
+  /** Out of the found message's place, to where the reader was before. */
+  const backToPlace = () =>
+    member.page
+      .getByRole("button", { name: "Zurück zur vorherigen Stelle" })
+      .click();
   const contextRegion = () =>
     member.page.getByRole("region", { name: "Nachrichtenkontext" });
   let failed = true;
@@ -445,9 +429,6 @@ try {
         error.metrics = { ...error.metrics, before };
         throw error;
       });
-      await contextRegion()
-        .getByRole("button", { name: "Zurück zu den Treffern" })
-        .tap();
       await member.page
         .getByRole("button", {
           name: `Zur Nachricht von Chat owner in #${channelName}: ${needle} original`,
@@ -508,24 +489,16 @@ try {
         204,
       );
       await contextRegion()
-        .getByText(
-          "Diese Nachricht ist nicht mehr verfügbar oder du hast keinen Zugriff mehr.",
-          { exact: true },
-        )
+        .getByText("Diese Nachricht gibt es nicht mehr.", { exact: true })
         .waitFor();
       assert.equal(await contextRegion().locator("article").count(), 0);
       await contextRegion()
         .getByRole("button", { name: "Erneut laden" })
         .click();
       await contextRegion()
-        .getByText(
-          "Diese Nachricht ist nicht mehr verfügbar oder du hast keinen Zugriff mehr.",
-          { exact: true },
-        )
+        .getByText("Diese Nachricht gibt es nicht mehr.", { exact: true })
         .waitFor();
-      await contextRegion()
-        .getByRole("button", { name: "Zurück zu den Treffern" })
-        .click();
+      await search(needle);
       await member.page
         .getByText("Keine Nachrichten gefunden.", { exact: true })
         .waitFor();
@@ -542,9 +515,26 @@ try {
       member.page.on("request", onRequest);
       try {
         await member.page
-          .getByRole("button", { name: "Zurück zum Chat", exact: true })
+          .getByRole("complementary", { name: "Suche" })
+          .getByRole("button", { name: "Zurück", exact: true })
           .click();
+        // The place is 40 px above the end: a phone's taller list has no room
+        // for it.
         await member.page.setViewportSize({ width: 1280, height: 720 });
+        // Laid out at that size: a press before is still the phone's.
+        await hiddenLog.evaluate(async (el) => {
+          const state = () =>
+            `${innerWidth} ${el.clientHeight} ${el.scrollHeight}`;
+          let still = 0;
+          let last = state();
+          while (still < 5) {
+            await new Promise(requestAnimationFrame);
+            const now = state();
+            still = innerWidth === 1280 && now === last ? still + 1 : 0;
+            last = now;
+          }
+        });
+        await backToPlace();
         assert.equal(await composer.inputValue(), "unsent preserved draft");
         await member.page
           .getByText("context-draft.txt", { exact: true })
@@ -587,7 +577,7 @@ try {
           .waitFor();
         assert.equal(
           (await channelState(member, channel)).unread_count,
-          beforeUnread - 1,
+          beforeUnread,
         );
         assert.deepEqual(reads, []);
       } finally {
@@ -599,16 +589,13 @@ try {
   // the chat shows the same rows, the top one at the same height. At one
   // window size: a change of size moves the rows by design.
   await check("returning to the chat keeps the reader's place", async () => {
-    const marker = `${needle} place`;
-    await send(owner, channel, marker);
-    // At the end, where the marker comes in: the check before left the
-    // reader in the history, where its row is not drawn.
+    const marker = "early3 filler";
+    // At the end: the check before left the reader in the history.
     await until(
       () => settleList(0),
       (state) => state.held && state.gap <= 1,
-      "place-end-before-marker",
+      "place-end",
     );
-    await member.page.getByText(marker, { exact: true }).waitFor();
     // Up from the end, as a reader leaves it, and really in the history:
     // a list pulled back to its end would make the check below pass on
     // nothing (GEL-461).
@@ -618,7 +605,7 @@ try {
       `place-reader-not-in-history: ${JSON.stringify(away)}`,
     );
     const before = await place(member.page);
-    await search(marker);
+    await search("early3");
     await member.page
       .getByRole("button", {
         name: `Zur Nachricht von Chat owner in #${channelName}: ${marker}`,
@@ -626,11 +613,9 @@ try {
       })
       .click();
     await contextRegion().locator("[data-message-id]").first().waitFor();
-    await contextRegion()
-      .getByRole("button", { name: "Zurück zu den Treffern" })
-      .click();
+    await backToPlace();
     await member.page
-      .getByRole("button", { name: "Zurück zum Chat", exact: true })
+      .getByRole("button", { name: "Suche", exact: true })
       .click();
     await log.waitFor();
     const kept = (now, when) =>
@@ -647,11 +632,7 @@ try {
     await new Promise((r) => setTimeout(r, 900));
     kept(await place(member.page), "900 ms later");
   });
-  const cancelTarget = await send(
-    owner,
-    channel,
-    "cancelneedle private source",
-  );
+  const cancelTarget = early[5];
   const blockedUrl = `**/api/channels/${channel}/messages/${cancelTarget.id}/context`;
   const beginBlocked = async () => {
     let release;
@@ -677,10 +658,10 @@ try {
       routeFinished();
     };
     await member.page.route(blockedUrl, handler);
-    await search("cancelneedle");
+    await search("early5");
     await member.page
       .getByRole("button", {
-        name: /Zur Nachricht von Chat owner in .*: cancelneedle/,
+        name: /Zur Nachricht von Chat owner in .*: early5 filler/,
       })
       .click();
     await requestStarted;
@@ -708,9 +689,7 @@ try {
       await release();
       assert.equal(await contextRegion().count(), 0);
       assert.equal(
-        await member.page
-          .getByText("cancelneedle private source", { exact: true })
-          .count(),
+        await member.page.getByText("early5 filler", { exact: true }).count(),
         0,
       );
       await member.page
@@ -726,7 +705,14 @@ try {
   await check(
     "account replacement cancels the private request and releases drafts",
     async () => {
+      const drafts = () =>
+        member.page.evaluate(() =>
+          Object.keys(localStorage).filter((key) =>
+            key.startsWith("gelabber:chat-draft:"),
+          ),
+        );
       const release = await beginBlocked();
+      assert.notEqual((await drafts()).length, 0, "no draft to release");
       await Promise.all([
         member.page.waitForEvent("requestfailed", {
           predicate: (r) => r.url().endsWith(`/${cancelTarget.id}/context`),
@@ -756,15 +742,10 @@ try {
       );
       assert.equal(await contextRegion().count(), 0);
       assert.equal(
-        await member.page
-          .getByText("cancelneedle private source", { exact: true })
-          .count(),
+        await member.page.getByText("early5 filler", { exact: true }).count(),
         0,
       );
-      const storage = await member.page.evaluate(() =>
-        Object.keys(sessionStorage).filter((key) => key.includes("draft")),
-      );
-      assert.equal(storage.length, 0);
+      assert.deepEqual(await drafts(), []);
     },
   );
 } finally {

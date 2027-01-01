@@ -11,14 +11,40 @@ use uuid::Uuid;
 use super::own_emoji::{self, OwnEmoji};
 use crate::images::ImageState;
 use crate::text::{Block, TextStyle};
-use crate::theme::{Theme, corner, mix};
+use crate::theme::{Theme, corner, mix, motion as times};
+use crate::widgets::motion::{moved_rect, now, toggled};
 use crate::widgets::tooltip::{Side, Tooltip};
 
 const CHIP_H: f32 = 26.0;
 const GAP: f32 = 6.0;
-const STYLE: TextStyle = TextStyle::new(13.0, 400.0, 1.5);
+/// Between the emoji and its count.
+const COUNT_GAP: f32 = 4.0;
+const STYLE: TextStyle = crate::text::UI.weight(400.0);
 /// A server's emoji beside them (`.lr-server-emoji`: 1.35em).
 const PICTURE: f32 = 13.0 * 1.35;
+
+/// A reaction of mine pops for this long; its chip grows in this.
+const POP: f32 = 0.18;
+const GROW: f32 = 0.12;
+
+/// The reaction I gave or took back last on a message, and since when.
+#[derive(Clone)]
+struct Mine {
+    emoji: String,
+    since: f64,
+    /// The first with this emoji: its chip is new.
+    first: bool,
+}
+
+/// Lets the reaction I just changed move on the row `row` ([`paint`]).
+pub fn changed(ctx: &egui::Context, row: egui::Id, emoji: &str, first: bool) {
+    let mine = Mine {
+        emoji: emoji.to_owned(),
+        since: ctx.input(|i| i.time),
+        first,
+    };
+    ctx.data_mut(|d| d.insert_temp(row.with("my-reaction"), mine));
+}
 
 /// One reaction as shown: the server's list with my pending votes applied.
 #[derive(Clone, Debug, PartialEq)]
@@ -125,8 +151,9 @@ pub fn reactor_names(users: &[Uuid], name_of: impl Fn(Uuid) -> Option<String>, m
 
 pub struct Chip {
     rect: Rect,
-    /// The emoji and the count, or the count alone after the picture.
-    label: Block,
+    /// The emoji, unless it is a picture.
+    glyph: Option<Block>,
+    count: Block,
     /// The picture of a server's emoji (GEL-349) and its width.
     picture: Option<(Option<TextureHandle>, f32)>,
     /// What the chip is called: its emoji, or `:name:`.
@@ -157,21 +184,23 @@ pub fn layout(ui: &Ui, shown: &[Shown], own: OwnEmoji, width: f32) -> Chips {
                 let w = own_emoji::width(texture.as_ref(), PICTURE);
                 (texture, w)
             });
-        let count = r.users.len();
-        let label = match picture {
-            Some(_) => format!(" {count}"),
-            None => format!("{name} {count}"),
+        let count = Block::single(ui, &r.users.len().to_string(), STYLE, theme.c.text);
+        let glyph = picture
+            .is_none()
+            .then(|| Block::single(ui, &name, STYLE, theme.c.text));
+        let before = match (&picture, &glyph) {
+            (Some((_, w)), _) => *w,
+            (None, glyph) => glyph.as_ref().map_or(0.0, Block::width),
         };
-        let label = Block::single(ui, &label, STYLE, theme.c.text);
-        let before = picture.as_ref().map_or(0.0, |(_, w)| *w);
-        let w = (before + label.width() + 18.0 + 2.0).round();
+        let w = (before + COUNT_GAP + count.width() + 18.0 + 2.0).round();
         if x > 0.0 && x + w > width {
             x = 0.0;
             y += CHIP_H + GAP;
         }
         chips.push(Chip {
             rect: Rect::from_min_size(pos2(x, y), Vec2::new(w, CHIP_H)),
-            label,
+            glyph,
+            count,
             picture,
             name,
             shown: r.clone(),
@@ -196,13 +225,11 @@ pub enum Toggle {
 pub enum ChipAction {
     /// Give (`true`) or take back my reaction.
     Toggle(String, bool),
-    /// A moderator's right click (GEL-149): the menu of this emoji's
-    /// reactions, under the chip.
-    Menu(String, Rect),
+    /// A right click: who reacted with this emoji.
+    Who(String),
 }
 
-/// Paints the chips at `origin`. `moderate`: a right click opens the
-/// moderator's menu of a chip's reactions.
+/// Paints the chips at `origin`. `asks`: a right click asks who reacted.
 #[allow(clippy::too_many_arguments)]
 pub fn paint(
     ui: &mut Ui,
@@ -211,14 +238,29 @@ pub fn paint(
     id: egui::Id,
     me: Uuid,
     toggle: Toggle,
-    moderate: bool,
+    asks: bool,
     name_of: &dyn Fn(Uuid) -> Option<String>,
 ) -> Option<ChipAction> {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let mut out = None;
+    // Only what I did myself moves; other people's reactions just stand.
+    let at = now(ui.ctx());
+    let changed: Option<Mine> = ui
+        .data(|d| d.get_temp(id.with("my-reaction")))
+        .filter(|m: &Mine| at < m.since + f64::from(times::time(ui.ctx(), POP)));
+    if changed.is_some() {
+        ui.ctx().request_repaint();
+    }
+    let share = |seconds: f32| {
+        let since = changed.as_ref().map_or(0.0, |m| (at - m.since) as f32);
+        (since / seconds).clamp(0.0, 1.0)
+    };
     for chip in &chips.chips {
         let Chip { rect, shown, .. } = chip;
+        let glide = if changed.is_some() { GROW } else { 0.0 };
+        let place = id.with(("chip", &shown.emoji));
+        let rect = moved_rect(ui.ctx(), place, *rect, glide);
         let rect = crate::widgets::snap(ui.ctx(), rect.translate(origin.to_vec2()));
         let mine = shown.users.contains(&me);
         let enabled = match toggle {
@@ -229,7 +271,7 @@ pub fn paint(
         let response = ui.interact(
             rect,
             id.with(("reaction", &shown.emoji)),
-            if enabled || moderate {
+            if enabled || asks {
                 Sense::click()
             } else {
                 Sense::hover()
@@ -239,43 +281,58 @@ pub fn paint(
         let label = texts::reactions_chip_label(&chip.name, n as u64, mine);
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &label));
         let hovered = enabled && response.hovered();
-        let (fill, border) = if mine {
-            (c.selected, mix(c.border, c.accent, 0.6))
-        } else if hovered {
-            (c.panel, mix(c.border, c.text, 0.22))
-        } else {
-            (c.panel, c.border)
-        };
-        let border = if mine && hovered {
+        let lit = toggled(ui.ctx(), place.with("mine"), mine);
+        let fill = mix(c.panel, c.selected, f64::from(lit));
+        let border = if hovered {
             mix(c.border, c.text, 0.22)
         } else {
-            border
+            mix(c.border, c.border_strong, f64::from(lit))
         };
-        let alpha = if enabled { 1.0 } else { 0.5 };
+        let is_own = changed
+            .as_ref()
+            .filter(|m| mine && same_reaction(&m.emoji, &shown.emoji));
+        let grown = match is_own {
+            Some(m) if m.first => crate::widgets::motion::ease_out(share(GROW)),
+            _ => 1.0,
+        };
+        let pop = match is_own {
+            Some(_) => 1.0 + 0.15 * (std::f32::consts::PI * share(POP)).sin(),
+            None => 1.0,
+        };
+        let down = enabled && response.is_pointer_button_down_on();
+        let pressed = toggled(ui.ctx(), place.with("down"), down);
+        let scale = (0.8 + 0.2 * grown) * (1.0 - 0.03 * pressed);
+        let whole = rect;
+        let rect = Rect::from_center_size(rect.center(), rect.size() * scale);
+        let alpha = grown * if enabled { 1.0 } else { 0.5 };
         ui.painter().rect(
             rect,
-            corner(13.0),
+            corner(CHIP_H / 2.0),
             fill.gamma_multiply(alpha),
             Stroke::new(1.0, border.gamma_multiply(alpha)),
             StrokeKind::Inside,
         );
         let text_color: Color32 = c.text.gamma_multiply(alpha);
-        let mut left = rect.left() + 10.0;
+        let mut left = whole.left() + 10.0;
+        let line =
+            |block: &Block, left: f32| pos2(left, whole.center().y - block.style.line_px() / 2.0);
         if let Some((texture, width)) = &chip.picture {
             let size = Vec2::new(*width, PICTURE);
-            let place = Rect::from_min_size(pos2(left, rect.center().y - PICTURE / 2.0), size);
+            let middle = pos2(left + width / 2.0, whole.center().y);
+            let place = Rect::from_center_size(middle, size * scale * pop);
             if let Some(texture) = texture {
                 let mut painter = ui.painter().clone();
                 painter.multiply_opacity(alpha);
                 own_emoji::paint_texture(&painter, texture, place);
             }
             left += width;
+        } else if let Some(glyph) = &chip.glyph {
+            let at = line(glyph, left);
+            glyph.paint_scaled(ui.painter(), at, text_color, scale * pop);
+            left += glyph.width();
         }
-        chip.label.paint_tinted(
-            ui.painter(),
-            pos2(left, rect.center().y - STYLE.line_px() / 2.0),
-            Some(text_color),
-        );
+        let at = line(&chip.count, left + COUNT_GAP);
+        chip.count.paint_scaled(ui.painter(), at, text_color, scale);
         if hovered {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
@@ -286,8 +343,8 @@ pub fn paint(
         if enabled && response.clicked() {
             out = Some(ChipAction::Toggle(shown.emoji.clone(), !mine));
         }
-        if moderate && response.secondary_clicked() {
-            out = Some(ChipAction::Menu(shown.emoji.clone(), rect));
+        if asks && response.secondary_clicked() {
+            out = Some(ChipAction::Who(shown.emoji.clone()));
         }
     }
     out
@@ -390,5 +447,61 @@ mod tests {
             reactor_names(&[a, b, me, Uuid::from_u128(4)], name, me),
             "Lena, Tom, du und 1 weitere"
         );
+    }
+
+    /// The widths of the one chip on its way after I gave its reaction, and
+    /// what it ends at.
+    fn growing(motion: crate::screens::settings::prefs::Motion) -> (Vec<f32>, f32) {
+        let id = egui::Id::unique("row");
+        let mut harness = egui_kittest::Harness::builder()
+            .with_step_dt(1.0 / 60.0)
+            .build_ui(move |ui| {
+                crate::fonts::install(ui.ctx());
+                crate::theme::ensure(ui.ctx());
+                crate::screens::settings::prefs::update(ui.ctx(), |p| p.motion = motion);
+                let images = own_emoji::tests::pictures(ui.ctx());
+                let own = OwnEmoji {
+                    list: &[],
+                    images: &images,
+                };
+                if ui.input(|i| i.key_pressed(egui::Key::A)) {
+                    changed(ui.ctx(), id, "👍", true);
+                    ui.data_mut(|d| d.insert_temp(id, true));
+                }
+                if ui.data(|d| d.get_temp(id)).unwrap_or(false) {
+                    let shown = displayed(&[given("👍", &[ME])], ME, &[], own.list);
+                    let chips = layout(ui, &shown, own, 400.0);
+                    let origin = pos2(10.0, 10.0);
+                    paint(ui, &chips, origin, id, ME, Toggle::Any, false, &|_| None);
+                }
+            });
+        let width = |h: &egui_kittest::Harness<'_>| {
+            let shapes = h.output().shapes.iter();
+            let mut frames = shapes.filter_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if r.stroke.width == 1.0 => Some(r.rect.width()),
+                _ => None,
+            });
+            frames.next()
+        };
+        harness.step();
+        harness.key_press(egui::Key::A);
+        let mut widths = Vec::new();
+        for _ in 0..30 {
+            harness.step();
+            widths.extend(width(&harness));
+        }
+        let end = *widths.last().expect("the chip");
+        (widths, end)
+    }
+
+    #[test]
+    fn my_new_reaction_grows_into_its_place() {
+        use crate::screens::settings::prefs::Motion;
+        let (widths, end) = growing(Motion::Full);
+        assert!(widths[0] < end - 3.0, "{widths:?}");
+        let between = widths.iter().filter(|w| **w > widths[0] && **w < end);
+        assert!(between.count() >= 2, "{widths:?}");
+        let (widths, end) = growing(Motion::Reduce);
+        assert!(widths.iter().all(|w| *w == end), "{widths:?}");
     }
 }

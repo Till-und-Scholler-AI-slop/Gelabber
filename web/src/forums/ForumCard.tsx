@@ -3,7 +3,7 @@ import { useId } from "react";
 
 import { useBlockedIds } from "../blocks/queries.ts";
 import { Avatar } from "../components/Avatar.tsx";
-import { LockIcon, PinIcon } from "../components/Icons.tsx";
+import { ChatIcon, LockIcon, PinIcon } from "../components/Icons.tsx";
 import { useMentions } from "../components/mentionContext.ts";
 import { useServerEmoji } from "../components/serverEmojiContext.ts";
 import { Badge } from "../components/ui/Badge.tsx";
@@ -31,7 +31,8 @@ export function ForumCard({
 }) {
   const t = useT(forums);
   const title = useId();
-  const facts = useId();
+  const line = useId();
+  const when = useId();
   const pinned = useId();
   const closed = useId();
   const replies = useId();
@@ -54,8 +55,9 @@ export function ForumCard({
       aria-describedby={[
         ...(post.pinned ? [pinned] : []),
         ...(post.closed ? [closed] : []),
-        ...(unread > 0 ? [replies] : []),
-        facts,
+        line,
+        when,
+        replies,
       ].join(" ")}
     >
       <Avatar
@@ -79,32 +81,40 @@ export function ForumCard({
           <span id={title} className="forum-card__title">
             {post.title}
           </span>
+          <TagChips tags={tags} ids={post.tag_ids} />
         </div>
-        {text ? <p className="forum-card__text">{text}</p> : null}
-        <div id={facts} className="forum-card__facts">
-          <span className="forum-card__author">{author.name}</span>
-          <span>
-            {t("card.replies", {
+        <p id={line} className="forum-card__text">
+          {text ? `${author.name}: ${text}` : author.name}
+        </p>
+      </div>
+      <div className="forum-card__facts">
+        <time id={when} dateTime={post.last_activity_at}>
+          {formatFromNow(post.last_activity_at, now.getTime())}
+        </time>
+        {unread > 0 ? (
+          <Badge
+            id={replies}
+            tone="count"
+            role="img"
+            aria-label={t("card.unread", { count: unread })}
+          >
+            {unread > 99 ? "99+" : unread}
+          </Badge>
+        ) : (
+          <span
+            id={replies}
+            role="img"
+            className="forum-card__replies"
+            aria-label={t("card.replies", {
               count: post.reply_count,
               n: repliesOf(post),
             })}
+          >
+            <ChatIcon size={14} />
+            {repliesOf(post)}
           </span>
-          <time dateTime={post.last_activity_at}>
-            {formatFromNow(post.last_activity_at, now.getTime())}
-          </time>
-          <TagChips tags={tags} ids={post.tag_ids} />
-        </div>
+        )}
       </div>
-      {unread > 0 ? (
-        <Badge
-          id={replies}
-          tone="count"
-          role="img"
-          aria-label={t("card.unread", { count: unread })}
-        >
-          {unread > 99 ? "99+" : unread}
-        </Badge>
-      ) : null}
     </Link>
   );
 }

@@ -8,7 +8,7 @@ use gelabber_client::AuthorKind;
 use gelabber_i18n::members;
 
 use crate::server_tag::LINE;
-use crate::text::{Block, Rich, TextStyle};
+use crate::text::{Block, Rich};
 use crate::theme::{Theme, corner};
 
 const PAD: f32 = 5.0;
@@ -29,7 +29,7 @@ pub struct BotLabel(Block);
 impl BotLabel {
     /// `None` after a person's name.
     pub fn of(ui: &Ui, kind: impl Into<AuthorKind>) -> Option<Self> {
-        let color = Theme::of(ui.ctx()).c.accent_text;
+        let color = Theme::of(ui.ctx()).c.muted;
         text_of(kind.into()).map(|label| Self(Block::single(ui, label, LINE, color)))
     }
 
@@ -65,7 +65,7 @@ pub fn width(label: Option<&BotLabel>) -> f32 {
 }
 
 fn fill(theme: &Theme) -> Color32 {
-    theme.c.accent.gamma_multiply(0.16)
+    theme.c.hover
 }
 
 /// The label behind a name that is part of a paragraph.
@@ -75,13 +75,9 @@ pub fn push(ui: &Ui, line: Rich, kind: AuthorKind) -> Rich {
     };
     let theme = Theme::of(ui.ctx());
     let label = format!("\u{a0}{label}\u{a0}");
-    let style = TextStyle::new(11.0, 600.0, 1.5);
-    line.push(" ", style, theme.c.text).push_filled(
-        &label,
-        style,
-        theme.c.accent_text,
-        fill(&theme),
-    )
+    let style = LINE;
+    line.push(" ", style, theme.c.text)
+        .push_filled(&label, style, theme.c.muted, fill(&theme))
 }
 
 /// `name` as a screen reader says it.

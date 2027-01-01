@@ -189,6 +189,14 @@ export function createSilentTestDetector() {
     }).silent;
 }
 
+/** Speech is far below full scale: this much louder fills a level meter. */
+export const METER_GAIN = 3.5;
+
+/** What a level meter shows, 0 to 100, for a capture's RMS share of full
+ * scale. */
+export const meterPercent = (rms: number): number =>
+  Math.min(100, Math.round(rms * (100 * METER_GAIN)));
+
 /** RMS of `samples` around their mean: a converter's constant offset is no
  * signal. */
 export function signalLevel(samples: Float32Array): number {

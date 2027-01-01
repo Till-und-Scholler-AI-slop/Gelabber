@@ -7,12 +7,13 @@ import { useState } from "react";
 import { LoadError } from "../../components/LoadError.tsx";
 import { useDebouncedValue } from "../../components/useDebouncedValue.ts";
 import { Badge } from "../../components/ui/Badge.tsx";
-import { ChipGroup } from "../../components/ui/ChipGroup.tsx";
+import { Strip } from "../../components/ui/Strip.tsx";
 import { SkeletonRows } from "../../components/ui/Skeleton.tsx";
 import { useT } from "../../i18n/catalog.ts";
 import { operator } from "../../i18n/catalogs/operator.ts";
+import { formatNumber } from "../../i18n/format.ts";
 import { OperatorPageFrame } from "../OperatorPageFrame.tsx";
-import { formatBytes, formatCount } from "../format.ts";
+import { formatBytes } from "../format.ts";
 import {
   AppLink,
   Pager,
@@ -61,7 +62,7 @@ export function ServersPage({ q }: { q?: string }) {
           value={input}
           onChange={setInput}
         />
-        <ChipGroup
+        <Strip
           label={t("servers.filterLabel")}
           options={SERVER_FILTERS.map((value) => ({
             value,
@@ -163,7 +164,7 @@ export function ServerTable({
               {server.owner.name}
             </td>
             <td data-label={column.members} className="is-number">
-              {formatCount(server.members)}
+              {formatNumber(server.members)}
             </td>
             <td data-label={column.storage} className="is-number">
               {formatBytes(server.storage_bytes)}
@@ -218,14 +219,14 @@ function DirectoryCell({
  * those reports. */
 function ReportCount({ server, count }: { server: string; count: number }) {
   const t = useT(operator);
-  if (count === 0) return <>{formatCount(0)}</>;
+  if (count === 0) return <>{formatNumber(0)}</>;
   return (
     <AppLink
       className="operator-count-link"
       href={`/operator/reports?server=${server}`}
     >
       <Badge tone="count" className="operator-count" aria-hidden="true">
-        {count > 99 ? "99+" : formatCount(count)}
+        {count > 99 ? "99+" : formatNumber(count)}
       </Badge>
       <span className="sr-only">{t("nav.reportsLabel", { count })}</span>
     </AppLink>

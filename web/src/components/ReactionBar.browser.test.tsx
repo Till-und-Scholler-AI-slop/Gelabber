@@ -13,12 +13,12 @@ vi.mock("../api/client.ts", async (importOriginal) => ({
 // Every emoji counts as drawable: the real check depends on the machine's fonts.
 vi.mock("./emojiSupport.ts", () => ({ useMissingEmoji: () => new Set() }));
 
-import { useSession } from "../auth/store.ts";
 import { useInterfacePreferences } from "../interface/preferences.ts";
 import type { Message, Reaction } from "../messages/types.ts";
 import { MentionContext } from "./mentionContext.ts";
 import { OpenProfile } from "./messagePaneContext.ts";
 import { MessageRow } from "./MessageRow.tsx";
+import { signIn } from "../auth/session.testing.ts";
 
 const openProfile = vi.fn();
 
@@ -28,19 +28,7 @@ beforeEach(() => {
   sent.api.mockReturnValue(new Promise(() => {}));
   openProfile.mockReset();
   useInterfacePreferences.getState().patch({ defaultReaction: "👍" });
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "me",
-      email: "ada@example.com",
-      name: "Ada",
-      username: "ada",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("me", "Ada");
 });
 
 async function renderRow(

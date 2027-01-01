@@ -7,6 +7,7 @@ import type { FieldCode } from "../api/client.ts";
 import { translate } from "../i18n/catalog.ts";
 import { roles as rolesCatalog } from "../i18n/catalogs/roles.ts";
 import { formatList } from "../i18n/format.ts";
+import { matchesQuery } from "../people/nameSearch.ts";
 import {
   ALL_PERMISSIONS,
   can,
@@ -125,8 +126,7 @@ export function seesChannel(
   return member.role_ids.some((id) => channel.role_ids.includes(id));
 }
 
-/** What decides who sees a channel. `member_ids` is absent from a server
- * before v0.19: no single members. */
+/** What decides who sees a channel. */
 type ChannelAccess = Pick<Channel, "limited" | "role_ids" | "member_ids">;
 
 /**
@@ -262,15 +262,26 @@ export function sameAccess(a: AccessSelection, b: AccessSelection): boolean {
   return sameIds(a.roles, b.roles) && sameIds(a.members, b.members);
 }
 
+type SightServer = FlagServer & Pick<ServerDetail, "members">;
+
+/** Who sees the channels of a server that are not limited: the same members
+ * in each, so one check per member and server object. A changed role, member
+ * or owner comes as a new object (servers/queries.ts), never in place. */
+const whoSeesOpen = new WeakMap<SightServer, readonly Member[]>();
+
 /** The members who see the channel, as the `@…` suggestions and the
  * member list offer them. */
 export function membersWhoSee(
-  server: FlagServer & Pick<ServerDetail, "members">,
+  server: SightServer,
   channel: ChannelAccess,
-): Member[] {
-  return server.members.filter((member) =>
+): readonly Member[] {
+  const known = channel.limited ? undefined : whoSeesOpen.get(server);
+  if (known) return known;
+  const seeing = server.members.filter((member) =>
     seesChannel(member, channel, server),
   );
+  if (!channel.limited) whoSeesOpen.set(server, seeing);
+  return seeing;
 }
 
 /** Why a member sees every channel: as the owner or as an administrator. */
@@ -318,9 +329,9 @@ export const TALKS: Talk = { talks: true };
 /**
  * Whether the signed-in user `userId` talks in the channel, the server's
  * rule: the owner and administrators always, everyone where the channel is
- * not `send_limited`, else holders of one of its `send_role_ids`. A channel
- * of a server before v0.19 has no list: everyone talks. The server-wide
- * flags (`send_messages`, `speak`) apply on top and are not asked here.
+ * not `send_limited`, else holders of one of its `send_role_ids`. The
+ * server-wide flags (`send_messages`, `speak`) apply on top and are not
+ * asked here.
  */
 export function talksIn(
   server: Pick<ServerDetail, "role" | "permissions" | "members" | "roles">,
@@ -1017,17 +1028,6 @@ export const ROLE_SEARCH_FROM = 8;
 
 /** Members added to or taken from a role in one request, at most. */
 export const ROLE_MEMBERS_MAX = 50;
-
-/** A text as a search compares it: lower case, without accents. */
-function folded(text: string): string {
-  return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
-}
-
-/** Whether a search finds the name: the query, trimmed, anywhere in it,
- * ignoring case and accents. An empty query finds everything. */
-export function matchesQuery(name: string, query: string): boolean {
-  return folded(name).includes(folded(query.trim()));
-}
 
 /** From this many custom roles on, the role editor has a filter field
  * (GEL-323). */

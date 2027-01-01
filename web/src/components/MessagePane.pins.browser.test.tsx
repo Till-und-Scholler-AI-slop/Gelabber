@@ -1,6 +1,5 @@
 // Pinning a message and the pin list (GEL-116), in the real message pane
 // against a server that keeps the pins.
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   afterEach,
   beforeEach,
@@ -11,7 +10,6 @@ import {
   vi,
 } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { render } from "vitest-browser-react";
 
 vi.mock("../blocks/queries.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../blocks/queries.ts")>()),
@@ -19,15 +17,16 @@ vi.mock("../blocks/queries.ts", async (importOriginal) => ({
 }));
 
 import { useSession } from "../auth/store.ts";
-import type { ReadState } from "../messages/readState.ts";
 import type { Attachment, Message } from "../messages/types.ts";
 import { useInterfacePreferences } from "../interface/preferences.ts";
 import { useConfirm } from "./confirm.ts";
 import { ConfirmHost } from "./ConfirmHost.tsx";
-import { MessagePane } from "./MessagePane.tsx";
 import { Toasts } from "./Toasts.tsx";
 import { useToasts } from "./toasts.ts";
 import "./chat.css";
+import { signIn } from "../auth/session.testing.ts";
+import { fakeRead } from "../messages/readState.testing.ts";
+import { renderMessagePane } from "./messagePane.testing.tsx";
 
 const message = (
   id: string,
@@ -63,21 +62,7 @@ const ending = message("m4", "Dora", "", [
 ]);
 const rude = message("m3", "blocked", "something rude");
 
-/** Read to its end. Any other answer to "mark as read" puts a notice over the
- * chat 600 ms after it opened, which moves what a test is clicking. */
-const read: ReadState = {
-  channel_id: "c1",
-  server_id: "s1",
-  read_message_id: "m3",
-  read_at: "2026-11-27T08:00:00Z",
-  read_order: 1,
-  membership_at: "2026-11-01T00:00:00Z",
-  latest_order: 1,
-  unread_count: 0,
-  mention_count: 0,
-  suppress_everyone: false,
-  content_hidden: false,
-};
+const read = fakeRead({ read_message_id: "m3" });
 
 /** The ids of the pinned messages, the newest pin first. */
 let pinned: string[] = [];
@@ -85,11 +70,7 @@ let unseen = false;
 let full = false;
 
 function answer(method: string, path: string): Response {
-  const json = (body: unknown, status = 200) =>
-    new Response(JSON.stringify(body), {
-      status,
-      headers: { "Content-Type": "application/json" },
-    });
+  const json = (body: unknown, status = 200) => Response.json(body, { status });
   if (path === "/api/channels/c1/messages")
     return json({ messages: [rules, plan, rude], has_more: false });
   if (path === "/api/channels/c1/read") return json(read);
@@ -118,19 +99,7 @@ beforeEach(() => {
   pinned = [];
   unseen = false;
   full = false;
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "u1",
-      email: "ada@example.com",
-      name: "Ada",
-      username: "ada",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("u1", "Ada");
   vi.stubGlobal(
     "fetch",
     vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
@@ -152,35 +121,27 @@ afterEach(() => {
 });
 
 function show({ canPin = true, dm = false } = {}) {
-  return render(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
-      <div style={{ height: 640, display: "flex", flexDirection: "column" }}>
-        <MessagePane
-          title={<h1>eins</h1>}
-          channelId="c1"
-          channelName="eins"
-          path="/servers/s1/c1"
-          canSend
-          canReact
-          canPin={canPin}
-          peer={
-            dm ? { id: "u2", name: "blocked", avatar_url: null } : undefined
-          }
-        />
-      </div>
-      <ConfirmHost />
-      <Toasts />
-    </QueryClientProvider>,
+  return renderMessagePane(
+    {
+      channelName: "eins",
+      path: "/servers/s1/c1",
+      canPin,
+      peer: dm ? { id: "u2", name: "blocked", avatar_url: null } : undefined,
+    },
+    {
+      beside: (
+        <>
+          <ConfirmHost />
+          <Toasts />
+        </>
+      ),
+    },
   );
 }
 
-const toggle = (name = "Angepinnte Nachrichten") =>
+const toggle = (name = "Suche") =>
   page.getByRole("button", { name, exact: true });
-const list = () => page.getByRole("region", { name: "Angepinnte Nachrichten" });
+const list = () => page.getByRole("complementary", { name: "Suche" });
 const entries = () =>
   list()
     .getByRole("article")
@@ -195,7 +156,8 @@ describe("pinned messages", () => {
   it("pins after asking which message, and unpins from the menu", async () => {
     await show();
     await menuOf("the rules");
-    await item("Nachricht anpinnen").click();
+    await item("Mehr").click();
+    await item("Anpinnen").click();
     const question = page.getByRole("alertdialog", {
       name: "Nachricht anpinnen?",
     });
@@ -208,6 +170,7 @@ describe("pinned messages", () => {
     await expect
       .poll(async () => {
         await menuOf("the rules");
+        await item("Mehr").click();
         const offered = item("Nachricht abpinnen").query() !== null;
         if (!offered) await userEvent.keyboard("{Escape}");
         return offered;
@@ -229,8 +192,9 @@ describe("pinned messages", () => {
 
     await list().getByRole("button", { name: "Abpinnen" }).first().click();
     await expect.poll(entries).toEqual(["Bea"]);
-    await list().getByRole("button", { name: "Springen" }).click();
-    await expect.element(list()).not.toBeInTheDocument();
+    await list()
+      .getByRole("button", { name: /the rules/ })
+      .click();
     await expect
       .poll(
         () =>
@@ -247,7 +211,7 @@ describe("pinned messages", () => {
     pinned = ["m1"];
     unseen = true;
     await show();
-    await toggle("Angepinnte Nachrichten, neu angepinnt").click();
+    await toggle("Suche, neu angepinnt").click();
     await expect.element(toggle()).toBeVisible();
     await vi.waitFor(() => expect(unseen).toBe(false));
     await userEvent.keyboard("{Escape}");
@@ -259,7 +223,8 @@ describe("pinned messages", () => {
     pinned = ["m1"];
     await show({ canPin: false });
     await menuOf("the rules");
-    await expect.element(item("Text kopieren")).toBeVisible();
+    await item("Mehr").click();
+    await expect.element(item("Als ungelesen markieren")).toBeVisible();
     await expect.element(item("Nachricht abpinnen")).not.toBeInTheDocument();
     await userEvent.keyboard("{Escape}");
     await toggle().click();
@@ -293,22 +258,21 @@ describe("pinned messages", () => {
     await toggle().click();
     await expect.element(list().getByText("Spoiler")).toBeVisible();
     expect(list().getByText("ending.png").query()).toBeNull();
-    expect(list().element().querySelector("img")).toBeNull();
     useInterfacePreferences.setState({ spoilers: "always" });
     await expect.element(list().getByText("ending.png")).toBeVisible();
-    expect(list().element().querySelector("img")).not.toBeNull();
   });
 
   it("says that the list is full", async () => {
     full = true;
     await show();
     await menuOf("the rules");
-    await item("Nachricht anpinnen").click();
+    await item("Mehr").click();
+    await item("Anpinnen").click();
     await page.getByRole("button", { name: "Anpinnen", exact: true }).click();
     await expect
       .element(
         page.getByText(
-          "Nachricht nicht angepinnt. Dieser Kanal hat schon 50 angepinnte Nachrichten. Pinne zuerst eine ab.",
+          "Nachricht nicht angepinnt. Höchstens 50 angepinnt. Pinne zuerst eine ab.",
         ),
       )
       .toBeVisible();

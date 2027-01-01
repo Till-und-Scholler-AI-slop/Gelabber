@@ -29,6 +29,17 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, devices } from "playwright";
 import { build } from "vite";
+import {
+  AT,
+  SERVER,
+  channel,
+  commonAnswer,
+  id,
+  member,
+  person,
+  serverDetail,
+  serverRow,
+} from "./smoke-api.mjs";
 
 const web = fileURLToPath(new URL("..", import.meta.url));
 // Secure, as the session's Web Locks need it, and without a server behind it.
@@ -36,80 +47,19 @@ const ORIGIN = "https://phone.test";
 /** Built next to the app and loaded into its page: `window.smokeCall`. */
 const PAGE = "scripts/smoke-phone-layout.page.mjs";
 
-const id = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const ME = id(6);
 const JONAS = id(7);
-const SERVER = id(101);
 const TEXT = id(201);
 const VOICE = id(202);
-const AT = "2026-01-01T00:00:00Z";
-const permissions = ["send_messages", "send_files", "join_voice", "camera"];
-const server = {
-  id: SERVER,
+const server = serverRow({
   name: "Wohnzimmer",
   owner_id: JONAS,
-  icon_url: null,
-  created_at: AT,
   role: "member",
-  permissions,
-  member_permissions: permissions,
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
-  default_notify_level: "all",
-  afk_channel_id: null,
-  afk_timeout_s: 900,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
-};
-const channel = (channelId, name, kind) => ({
-  id: channelId,
-  server_id: SERVER,
-  category_id: null,
-  name,
-  kind,
-  created_at: AT,
-  limited: false,
-  role_ids: [],
-  user_limit: null,
-  audio_quality: "standard",
-  topic: null,
-  content_warning: null,
+  permissions: ["send_messages", "send_files", "join_voice", "camera"],
 });
-const person = (userId, name) => ({ id: userId, name, avatar_url: null });
-/** A member as `GET /api/servers/{id}` lists them. */
-const member = (userId, name, role) => ({
-  user_id: userId,
-  name,
-  username: name.toLowerCase(),
-  avatar_url: null,
-  joined_at: AT,
-  deactivated: false,
-  bot: false,
-  status_text: null,
-  accent_color: null,
-  avatar_decoration: null,
-  role_ids: [],
-  role,
-});
-const detail = {
-  ...server,
-  categories: [],
-  channels: [
+const detail = serverDetail(
+  server,
+  [
     channel(TEXT, "allgemein", "text"),
     channel(VOICE, "Sofa", "voice"),
     // More than the sidebar of a phone on its side has room for.
@@ -117,15 +67,8 @@ const detail = {
       channel(id(210 + i), `spiel-${i}`, "text"),
     ),
   ],
-  members: [member(ME, "Lena", "member"), member(JONAS, "Jonas", "owner")],
-  roles: [],
-  emoji: [],
-  welcome: null,
-  directory_join_mode: null,
-  channel_notices: [],
-  forums: true,
-  rules: null,
-};
+  [member(ME, "Lena"), member(JONAS, "Jonas", { role: "owner" })],
+);
 // More history than fits the screen, so the list has an end to stay at.
 const history = Array.from({ length: 24 }, (_, i) => ({
   id: id(1000 + i),
@@ -145,51 +88,6 @@ const history = Array.from({ length: 24 }, (_, i) => ({
 }));
 
 function answer(path, method, body) {
-  if (path === "/api/auth/session")
-    return {
-      user: {
-        ...person(ME, "Lena"),
-        email: "lena@example.test",
-        username: "lena",
-        username_chosen: true,
-        created_at: AT,
-        bio: null,
-        pronouns: null,
-        status_text: null,
-        accent_color: null,
-        banner_color: null,
-        banner_url: null,
-        avatar_decoration: null,
-        locale: "de",
-      },
-      csrf_token: "a".repeat(64),
-      operator: false,
-    };
-  if (path === "/api/servers") return [server];
-  if (path === `/api/servers/${SERVER}`) return detail;
-  if (
-    path === "/api/dms" ||
-    path === "/api/dms/requests" ||
-    path === "/api/messages/unread" ||
-    path === "/api/notification-settings" ||
-    path === "/api/category-notification-settings" ||
-    path === "/api/users/me/blocks"
-  )
-    return [];
-  // The DM button counts the requests that wait (GEL-242).
-  if (path === "/api/friends")
-    return { friends: [], incoming: [], outgoing: [] };
-  if (path === "/api/notification-privacy")
-    return { hide_content: false, reactions: "dms", live_notices: true };
-  if (path === "/api/me/themes/v2")
-    return {
-      version: 2,
-      revision: 1,
-      active: "dark",
-      system: { light: "light", dark: "dark" },
-      useServerAccents: true,
-      customThemes: [],
-    };
   if (path === `/api/channels/${TEXT}/messages`)
     return method === "GET"
       ? { messages: history, has_more: false }
@@ -218,7 +116,7 @@ function answer(path, method, body) {
       suppress_everyone: false,
       content_hidden: false,
     };
-  return {};
+  return commonAnswer(path, { user: person(ME, "Lena"), server, detail }) ?? {};
 }
 
 const out = await mkdtemp(join(tmpdir(), "gelabber-phone-layout-"));
@@ -624,7 +522,7 @@ const VOICE_STATES = {
     serverId: SERVER,
     channelId: VOICE,
     channelName: "Sofa",
-    sourceSubscriptions: { [JONAS]: { l: true } },
+    sourceSubscriptions: { [JONAS]: { s: true } },
   },
   "in a call": {
     status: "joined",
@@ -634,15 +532,17 @@ const VOICE_STATES = {
   },
 };
 
-/** Where the unblock row and the rows it shares its container with are. */
-const call = (page, container) =>
+const CALL_BAR = ".voice-session-dock";
+
+/** Where "Ton starten" over the call bar and the bar itself are. */
+const call = (page) =>
   page.evaluate((selector) => {
     const box = (element) => {
       const rect = element?.getBoundingClientRect();
       return rect && rect.height > 0 ? rect : null;
     };
-    const root = document.querySelector(selector);
-    const button = root?.querySelector(".voice-session-playback button");
+    const bubble = document.querySelector(".voice-bubble");
+    const button = bubble?.querySelector("button");
     const rect = box(button);
     return {
       button: rect && [Math.round(rect.top), Math.round(rect.bottom)],
@@ -657,25 +557,24 @@ const call = (page, container) =>
             button.contains(document.elementFromPoint(x, y)),
           ),
         ),
-      others: [...(root?.children ?? [])]
-        .filter((row) => !row.matches(".voice-session-playback"))
-        .map((row) => box(row)?.top)
-        .filter((top) => top !== undefined),
+      above:
+        bubble !== null &&
+        bubble.getBoundingClientRect().bottom <=
+          document.querySelector(selector).getBoundingClientRect().top,
       height: innerHeight,
     };
-  }, container);
+  }, CALL_BAR);
 
 async function blockedSound() {
   const sizes = [
     // The call bar sits at the bottom at every width.
-    [844, 390, ".voice-session-dock"],
-    [915, 412, ".voice-session-dock"],
-    [740, 360, ".voice-session-dock"],
-    [667, 375, ".voice-session-dock"],
-    // Upright: the row keeps its place below the controls.
-    [390, 664, ".voice-session-dock"],
+    [844, 390],
+    [915, 412],
+    [740, 360],
+    [667, 375],
+    [390, 664],
   ];
-  for (const [width, height, container] of sizes) {
+  for (const [width, height] of sizes) {
     const device = await phone({ width, height });
     const { page } = device;
     await page.addScriptTag({ type: "module", url: callState });
@@ -685,7 +584,7 @@ async function blockedSound() {
         ...state,
         playbackBlocked: true,
       });
-      await page.locator(`${container} .voice-session-playback`).waitFor();
+      await page.locator(".voice-bubble").waitFor();
       await frames(page);
       // The call bar rises from the bottom edge when it opens; measure where
       // it comes to rest, not a frame of the way up.
@@ -696,19 +595,15 @@ async function blockedSound() {
               (animation) => animation.finished,
             ),
           ),
-        container,
+        CALL_BAR,
       );
-      const seen = await call(page, container);
+      const seen = await call(page);
       const where = `${width}x${height}, ${name}`;
       assert.ok(
         seen.reachable,
         `${where}: "Ton starten" at ${seen.button} is not on a screen ${seen.height}px high`,
       );
-      if (height > width)
-        assert.ok(
-          seen.others.every((top) => top < seen.button[0]),
-          `${where}: upright, the unblock row belongs below the controls`,
-        );
+      assert.ok(seen.above, `${where}: "Ton starten" covers the call bar`);
     }
     await done(device);
   }
@@ -717,7 +612,7 @@ async function blockedSound() {
 const IN_A_CALL = VOICE_STATES["in a call"];
 
 /** The call bar's buttons that are drawn, which of them are not whole on the
- * screen or lie under another, and whether the status word is whole. */
+ * screen or lie under another, and whether the channel's name is whole. */
 const phoneBar = (page) =>
   page.evaluate(() => {
     const buttons = [
@@ -729,7 +624,7 @@ const phoneBar = (page) =>
     return {
       names: buttons.map(name),
       status: (() => {
-        const word = document.querySelector(".voice-session-status strong");
+        const word = document.querySelector(".voice-session-link span");
         return word.scrollWidth <= word.clientWidth;
       })(),
       cut: buttons
@@ -772,13 +667,12 @@ async function goLiveOnPhone() {
     "Verlassen",
   ];
   for (const [width, height, state, fits, callView = true] of [
-    [320, 568, inACall, true],
-    // One button more, and the narrowest phone has no room left.
-    [320, 568, watching, false],
+    // The narrowest phone keeps the channel's name instead.
+    [320, 568, inACall, false],
     [360, 640, watching, true],
     [390, 664, watching, true],
     // On its side the controls share a row with the call's status and people.
-    [568, 320, watching, false, false],
+    [568, 320, watching, false],
     [740, 360, watching, true],
     // The channel list takes its place beside the bar from 801px on.
     [844, 390, watching, false, false],
@@ -801,13 +695,13 @@ async function goLiveOnPhone() {
     );
     const bar = await phoneBar(page);
     assert.deepEqual(bar.cut, [], `${where}: controls cut off or covered`);
-    if (fits) assert.ok(bar.status, `${where}: "Verbunden" is cut off`);
+    if (fits) assert.ok(bar.status, `${where}: the channel's name is cut off`);
     assert.deepEqual(
       [...bar.names].sort(),
       [
         ...always,
-        ...(state === watching ? ["Live-Ton"] : []),
         ...(fits ? [GO_LIVE] : []),
+        ...(width > 800 ? ["Whiteboard"] : []),
         ...(callView ? [CALL_VIEW] : []),
       ].sort(),
       `${where}: the call bar's controls`,
@@ -818,7 +712,7 @@ async function goLiveOnPhone() {
   await page.getByRole("button", { name: GO_LIVE }).tap({ force: true });
   await page
     .getByRole("dialog", { name: "Live gehen" })
-    .getByText("Live gehen geht nur am Computer")
+    .getByText("Live gehen kannst du nur am Computer.")
     .waitFor();
   await done(device);
 }
@@ -1072,9 +966,7 @@ try {
   );
   step = "phone on its side";
   await blockedSound();
-  console.log(
-    'PASS: "Ton starten" is on screen on a phone on its side, in the call bar',
-  );
+  console.log('PASS: "Ton starten" is on screen on a phone, over the call bar');
   step = "go live on a phone";
   await goLiveOnPhone();
   console.log(

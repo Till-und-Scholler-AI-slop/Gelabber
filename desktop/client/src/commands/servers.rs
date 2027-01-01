@@ -1,3 +1,4 @@
+use super::PendingOp;
 use crate::Client;
 use crate::http::ApiError;
 use crate::models::{
@@ -9,16 +10,9 @@ use crate::store::{Notice, OpState, State};
 use uuid::Uuid;
 
 impl Client {
-    /// Op key `create_server`; the new server joins the list. Its picture,
-    /// with its content type, goes up once the server exists, under
-    /// `server_picture:<id>` (GEL-115): the server stays when that fails.
+    /// Op key `create_server`; the new server joins the list.
     /// `template` as for [`crate::Http::create_server`].
-    pub fn create_server(
-        &self,
-        name: &str,
-        template: Option<&str>,
-        picture: Option<(Vec<u8>, &'static str)>,
-    ) {
+    pub fn create_server(&self, name: &str, template: Option<&str>) {
         let name = name.to_owned();
         let template = template.map(str::to_owned);
         let op = self.begin("create_server");
@@ -37,20 +31,11 @@ impl Client {
                     }
                     s.server_details.insert(id, detail);
                 });
-                Ok(id)
+                Ok(())
             };
-            if let Some(id) = this.op(&op, work).await {
+            if this.op(&op, work).await.is_some() {
                 // Now that the state has it.
                 this.sync_topics();
-                if let Some((data, kind)) = picture {
-                    let work = http.upload_server_icon(id, kind, data);
-                    if let Some(server) = this
-                        .op_in(epoch, &format!("server_picture:{id}"), work)
-                        .await
-                    {
-                        this.write_in(epoch, |s| apply_server(s, id, server));
-                    }
-                }
             }
         });
     }
@@ -224,11 +209,7 @@ impl Client {
             ..Default::default()
         };
         let http = self.http().clone();
-        let op = format!("member_permissions:{id}:{seq}");
-        let epoch = self.write(|s| {
-            s.ops.insert(op, OpState::Pending);
-            s.epoch
-        });
+        let epoch = self.begin(format!("member_permissions:{id}:{seq}")).epoch;
         let this = self.clone();
         self.spawn(async move {
             let result = http.update_server(id, &patch).await;
@@ -466,7 +447,7 @@ impl Client {
         });
     }
 
-    /// A kick; once through, "{name} wurde entfernt" (GEL-126). `reason`
+    /// A kick; once through, "{name} entfernt" (GEL-126). `reason`
     /// goes to the audit log (GEL-140); blank is none.
     pub fn kick(&self, server: Uuid, user: Uuid, reason: String) {
         let http = self.http().clone();
@@ -478,7 +459,7 @@ impl Client {
         });
     }
 
-    /// A ban; once through, "{name} wurde gesperrt" (GEL-126). `reason` as
+    /// A ban; once through, "{name} gesperrt" (GEL-126). `reason` as
     /// in [`Self::kick`]; `delete` deletes the member's recent messages in
     /// the server too (GEL-118).
     pub fn ban(&self, server: Uuid, user: Uuid, reason: String, delete: DeleteMessages) {
@@ -857,18 +838,17 @@ impl Client {
     }
 
     /// Revokes an invite link in the background (one a dialog made and
-    /// nobody got). Op key `revoke:<code>`.
-    pub fn revoke_invite(&self, code: &str) {
+    /// nobody got), unless someone joined through it. Op key
+    /// `revoke:<code>`.
+    pub fn revoke_unused_invite(&self, server: Uuid, code: &str) {
         let http = self.http().clone();
         let code = code.to_owned();
         self.run(
             format!("revoke:{code}"),
-            async move { http.revoke_invite(&code).await },
+            async move { http.revoke_unused_invite(server, &code).await },
             |_, ()| {},
         );
     }
-
-    // ------------------------------------------------- account & settings
 
     /// "Übergeben": `user` becomes the server's owner. The answer (the
     /// caller now a member) goes into the list and the detail in the same
@@ -877,11 +857,7 @@ impl Client {
     /// again. Op key `transfer:<server>`.
     pub fn transfer_server(&self, server: Uuid, user: Uuid) {
         let http = self.http().clone();
-        let op = format!("transfer:{server}");
-        let epoch = self.write(|s| {
-            s.ops.insert(op.clone(), OpState::Pending);
-            s.epoch
-        });
+        let PendingOp { key: op, epoch } = self.begin(format!("transfer:{server}"));
         let this = self.clone();
         self.spawn(async move {
             match http.transfer_server(server, user).await {
@@ -911,11 +887,7 @@ impl Client {
     /// list and the unread counts are read again. Op key
     /// `join_listing:<server>`.
     pub fn join_listing(&self, server: Uuid) {
-        let key = format!("join_listing:{server}");
-        let epoch = self.write(|s| {
-            s.ops.insert(key.clone(), OpState::Pending);
-            s.epoch
-        });
+        let PendingOp { key, epoch } = self.begin(format!("join_listing:{server}"));
         let this = self.clone();
         self.spawn(async move {
             let http = this.http().clone();
@@ -941,8 +913,6 @@ impl Client {
             }
         });
     }
-
-    // ------------------------------------------------------------- gateway
 }
 
 /// A server's new settings, in the list and its detail.

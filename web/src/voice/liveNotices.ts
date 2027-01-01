@@ -1,6 +1,5 @@
-// A notice when someone else goes live in one of my servers. The server used
-// to post a chat row for that (`live_started`); without the row, this gives
-// the same popup, system notification and cue, but no row and no unread dot.
+// A notice when someone else goes live in one of my servers: a popup, a system
+// notification and a cue, but no chat row and no unread dot.
 // It follows the message switches (toasts, desktop notifications, the message
 // cue) and the voice channel's mute as its chat does (else its server's).
 // Whether Lives are announced at all is a choice of its own (GEL-235): the
@@ -55,10 +54,7 @@ type Seen = {
  * after its end, as when a reconnect drops and restarts it. A Live this
  * device only ever saw in a roster (opened while it ran) is never new.
  */
-export function createLiveStarts(
-  cooldownMs = LIVE_RESTART_COOLDOWN_MS,
-  graceMs = LIVE_ROSTER_GRACE_MS,
-) {
+export function createLiveStarts() {
   const servers = new Map<string, Map<string, Seen>>();
   const seatsOf = (serverId: string) => {
     let seats = servers.get(serverId);
@@ -79,11 +75,11 @@ export function createLiveStarts(
       const seen = seats.get(key);
       const known =
         seen?.live === true &&
-        (seen.rosterAt === null || now - seen.rosterAt >= graceMs);
+        (seen.rosterAt === null || now - seen.rosterAt >= LIVE_ROSTER_GRACE_MS);
       const recent =
         seen !== undefined &&
         seen.endedAt !== null &&
-        now - seen.endedAt < cooldownMs;
+        now - seen.endedAt < LIVE_RESTART_COOLDOWN_MS;
       seats.set(key, {
         live: true,
         endedAt: seen?.endedAt ?? null,
@@ -109,7 +105,10 @@ export function createLiveStarts(
         // Gone without an end event (missed while offline): when it ended is
         // unknown, so it starts no cooldown; an earlier end keeps its own.
         const ended = { ...seen, live: false, rosterAt: null };
-        if (ended.endedAt === null || now - ended.endedAt >= cooldownMs)
+        if (
+          ended.endedAt === null ||
+          now - ended.endedAt >= LIVE_RESTART_COOLDOWN_MS
+        )
           seats.delete(key);
         else seats.set(key, ended);
       }
@@ -244,8 +243,8 @@ export function liveSoundWanted(
   );
 }
 
-/** "Ada ist live in Lounge.", as the chat notice said. */
-export function liveText(author: string, voiceName: string): string {
+/** "Ada ist live in Lounge." */
+function liveText(author: string, voiceName: string): string {
   return translate(texts, "live.inChannel", {
     sentence: liveSentence([author], false),
     channel: voiceName,
@@ -254,7 +253,7 @@ export function liveText(author: string, voiceName: string): string {
 
 /** The system notification's words. With message content hidden (#268)
  * only who, not where. */
-export function liveNotificationText(
+function liveNotificationText(
   hide: boolean,
   notice: { author: string; serverName: string; text: string },
 ): { title: string; body: string } {
@@ -304,7 +303,7 @@ export type LiveNoticeDeps = {
     notification: MessageNotification,
     onClick: () => void,
   ) => Promise<Shown>;
-  /** callSounds.ts `playLiveSound`; `messageSound` is its switch. */
+  /** callSounds.ts `playLiveSound`; `soundKinds` has its switch. */
   sound: () => void;
   /** Into the voice channel, without joining it. */
   open: (serverId: string, channelId: string) => void;

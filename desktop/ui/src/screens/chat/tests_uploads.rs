@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 
 use super::composer::Replying;
 use crate::app::testkit::{
-    ALLGEMEIN, FakeApi, HOME, Reply, click, click_role_now, launcher, wait_for, wait_for_label,
-    wait_until_idle, workspace,
+    ALLGEMEIN, Dropped, FakeApi, HOME, Reply, click, click_role_now, launcher, wait_for,
+    wait_for_label, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 
@@ -269,18 +269,6 @@ fn an_upload_is_cancelled_into_the_composer() {
     assert_eq!(message["attachment_ids"].as_array().map(Vec::len), Some(2));
 }
 
-#[derive(Debug)]
-pub(super) struct Dropped(pub std::path::PathBuf);
-
-impl egui::DroppedFile for Dropped {
-    fn path(&self) -> &std::path::Path {
-        &self.0
-    }
-    fn bytes(&self) -> Result<Vec<u8>, String> {
-        panic!("read on the UI thread")
-    }
-}
-
 const HINT: &str = "Zieh Dateien auf den Chat, um sie anzuhängen.";
 const PANE_HINT: &str = "Loslassen zum Anhängen";
 const NOTHING: &str = "Nichts angehängt. Zieh Dateien auf den Chat.";
@@ -350,7 +338,7 @@ fn a_page_with_its_own_picture_shows_no_hint() {
     let _config = TempConfig::new("drop-profile");
     let api = api(&Arc::default());
     let mut harness = launcher(&api, "/settings/profile");
-    wait_for_label(&mut harness, "Bannerbild hochladen");
+    wait_for_label(&mut harness, "Banner hinzufügen");
     hover(&mut harness);
     assert!(harness.query_by_label(HINT).is_none());
     drop_file(&mut harness);

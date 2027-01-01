@@ -538,18 +538,171 @@ pub fn revision_history_from((joined_at, bits): (DateTime<Utc>, i32)) -> Option<
     (!held.contains(Permission::ReadHistory)).then_some(joined_at)
 }
 
+/// When someone joined a server and what they may do there ([`revision`]).
+pub type Revision = (DateTime<Utc>, i32);
+
+/// The rule of the SQL function `server_member_call_bits` for many
+/// memberships at once, those of `$users` on the servers `$2`: a call of the
+/// function per server costs more than the whole query. Only a server with
+/// safety settings can make a member wait.
+macro_rules! revisions_sql {
+    ($users:literal) => {
+        concat!(
+            "SELECT m.user_id, m.server_id, m.joined_at, \
+           CASE WHEN s.owner_id = m.user_id THEN $3 \
+             ELSE CASE WHEN held.bits & 512 <> 0 THEN -1 ELSE held.bits END \
+                & CASE WHEN EXISTS (SELECT 1 FROM server_timeouts t \
+                                     WHERE t.server_id = m.server_id \
+                                       AND t.user_id = m.user_id AND t.until > now()) \
+                         OR (EXISTS (SELECT 1 FROM server_safety sf \
+                                      WHERE sf.server_id = m.server_id) \
+                             AND server_member_waiting_until(m.server_id, m.user_id) IS NOT NULL) \
+                       THEN ~51260 ELSE -1 END \
+           END \
+      FROM server_members m JOIN servers s ON s.id = m.server_id \
+      CROSS JOIN LATERAL (SELECT s.member_permissions | COALESCE( \
+             (SELECT bit_or(r.permissions) FROM server_member_roles mr \
+                JOIN server_roles r ON r.id = mr.role_id \
+               WHERE mr.server_id = m.server_id AND mr.user_id = m.user_id), 0) AS bits) held \
+     WHERE m.user_id ",
+            $users,
+            " AND m.server_id = ANY($2) AND s.blocked_at IS NULL"
+        )
+    };
+}
+
 /// [`revision`] for several servers in one query. A server the user is no
 /// longer a member of (or that is gone or blocked) has no entry.
 pub async fn revisions<'e, E: sqlx::Executor<'e, Database = sqlx::Postgres>>(
     db: E,
     user_id: Uuid,
     server_ids: &[Uuid],
-) -> Result<HashMap<Uuid, (chrono::DateTime<chrono::Utc>, i32)>, ApiError> {
-    let rows: Vec<(Uuid, chrono::DateTime<chrono::Utc>, i32)> = sqlx::query_as("SELECT m.server_id, m.joined_at, CASE WHEN s.owner_id = m.user_id THEN $3 ELSE server_member_call_bits(m.server_id, m.user_id) END FROM server_members m JOIN servers s ON s.id = m.server_id WHERE m.user_id = $1 AND m.server_id = ANY($2) AND s.blocked_at IS NULL")
-        .bind(user_id).bind(server_ids).bind(crate::servers::permissions::Permissions::ALL.bits()).fetch_all(db).await?;
+) -> Result<HashMap<Uuid, Revision>, ApiError> {
+    let rows: Vec<(Uuid, Uuid, DateTime<Utc>, i32)> = sqlx::query_as(revisions_sql!("= $1"))
+        .bind(user_id)
+        .bind(server_ids)
+        .bind(Permissions::ALL.bits())
+        .fetch_all(db)
+        .await?;
     Ok(rows
         .into_iter()
-        .map(|(server_id, joined_at, permissions)| (server_id, (joined_at, permissions)))
+        .map(|(_, server_id, joined_at, bits)| (server_id, (joined_at, bits)))
+        .collect())
+}
+
+/// [`revision`] of several users on one server, by user.
+pub async fn members_revisions<'e, E: sqlx::Executor<'e, Database = sqlx::Postgres>>(
+    db: E,
+    server_id: Uuid,
+    user_ids: &[Uuid],
+) -> Result<HashMap<Uuid, Revision>, ApiError> {
+    let rows: Vec<(Uuid, Uuid, DateTime<Utc>, i32)> = sqlx::query_as(revisions_sql!("= ANY($1)"))
+        .bind(user_ids)
+        .bind([server_id])
+        .bind(Permissions::ALL.bits())
+        .fetch_all(db)
+        .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(user_id, _, joined_at, bits)| (user_id, (joined_at, bits)))
+        .collect())
+}
+
+/// What a user may do in one channel, by [`channel_access`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, FromRow)]
+pub struct ChannelAccess {
+    pub id: Uuid,
+    /// `None` for a conversation.
+    pub server_id: Option<Uuid>,
+    /// The rule of the SQL function `channel_visible_to`.
+    pub sees: bool,
+    /// The rule of the SQL function `channel_talks_to`.
+    pub talks: bool,
+}
+
+/// The rules of `channel_visible_to` and `channel_talks_to` for the rows of
+/// `$asked`, each a channel's `id` and `parent_id` and a `user_id`: the roles
+/// are read once per user and server, not once per row.
+/// `tests/channel_access.rs` compares it with the functions; keep them
+/// identical.
+macro_rules! channel_access_sql {
+    ($asked:literal) => {
+        concat!(
+            "WITH c AS MATERIALIZED ( \
+             SELECT asked.user_id, asked.id AS asked, r.id, r.server_id, r.limited, r.send_limited \
+               FROM (",
+            $asked,
+            ") asked JOIN channels r ON r.id = COALESCE(asked.parent_id, asked.id)), \
+         held AS MATERIALIZED ( \
+             SELECT x.user_id, s.id, s.afk_channel_id, mine.roles, \
+                    s.owner_id = x.user_id OR COALESCE(mine.bits, 0) & 512 <> 0 AS everything, \
+                    (s.member_permissions | COALESCE(mine.bits, 0)) & 131072 <> 0 AS views \
+               FROM (SELECT DISTINCT user_id, server_id FROM c) x \
+               JOIN servers s ON s.id = x.server_id \
+               CROSS JOIN LATERAL ( \
+                 SELECT array_agg(r.id) AS roles, bit_or(r.permissions) AS bits \
+                   FROM server_member_roles mr JOIN server_roles r ON r.id = mr.role_id \
+                  WHERE mr.server_id = s.id AND mr.user_id = x.user_id) mine) \
+         SELECT c.user_id, c.asked AS id, c.server_id, \
+                COALESCE(CASE WHEN c.server_id IS NULL \
+                  THEN EXISTS (SELECT 1 FROM channel_members cm \
+                                WHERE cm.channel_id = c.id AND cm.user_id = c.user_id) \
+                  ELSE h.everything OR (h.views AND (NOT c.limited \
+                    OR EXISTS (SELECT 1 FROM channel_roles cr \
+                                WHERE cr.channel_id = c.id AND cr.role_id = ANY(h.roles)) \
+                    OR EXISTS (SELECT 1 FROM channel_access_members am \
+                                WHERE am.channel_id = c.id AND am.user_id = c.user_id))) \
+                END, false) AS sees, \
+                COALESCE(h.afk_channel_id IS DISTINCT FROM c.id \
+                  AND (c.server_id IS NULL OR NOT c.send_limited OR h.everything \
+                    OR EXISTS (SELECT 1 FROM channel_send_roles sr \
+                                WHERE sr.channel_id = c.id AND sr.role_id = ANY(h.roles))), \
+                  false) AS talks \
+           FROM c LEFT JOIN held h ON h.id = c.server_id AND h.user_id = c.user_id"
+        )
+    };
+}
+
+/// What `user_id` may do in each of `channel_ids`. A channel that is gone has
+/// no entry.
+pub async fn channel_access<'e, E: sqlx::Executor<'e, Database = sqlx::Postgres>>(
+    db: E,
+    user_id: Uuid,
+    channel_ids: &[Uuid],
+) -> Result<Vec<ChannelAccess>, ApiError> {
+    Ok(sqlx::query_as(channel_access_sql!(
+        "SELECT id, parent_id, $2::uuid AS user_id FROM channels WHERE id = ANY($1)"
+    ))
+    .bind(channel_ids)
+    .bind(user_id)
+    .fetch_all(db)
+    .await?)
+}
+
+/// [`channel_access`] for pairs of a channel and a user, the n-th of each
+/// list.
+pub async fn channel_access_of_pairs<'e, E: sqlx::Executor<'e, Database = sqlx::Postgres>>(
+    db: E,
+    channel_ids: &[Uuid],
+    user_ids: &[Uuid],
+) -> Result<Vec<(Uuid, ChannelAccess)>, ApiError> {
+    #[derive(FromRow)]
+    struct Row {
+        user_id: Uuid,
+        #[sqlx(flatten)]
+        channel: ChannelAccess,
+    }
+    let rows: Vec<Row> = sqlx::query_as(channel_access_sql!(
+        "SELECT id, parent_id, pair.user_id \
+           FROM unnest($1::uuid[], $2::uuid[]) pair (id, user_id) JOIN channels USING (id)"
+    ))
+    .bind(channel_ids)
+    .bind(user_ids)
+    .fetch_all(db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| (row.user_id, row.channel))
         .collect())
 }
 

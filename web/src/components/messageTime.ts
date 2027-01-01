@@ -4,17 +4,15 @@
 import { translate } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { formatDate, formatFromNow, formatTime } from "../i18n/format.ts";
+import { localDay, sameDay } from "../lib/localDay.ts";
 import type { TimeStyle } from "../messages/markdown.ts";
 import type { Message } from "../messages/types.ts";
 
-function dayKey(iso: string): string {
-  const date = new Date(iso);
-  return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
-}
+const dayKey = (iso: string) => localDay(new Date(iso));
 
 export function dayBreak(
-  previous: Message | undefined,
-  message: Message,
+  previous: Pick<Message, "created_at"> | undefined,
+  message: Pick<Message, "created_at">,
 ): boolean {
   return (
     !previous || dayKey(previous.created_at) !== dayKey(message.created_at)
@@ -46,14 +44,10 @@ export function formatWhen(iso: string, now = new Date()): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
   const thisYear = date.getFullYear() === now.getFullYear();
-  const sameDay =
-    thisYear &&
-    date.getMonth() === now.getMonth() &&
-    date.getDate() === now.getDate();
   return formatTime(date, {
     hour: "2-digit",
     minute: "2-digit",
-    ...(sameDay
+    ...(sameDay(date, now)
       ? {}
       : {
           day: "2-digit",

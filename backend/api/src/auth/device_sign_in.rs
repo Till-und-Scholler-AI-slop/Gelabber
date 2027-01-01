@@ -15,6 +15,10 @@
 //! - `POST /api/auth/device-sign-in/approve`: approves, with a code or that
 //!   passkey while two-factor is on.
 //!
+//! An approval ends with the session that gave it (GEL-799): signing that
+//! device out, changing the password or deactivating the account before the
+//! pickup leaves nothing to pick up.
+//!
 //! A code that is unknown, expired or approved already is one strike of the
 //! signed-in account; [`limits::WRONG_CODES`] in a row block its lookups
 //! and approvals for [`limits::CODE_BLOCK`]. An approval clears them.
@@ -30,12 +34,15 @@ use chrono::{DateTime, Utc};
 use rand::RngExt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sqlx::PgConnection;
 use tracing::info;
 use uuid::Uuid;
 
 use super::device::{Device, DeviceClient, DeviceOs};
-use super::session::{CurrentUser, reload};
-use super::{Redacted, SessionResponse, passkeys, signed_in_parts, transport_allowed, two_factor};
+use super::session::{CurrentSession, CurrentUser};
+use super::{
+    Redacted, SessionResponse, passkeys, signed_in_parts, transport_allowed, two_factor, user,
+};
 use crate::error::{ApiError, FieldErrors};
 use crate::json::Body;
 use crate::limits;
@@ -193,7 +200,16 @@ async fn poll(
             Err(ApiError::TokenInvalid)
         };
     };
-    let user = reload(&state.db, user_id).await?;
+    // Unlike a password sign-in, a pickup never asks to restore the account.
+    if let Some(refusal) =
+        user::refusal(&state.db, user_id, state.operator_contact.as_ref(), false).await?
+    {
+        info!(%user_id, "device sign-in refused, account closed");
+        return Err(refusal);
+    }
+    let user = user::by_id(&state.db, user_id)
+        .await?
+        .ok_or(ApiError::TokenInvalid)?;
     let (cookies, session) = signed_in_parts(&state, &headers, user).await?;
     info!(%user_id, "device signed in by approval");
     let body = Poll::SignedIn(Box::new(session));
@@ -290,9 +306,10 @@ impl std::fmt::Debug for ApproveBody {
 /// [`PICKUP_TTL`] to poll for the session.
 async fn approve(
     State(state): State<AppState>,
-    CurrentUser(user): CurrentUser,
+    current: CurrentSession,
     Body(body): Body<ApproveBody>,
 ) -> Result<StatusCode, ApiError> {
+    let user = &current.user;
     let code = attempt(&state, user.id, &body.device_code)?;
     let mut tx = state.db.begin().await?;
     let id: Uuid = sqlx::query_scalar(
@@ -315,18 +332,35 @@ async fn approve(
     }
     sqlx::query(
         "UPDATE device_sign_ins \
-         SET approved_by = $2, approved_at = now(), expires_at = now() + make_interval(secs => $3) \
+         SET approved_by = $2, approved_session = $3, approved_at = now(), \
+             expires_at = now() + make_interval(secs => $4) \
          WHERE id = $1",
     )
     .bind(id)
     .bind(user.id)
+    .bind(&current.hash)
     .bind(PICKUP_TTL.as_secs_f64())
     .execute(&mut *tx)
-    .await?;
+    .await
+    .map_err(|err| match err {
+        // The session ended since the request came in.
+        sqlx::Error::Database(db) if db.is_foreign_key_violation() => ApiError::Unauthenticated,
+        err => err.into(),
+    })?;
     tx.commit().await?;
     state.limiter.clear(STRIKES, &user.id.to_string());
     info!(user_id = %user.id, "device sign-in approved");
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Ends every approval of the account that no device has picked up, also
+/// those of a session that stays.
+pub(super) async fn withdraw_all(tx: &mut PgConnection, user_id: Uuid) -> Result<(), ApiError> {
+    sqlx::query("DELETE FROM device_sign_ins WHERE approved_by = $1")
+        .bind(user_id)
+        .execute(tx)
+        .await?;
+    Ok(())
 }
 
 /// Parses `typed` (`422 invalid`, no strike) and counts it as a strike of
@@ -342,10 +376,7 @@ fn attempt(state: &AppState, user_id: Uuid, typed: &str) -> Result<DeviceCode, A
             limits::WRONG_CODES,
             limits::CODE_BLOCK,
         )
-        .map_err(|retry_after| {
-            state.metrics.rate_limited(STRIKES);
-            ApiError::RateLimited { retry_after }
-        })?;
+        .map_err(|retry_after| limits::refused(state, STRIKES, retry_after))?;
     Ok(code)
 }
 

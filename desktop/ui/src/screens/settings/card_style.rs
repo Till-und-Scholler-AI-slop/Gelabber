@@ -248,8 +248,8 @@ pub fn has_frame(frame: Option<&str>) -> bool {
     FRAMES.iter().any(|(name, _)| Some(*name) == frame)
 }
 
-/// Paints the card's frame along the inside of `rect`, whose corners are 13
-/// round.
+/// Paints the card's frame along the inside of `rect`, the card without its
+/// 1px border.
 pub fn paint_frame(
     painter: &Painter,
     rect: Rect,
@@ -260,7 +260,7 @@ pub fn paint_frame(
     let line = |inset: f32, width: f32, color: Color32| {
         painter.rect_stroke(
             rect.shrink(inset),
-            corner(13.0 - inset),
+            corner(f32::from(super::card::ROUND) - 1.0 - inset),
             Stroke::new(width, color),
             StrokeKind::Inside,
         );
@@ -370,14 +370,14 @@ mod tests {
         }
     }
 
-    /// The colours cardStyle.test.ts expects of the web.
+    /// A card is a share of its accent over the theme's panel.
     #[test]
-    fn a_tinted_card_has_the_webs_colours() {
+    fn a_tinted_card_mixes_its_accent_into_the_panel() {
         for (id, accent, background, border) in [
-            ("dark", 0xffffff, 0x3d3f40, 0x808384),
-            ("dark", 0xff5500, 0x4a2b1a, 0x803f1e),
-            ("light", 0xffffff, 0xf6f3ed, 0xeae6e0),
-            ("rose-pine", 0x7c6cf2, 0xe2dbe3, 0xb7aee3),
+            ("dark", 0xffffff, 0x3c3e3f, 0x85898b),
+            ("dark", 0xff5500, 0x472717, 0x854525),
+            ("light", 0xffffff, 0xf2eee8, 0xeae6e0),
+            ("rose-pine", 0x7c6cf2, 0xddd6e3, 0xb7aee3),
         ] {
             assert_eq!(
                 surface(&preset(id), Some(hex(accent)), None),

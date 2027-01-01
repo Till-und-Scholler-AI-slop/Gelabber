@@ -258,7 +258,7 @@ impl Client {
                 self.say_dropped(&sent.dropped_mentions);
                 let request = self
                     .write_in(epoch, |s| {
-                        s.apply_message(sent.message);
+                        s.apply_sent(sent.message);
                         s.count_request_send(channel)
                     })
                     .unwrap_or(false);
@@ -378,7 +378,7 @@ impl Client {
         });
     }
 
-    async fn write_failed(&self, op: &str, id: Uuid, channel: Option<Uuid>, epoch: u64) {
+    pub(super) async fn write_failed(&self, op: &str, id: Uuid, channel: Option<Uuid>, epoch: u64) {
         // Gone on the server: the newer-than-the-page rule of a refetch
         // would keep the row, so it goes here.
         let gone = self.with_state(
@@ -390,7 +390,7 @@ impl Client {
             if gone {
                 self.write_in(epoch, |s| s.apply_delete(channel, id));
             }
-            self.load_latest(channel, epoch).await;
+            self.reread(channel, epoch).await;
         }
     }
 
@@ -461,16 +461,7 @@ impl Client {
         );
     }
 
-    /// Adds my reaction, or removes it when I already reacted. Op key
-    /// `react:<id>`.
-    pub fn toggle_reaction(&self, id: Uuid, emoji: &str) {
-        let mine = self.with_state(|s| {
-            let me = s.me().map(|u| u.id)?;
-            s.find_message(id).map(|m| m.reacted(emoji, me))
-        });
-        self.set_reaction(id, emoji, !mine.unwrap_or(false));
-    }
-
+    /// Adds my reaction or takes it back. Op key `react:<id>`.
     pub fn set_reaction(&self, id: Uuid, emoji: &str, on: bool) {
         let http = self.http().clone();
         let emoji = emoji.to_owned();
@@ -553,7 +544,7 @@ impl Client {
             };
             let create = async {
                 let sent = http.create_message(channel, &body).await?;
-                this.write_in(epoch, |s| s.apply_message(sent.message));
+                this.write_in(epoch, |s| s.apply_sent(sent.message));
                 Ok(())
             };
             this.op_in(epoch, op, create).await;
@@ -637,7 +628,7 @@ impl Client {
         match &sent {
             Ok(sent) => {
                 let request = self.write_in(epoch, |s| {
-                    s.apply_message(sent.message.clone());
+                    s.apply_sent(sent.message.clone());
                     s.count_request_send(channel)
                 });
                 self.say_dropped(&sent.dropped_mentions);
@@ -718,6 +709,4 @@ impl Client {
             |_, ()| {},
         );
     }
-
-    // ---------------------------------------------------------------- read
 }

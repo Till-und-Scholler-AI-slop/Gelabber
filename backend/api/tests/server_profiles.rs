@@ -10,8 +10,8 @@ use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-use crate::common::{self, Client, Response, pictures};
-use crate::server_audit::{join, server_with};
+use crate::common::{self, Client, Response, join, member_row as row, person as user, pictures};
+use crate::server_audit::server_with;
 use gelabber_api::AppState;
 use gelabber_api::attachments::cleanup;
 use gelabber_api::image_size::fixtures;
@@ -21,16 +21,6 @@ fn state(pool: PgPool) -> AppState {
     let mut state = common::state(pool);
     state.workers.storage_cleanup = None;
     state
-}
-
-/// Everyone shares `state`, and with it the object store in memory.
-async fn user(state: &AppState, name: &str) -> Client {
-    let mut client = Client::from_state(state.clone());
-    client.bootstrap().await;
-    let email = format!("{}@example.com", name.to_lowercase());
-    let res = client.register(&email, "test-pass-123", name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
 }
 
 fn own(server: &str, field: &str) -> String {
@@ -74,26 +64,12 @@ async fn card(viewer: &mut Client, target: &str, server: &str) -> Value {
     res.body
 }
 
-/// The member list's row of `user` as `viewer` reads it.
-async fn row(viewer: &mut Client, server: &str, user: &str) -> Value {
-    let res = viewer
-        .send(Method::GET, &format!("/api/servers/{server}"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    let members = res.body["members"].as_array().unwrap();
-    members
-        .iter()
-        .find(|member| member["user_id"] == user)
-        .cloned()
-        .unwrap()
-}
-
 async fn stored(state: &AppState, url: &str) -> bool {
     let key = url.strip_prefix("/api/").unwrap();
     state.store.head(key).await.is_ok()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_member_shows_their_own_values_in_one_server_only(pool: PgPool) {
     let state = state(pool);
     let mut ada = user(&state, "Ada").await;
@@ -164,7 +140,7 @@ async fn a_member_shows_their_own_values_in_one_server_only(pool: PgPool) {
     assert_eq!(there["server_profile"], nothing);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_fields_follow_the_account_rules(pool: PgPool) {
     let state = state(pool);
     let mut ada = user(&state, "Ada").await;
@@ -221,7 +197,7 @@ async fn the_fields_follow_the_account_rules(pool: PgPool) {
     assert_eq!(body["avatar_url"], Value::Null);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn only_a_member_out_of_a_timeout_changes_them(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = user(&state, "Ada").await;
@@ -272,7 +248,7 @@ async fn only_a_member_out_of_a_timeout_changes_them(pool: PgPool) {
     assert_eq!(after, used, "a refused upload costs no quota");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_replaced_or_removed_picture_is_deleted(pool: PgPool) {
     let state = state(pool);
     let mut ada = user(&state, "Ada").await;
@@ -362,7 +338,7 @@ impl World {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn leaving_deletes_the_server_profile(pool: PgPool) {
     let mut w = world(pool).await;
     let path = format!("/api/servers/{}/leave", w.server);
@@ -380,7 +356,7 @@ async fn leaving_deletes_the_server_profile(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_kick_deletes_the_server_profile(pool: PgPool) {
     let mut w = world(pool).await;
     let bob = w.bob.user_id().to_owned();
@@ -388,7 +364,7 @@ async fn a_kick_deletes_the_server_profile(pool: PgPool) {
     w.assert_gone().await;
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_ban_deletes_the_server_profile(pool: PgPool) {
     let mut w = world(pool).await;
     let bob = w.bob.user_id().to_owned();
@@ -396,7 +372,7 @@ async fn a_ban_deletes_the_server_profile(pool: PgPool) {
     w.assert_gone().await;
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_prune_deletes_the_server_profile(pool: PgPool) {
     let mut w = world(pool.clone()).await;
     sqlx::query(
@@ -412,7 +388,7 @@ async fn a_prune_deletes_the_server_profile(pool: PgPool) {
     w.assert_gone().await;
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn deleting_the_server_deletes_its_server_profiles(pool: PgPool) {
     let mut w = world(pool).await;
     let path = format!("/api/servers/{}", w.server);
@@ -421,7 +397,7 @@ async fn deleting_the_server_deletes_its_server_profiles(pool: PgPool) {
     w.assert_gone().await;
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn deleting_the_account_deletes_its_server_profiles(pool: PgPool) {
     let w = world(pool.clone()).await;
     sqlx::query(
@@ -443,7 +419,7 @@ async fn deleting_the_account_deletes_its_server_profiles(pool: PgPool) {
 
 /// GEL-102, GEL-316: whoever does not read the account's card whole does not
 /// read the server's either, and only members load its banner.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn banner_and_texts_hide_as_the_accounts_do(pool: PgPool) {
     let mut w = world(pool).await;
     let mut cara = user(&w.state, "Cara").await;

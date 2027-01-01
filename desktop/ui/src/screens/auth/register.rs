@@ -2,7 +2,7 @@
 
 use egui::Ui;
 use gelabber_client::{ApiError, OidcPurpose, OidcStart, RegisterBody, Restore, SignIn};
-use gelabber_i18n::auth;
+use gelabber_i18n::{auth, common};
 use serde_json::{Value, json};
 
 use super::consent::Consent;
@@ -24,10 +24,22 @@ use crate::rules::{
 use crate::task::{Pending, poll};
 use crate::theme::space;
 use crate::widgets::field::field_id;
-use crate::widgets::{InlineStatus, StatusTone, TextField};
+use crate::widgets::{Button, InlineStatus, StatusTone, TextField, motion};
+
+/// What the form asks for, a small window's worth at a time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Step {
+    /// How to sign in: the address, the password and, where one is
+    /// needed, the invitation code.
+    #[default]
+    Account,
+    /// What others see, and what an account agrees to.
+    Name,
+}
 
 #[derive(Default)]
 pub struct State {
+    step: Step,
     pub name: String,
     pub username: Username,
     pub email: String,
@@ -60,12 +72,14 @@ pub struct State {
     restore: Option<(oidc::Restart, restore::Refused)>,
 }
 
+/// The fields of the first step, then those of the second.
+const ACCOUNT_FIELDS: [&str; 3] = ["email", "password", "invitation"];
 const ORDER: [&str; 6] = [
-    "name",
-    "username",
     "email",
     "password",
     "invitation",
+    "name",
+    "username",
     "age_confirmed",
 ];
 
@@ -129,6 +143,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                     }
                 }
                 s.errors.from_failure(&failure, &ORDER);
+                // Back to the step whose field was refused.
+                if ACCOUNT_FIELDS.iter().any(|f| s.errors.field(f).is_some()) {
+                    s.step = Step::Account;
+                }
             }
         }
     }
@@ -156,15 +174,17 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         return;
     }
     let invited = is_invite_redirect(redirect.as_deref());
-    let pending = s.request.is_some();
-
-    layout::frame(ui, app, "register", |ui, app| {
+    if s.step == Step::Name {
+        name_step(ui, app, s, ask_code, redirect.as_deref());
+        return;
+    }
+    frame(ui, app, Step::Account, |ui, app| {
         if invited {
             invite_banner(ui);
         }
         // A refused provider sign-in says why at the form, as on /login.
         if invitation_only {
-            banner(ui, auth::register_invitation_only(), false);
+            banner(ui, auth::register_invitation_only());
         }
         layout::heading(ui, auth::register_title());
         if layout::lead_with_link(ui, auth::register_have_account(), auth::register_sign_in()) {
@@ -189,22 +209,9 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         ) {
             ui.add_space(space::S6);
         }
-        let name = TextField::new("name", &mut s.name)
-            .label(auth::field_label_name())
-            .autofocus(true)
-            .char_limit(64)
-            .error(s.errors.field("name"))
-            .hint(Some(auth::register_name_hint()))
-            .show(ui);
-        if name.response.changed() {
-            s.errors.clear_field("name");
-            s.username.follow(&s.name, &mut s.errors);
-        }
-        ui.add_space(space::S5);
-        let username = s.username.show(ui, &mut s.errors);
-        ui.add_space(space::S5);
         let email = TextField::new("email", &mut s.email)
             .label(auth::field_label_email())
+            .autofocus(true)
             .error(s.errors.field("email"))
             .show(ui);
         if email.response.changed() {
@@ -222,7 +229,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             s.errors.clear_field("password");
         }
         ui.add_space(space::S5);
-        let mut invitation_submitted = false;
+        let mut submitted = email.submitted || password.submitted;
         if ask_code {
             let invitation = TextField::new("invitation", &mut s.invitation)
                 .label(auth::field_label_invitation())
@@ -232,13 +239,85 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             if invitation.response.changed() {
                 s.errors.clear_field("invitation");
             }
-            invitation_submitted = invitation.submitted;
+            submitted |= invitation.submitted;
             ui.add_space(space::S5);
         }
-        s.consent.show(ui, app, &mut s.errors);
         if !oidc_error_line(ui, app, &s.errors) {
             form_error(ui, &s.errors);
         }
+        let cooldown = s.errors.cooldown();
+        submitted |= submit_after(ui, common::next(), common::next(), false, cooldown);
+        if submitted && cooldown == 0 {
+            let invitation = ask_code
+                .then(|| validate_invitation(&s.invitation, mode, redirect.as_deref()))
+                .flatten();
+            let fields = invalid(&[
+                ("email", validate_email(&s.email)),
+                ("password", validate_password(&s.password)),
+                ("invitation", invitation),
+            ]);
+            if fields.is_empty() {
+                s.errors = FormErrors::default();
+                s.provider.cancel();
+                s.step = Step::Name;
+                ui.ctx().request_repaint();
+            } else {
+                s.errors.set_fields(fields);
+            }
+        }
+        focus_invalid(ui, &mut s.errors);
+    });
+}
+
+/// The page of a step; from one to the other the contents cross over.
+fn frame(ui: &mut Ui, app: &mut AppCtx, step: Step, content: impl FnOnce(&mut Ui, &mut AppCtx)) {
+    let (id, at) = match step {
+        Step::Account => ("register", 0),
+        Step::Name => ("register-name", 1),
+    };
+    layout::frame(ui, app, id, |ui, app| {
+        motion::steps(ui, "register", Some(at), |ui| content(ui, app));
+    });
+}
+
+/// The fields that fail their check, with what each says.
+fn invalid(checks: &[(&'static str, Option<&'static str>)]) -> Vec<(&'static str, String)> {
+    checks
+        .iter()
+        .filter_map(|(field, code)| code.map(|code| (*field, account_message(field, code))))
+        .collect()
+}
+
+/// [`field_message`] of an account's form, where "name" is the person's.
+pub(super) fn account_message(field: &str, code: &str) -> String {
+    match (field, code) {
+        ("name", "required") => auth::field_error_name_required().to_owned(),
+        _ => field_message(field, code),
+    }
+}
+
+/// The second step: the name with a username suggested from it, and what
+/// an account agrees to. It creates the account.
+fn name_step(ui: &mut Ui, app: &mut AppCtx, s: &mut State, ask_code: bool, redirect: Option<&str>) {
+    let pending = s.request.is_some();
+    frame(ui, app, Step::Name, |ui, app| {
+        layout::heading(ui, auth::register_name_title());
+        ui.add_space(space::S6);
+        let name = TextField::new("name", &mut s.name)
+            .label(auth::field_label_name())
+            .autofocus(true)
+            .char_limit(64)
+            .error(s.errors.field("name"))
+            .show(ui);
+        if name.response.changed() {
+            s.errors.clear_field("name");
+            s.username.follow(&s.name, &mut s.errors);
+        }
+        ui.add_space(space::S5);
+        let username = s.username.show(ui, &mut s.errors);
+        ui.add_space(space::S5);
+        s.consent.show(ui, app, &mut s.errors);
+        form_error(ui, &s.errors);
         let cooldown = s.errors.cooldown();
         let clicked = submit_after(
             ui,
@@ -247,64 +326,56 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             pending,
             cooldown,
         );
-        if (clicked
-            || name.submitted
-            || username.submitted
-            || email.submitted
-            || password.submitted
-            || invitation_submitted)
-            && !pending
-            && cooldown == 0
-        {
-            let checks = [
+        if (clicked || name.submitted || username.submitted) && !pending && cooldown == 0 {
+            let fields = invalid(&[
                 ("name", validate_name(&s.name)),
                 ("username", crate::username::validate(&s.username.text)),
-                ("email", validate_email(&s.email)),
-                ("password", validate_password(&s.password)),
-                (
-                    "invitation",
-                    ask_code
-                        .then(|| validate_invitation(&s.invitation, mode, redirect.as_deref()))
-                        .flatten(),
-                ),
                 ("age_confirmed", s.consent.check()),
-            ];
-            let fields: Vec<(&str, String)> = checks
-                .iter()
-                .filter_map(|(f, code)| code.map(|c| (*f, field_message(f, c))))
-                .collect();
+            ]);
             if fields.is_empty() {
                 s.errors = FormErrors::default();
-                s.provider.cancel();
-                let http = app.client.http().clone();
-                // `admissionCodes`: the typed invitation (when its field
-                // shows) and the server invite of an `/invite/{code}` target.
-                let body = RegisterBody {
-                    invitation: Some(s.invitation.trim().to_owned())
-                        .filter(|c| ask_code && !c.is_empty()),
-                    server_invite: invite_code_of(redirect.as_deref()).map(str::to_owned),
-                    consent: s.consent.body(app),
-                    ..RegisterBody::new(
-                        &s.email,
-                        &s.password,
-                        &s.name,
-                        &crate::username::normalise(&s.username.text),
-                    )
-                };
-                s.request = Some(Pending::spawn(app.client, async move {
-                    let response = http.register_with(&body).await?;
-                    if response.user.is_some() {
-                        // Signed in: the new session has a new CSRF token.
-                        return http.session().await;
-                    }
-                    Ok(json!({ "user": null, "verification_sent": response.verification_sent }))
-                }));
+                create(app, s, ask_code, redirect);
             } else {
                 s.errors.set_fields(fields);
             }
         }
         focus_invalid(ui, &mut s.errors);
+        ui.add_space(space::S2);
+        if ui
+            .add(Button::new(common::back()).ghost().fill().disabled(pending))
+            .clicked()
+        {
+            s.errors = FormErrors::default();
+            s.step = Step::Account;
+            ui.ctx().request_repaint();
+        }
     });
+}
+
+/// Sends the registration.
+fn create(app: &AppCtx, s: &mut State, ask_code: bool, redirect: Option<&str>) {
+    let http = app.client.http().clone();
+    // `admissionCodes`: the typed invitation (when its field shows) and the
+    // server invite of an `/invite/{code}` target.
+    let body = RegisterBody {
+        invitation: Some(s.invitation.trim().to_owned()).filter(|c| ask_code && !c.is_empty()),
+        server_invite: invite_code_of(redirect).map(str::to_owned),
+        consent: s.consent.body(app),
+        ..RegisterBody::new(
+            &s.email,
+            &s.password,
+            &s.name,
+            &crate::username::normalise(&s.username.text),
+        )
+    };
+    s.request = Some(Pending::spawn(app.client, async move {
+        let response = http.register_with(&body).await?;
+        if response.user.is_some() {
+            // Signed in: the new session has a new CSRF token.
+            return http.session().await;
+        }
+        Ok(json!({ "user": null }))
+    }));
 }
 
 /// `MailSent`: what happens next, a resend, the check whether the address
@@ -360,9 +431,6 @@ fn mail_sent(ui: &mut Ui, app: &mut AppCtx, s: &mut State, redirect: Option<&str
     layout::frame(ui, app, "register-mail", |ui, app| {
         layout::focused_heading(ui, auth::page_check_inbox());
         result_with_strong(ui, auth::register_mail_sent(), &email);
-        if is_invite_redirect(redirect) {
-            result_lines(ui, &[(auth::register_then_invite(), false)]);
-        }
         result_lines(ui, &[(auth::page_no_mail(), true)]);
         ui.add_space(space::S6);
         let label = if seconds > 0 {
@@ -371,7 +439,7 @@ fn mail_sent(ui: &mut Ui, app: &mut AppCtx, s: &mut State, redirect: Option<&str
             auth::page_resend_link().to_owned()
         };
         let resend = ui.add(
-            crate::widgets::Button::new(&label)
+            Button::new(&label)
                 .large()
                 .fill()
                 .disabled(seconds > 0)
@@ -379,7 +447,7 @@ fn mail_sent(ui: &mut Ui, app: &mut AppCtx, s: &mut State, redirect: Option<&str
         );
         ui.add_space(space::S2);
         let confirmed = ui.add(
-            crate::widgets::Button::new(auth::register_confirmed())
+            Button::new(auth::register_confirmed())
                 .large()
                 .fill()
                 .pending((asked == Some(Ask::Confirmed)).then_some(auth::login_submitting())),
@@ -420,6 +488,7 @@ fn mail_sent(ui: &mut Ui, app: &mut AppCtx, s: &mut State, redirect: Option<&str
         ui.add_space(space::S2);
         if wide_button(ui, auth::page_other_address(), true) {
             s.mailed_to = None;
+            s.step = Step::Account;
             s.inbox = None;
             s.checked_at = None;
             s.status = None;

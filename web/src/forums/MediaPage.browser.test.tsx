@@ -147,7 +147,7 @@ it("shows an 18+ channel's notice before the grid", async () => {
   await expect
     .element(
       page.getByRole("heading", {
-        name: "Diese Inhalte sind nur für Erwachsene",
+        name: "Nur für Erwachsene",
       }),
     )
     .toBeVisible();
@@ -224,7 +224,9 @@ it("publishes a file without title and text, and nothing without a file", async 
   const dialog = page.getByRole("dialog", { name: "Neuer Beitrag" });
   const publish = dialog.getByRole("button", { name: "Veröffentlichen" });
   await dialog.getByLabelText("Text (optional)").fill("Nur Text");
-  await publish.click();
+  await expect.element(publish).toHaveAttribute("aria-disabled", "true");
+  await dialog.getByLabelText("Titel (optional)").click();
+  await userEvent.keyboard("{Enter}");
   await expect
     .element(dialog.getByText("Hänge mindestens eine Datei an."))
     .toBeVisible();
@@ -232,7 +234,7 @@ it("publishes a file without title and text, and nothing without a file", async 
 
   await dialog.getByLabelText("Text (optional)").fill("");
   await userEvent.upload(
-    dialog.getByLabelText("Datei anhängen"),
+    dialog.element().querySelector("input[type=file]")!,
     new File(["Karten"], "karten.txt", { type: "text/plain" }),
   );
   world.instead = ({ path }) =>
@@ -254,7 +256,7 @@ it("lets the author take the title away again", async () => {
     }),
   ];
   await world.open("Tippfehler");
-  await page.getByRole("button", { name: "Aktionen für den Beitrag" }).click();
+  await page.getByRole("heading").getByRole("button").click();
   await page.getByRole("menuitem", { name: "Titel ändern" }).click();
   const dialog = page.getByRole("dialog", { name: "Titel ändern" });
   await dialog.getByLabelText("Titel (optional)").fill("");

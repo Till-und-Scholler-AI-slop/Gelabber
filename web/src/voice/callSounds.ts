@@ -2,20 +2,22 @@ import {
   ALL_CALL_SOUND_GROUPS,
   CALL_SOUND_GROUP,
   type CallSound,
+  type CallSoundGroup,
 } from "./callSoundGroups.ts";
 import { renderCue, type CueName } from "./callSoundSynth.ts";
-import { useMediaSettings, type MediaSettings } from "./settings.ts";
+import {
+  useMediaSettings,
+  type MediaSettings,
+  type PushKind,
+} from "./settings.ts";
 import { useToasts } from "../components/toasts.ts";
 import { SOUND_NOTICE_MS, soundUnlockOffer } from "./soundUnlock.ts";
 import { notificationOfferShown } from "../pwa/notificationOffer.ts";
 
-/** A call cue, or a message notification's on a desktop (issue #247). */
-type Cue = CueName;
-
 /** Arriving, leaving and what the others do are the call's events, also
  * your own arrival: a deafened call hears none of them. Your own controls
  * (microphone, deafen, camera, Live) stay audible. */
-const REMOTE_CUES: ReadonlySet<Cue> = new Set<Cue>([
+const REMOTE_CUES: ReadonlySet<CueName> = new Set<CueName>([
   "joinSelf",
   "joinOther",
   "leaveSelf",
@@ -28,14 +30,14 @@ const REMOTE_CUES: ReadonlySet<Cue> = new Set<Cue>([
 
 /** The tones sit below 3.5 kHz and come out of 24 kHz unchanged, at half the
  * work. The camera's shutter is filtered noise and keeps its top at 48 kHz. */
-function rateOf(kind: Cue): number {
+function rateOf(kind: CueName): number {
   return kind === "cameraOn" || kind === "cameraOff" ? 48000 : 24000;
 }
 
 /** 16-bit mono PCM WAV. A WAV keeps playback on the selected speaker,
  * including browsers without AudioContext.setSinkId. No microphone/media
  * graph. "silent" is 120 ms of nothing, to unlock playback. */
-export function callSoundWave(kind: Cue | "silent"): Uint8Array {
+export function callSoundWave(kind: CueName | "silent"): Uint8Array {
   const rate = kind === "silent" ? 24000 : rateOf(kind);
   const samples =
     kind === "silent" ? new Float32Array(2880) : renderCue(kind, rate);
@@ -77,7 +79,7 @@ export function callSoundSource(bytes: Uint8Array): string {
 
 // Rendered on first use (a few milliseconds each), then kept.
 const sources = new Map<string, string>();
-function source(kind: Cue | "silent"): string {
+function source(kind: CueName | "silent"): string {
   let value = sources.get(kind);
   if (!value) {
     value = callSoundSource(callSoundWave(kind));
@@ -90,7 +92,7 @@ function audible(settings: MediaSettings): boolean {
   return settings.callSoundVolume > 0 && settings.outputVolume > 0;
 }
 
-function wanted(settings: MediaSettings, kind: Cue): boolean {
+function wanted(settings: MediaSettings, kind: CueName): boolean {
   return (
     audible(settings) &&
     settings.callSounds &&
@@ -166,17 +168,20 @@ export class CallSoundPlayer {
 
   /** `remote`: an event of the call, not your own control; by default
    * as REMOTE_CUES says. A cue that does not play leaves the current one. */
-  play(kind: Cue, { remote = REMOTE_CUES.has(kind) } = {}): void {
+  play(kind: CueName, { remote = REMOTE_CUES.has(kind) } = {}): void {
     if (!this.deafened || !remote)
       this.sound(kind, (settings) => wanted(settings, kind));
   }
 
   /** The settings' play button: whatever the switches and deafen say. */
-  preview(kind: Cue): void {
+  preview(kind: CueName): void {
     this.sound(kind, audible);
   }
 
-  private sound(kind: Cue, may: (settings: MediaSettings) => boolean): void {
+  private sound(
+    kind: CueName,
+    may: (settings: MediaSettings) => boolean,
+  ): void {
     if (!may(this.settings())) return;
     this.stop();
     const settings = this.settings();
@@ -231,7 +236,25 @@ export const playCallSound = (
   kind: CallSound,
   options?: { remote?: boolean },
 ): void => player.play(kind, options);
-export const previewCallSound = (kind: CallSound): void => player.preview(kind);
+
+/** From the start of one sound to the next one's, as on the desktop
+ * (desktop/ui/src/screens/settings/sounds.rs). */
+const APART_MS = 700;
+let previewing: ReturnType<typeof setTimeout> | undefined;
+
+/** Plays a group's sounds one after the other. */
+export function previewCallSoundGroup(group: CallSoundGroup): void {
+  clearTimeout(previewing);
+  const [first, ...rest] = (
+    Object.keys(CALL_SOUND_GROUP) as CallSound[]
+  ).filter((kind) => CALL_SOUND_GROUP[kind] === group);
+  const next = (kind: CallSound | undefined) => {
+    if (!kind) return;
+    player.preview(kind);
+    previewing = setTimeout(() => next(rest.shift()), APART_MS);
+  };
+  next(first);
+}
 
 // Its own element and switch: a message cue neither cuts off a call cue nor
 // plays when only call sounds are on, and no group of theirs holds it back.
@@ -241,7 +264,7 @@ const messagePlayer: CallSoundPlayer = new CallSoundPlayer(
     const settings = useMediaSettings.getState();
     return {
       ...settings,
-      callSounds: settings.messageSound,
+      callSounds: settings.soundKinds.length > 0,
       callSoundGroups: ALL_CALL_SOUND_GROUPS,
     };
   },
@@ -260,17 +283,25 @@ const offerSoundUnlock = soundUnlockOffer({
 });
 useMediaSettings.subscribe((next, prev) => {
   if (
-    next.messageSound !== prev.messageSound ||
+    next.soundKinds !== prev.soundKinds ||
     next.callSoundVolume !== prev.callSoundVolume ||
     next.outputVolume !== prev.outputVolume ||
     next.audioOutputId !== prev.audioOutputId
   )
     messagePlayer.stop();
 });
-export const playMessageSound = (): void => messagePlayer.play("message");
+export const previewMessageSound = (): void => messagePlayer.preview("message");
+/** The cue of something of this kind; a reminder has none. */
+export function playMessageSound(kind: PushKind | null): void {
+  if (kind === null || useMediaSettings.getState().soundKinds.includes(kind))
+    messagePlayer.play("message");
+}
 /** Someone went live elsewhere (liveNotices.ts): the Live cue, under the
  * message cue's switch. */
-export const playLiveSound = (): void => messagePlayer.play("liveStart");
+export function playLiveSound(): void {
+  if (useMediaSettings.getState().soundKinds.includes("voice"))
+    messagePlayer.play("liveStart");
+}
 export const unlockCallSounds = (): void => player.unlock();
 export const stopCallSounds = (): void => player.stop();
 export const setCallSoundsDeafened = (value: boolean): void =>

@@ -1,7 +1,6 @@
 //! Video tiles on the GPU: an I420 [`Frame`] of the call is uploaded as
-//! three R8 planes and turned into RGB by the shader of the Tauri app's
-//! viewer (viewer.rs: BT.601/709 limited range, clockwise
-//! quarter turns), drawn by an egui_wgpu paint callback inside the egui
+//! three R8 planes and turned into RGB by a shader (BT.601
+//! limited range, clockwise quarter turns), drawn by an egui_wgpu paint callback inside the egui
 //! pass. A camera covers its tile, a Live is contained in it; the tile's
 //! rounded corners are cut in the shader.
 
@@ -29,7 +28,7 @@ const SHADER: &str = r#"// i18n-ok: WGSL, not interface text.
 @group(0) @binding(1) var plane_u: texture_2d<f32>;
 @group(0) @binding(2) var plane_v: texture_2d<f32>;
 @group(0) @binding(3) var bilinear: sampler;
-// a: BT.709 (1) or BT.601 (0), clockwise quarter turns, mirror, sRGB target.
+// a: opacity, clockwise quarter turns, mirror, sRGB target.
 // b: the part of the shown picture that fills the drawn rect (offset, scale).
 // c: the tile in target pixels (min, size); d: corner radius, _, drawn size;
 // e: the drawn rect's min in target pixels. Target pixels, because egui
@@ -59,7 +58,7 @@ fn fs(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let r = params.d.x;
     let q = abs(px - half) - (half - vec2<f32>(r));
     let dist = length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - r;
-    let alpha = clamp(0.5 - dist, 0.0, 1.0);
+    let alpha = clamp(0.5 - dist, 0.0, 1.0) * params.a.x;
     // The point of the shown picture, then of the frame once it is turned.
     var shown = params.b.xy + uv_rect * params.b.zw;
     if (params.a.z > 0.5) {
@@ -76,12 +75,7 @@ fn fs(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let y = (textureSample(plane_y, bilinear, uv).r - 16.0 / 255.0) * (255.0 / 219.0);
     let u = (textureSample(plane_u, bilinear, uv).r - 128.0 / 255.0) * (255.0 / 224.0);
     let v = (textureSample(plane_v, bilinear, uv).r - 128.0 / 255.0) * (255.0 / 224.0);
-    var rgb: vec3<f32>;
-    if (params.a.x > 0.5) {
-        rgb = vec3<f32>(y + 1.5748 * v, y - 0.1873 * u - 0.4681 * v, y + 1.8556 * u);
-    } else {
-        rgb = vec3<f32>(y + 1.402 * v, y - 0.3441 * u - 0.7141 * v, y + 1.772 * u);
-    }
+    var rgb = vec3<f32>(y + 1.402 * v, y - 0.3441 * u - 0.7141 * v, y + 1.772 * u);
     rgb = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0));
     if (params.a.w > 0.5) {
         rgb = srgb_to_linear(rgb);
@@ -345,7 +339,7 @@ impl Planes {
 /// The shader's parameters for one draw.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Params {
-    bt709: bool,
+    opacity: f32,
     turns: u32,
     mirror: bool,
     /// The part of the shown picture in the drawn rect: offset and scale.
@@ -362,7 +356,7 @@ const PARAMS_SIZE: usize = 80;
 impl Params {
     fn bytes(&self, srgb: bool) -> [u8; PARAMS_SIZE] {
         let values = [
-            f32::from(u8::from(self.bt709)),
+            self.opacity,
             self.turns as f32,
             f32::from(u8::from(self.mirror)),
             f32::from(u8::from(srgb)),
@@ -499,7 +493,8 @@ pub fn placement(tile: Rect, shown: (f32, f32), fit: Fit) -> (Rect, [f32; 4]) {
 }
 
 /// Paints `frame` into `tile` (clipped to the ui's clip rect), with the
-/// tile's corner `radius`. `id` names the tile's GPU copy.
+/// tile's corner `radius`, as faint as the ui is. `id` names the tile's GPU
+/// copy: one that stays keeps the copy, wherever the tile goes.
 pub fn paint(
     ui: &Ui,
     id: egui::Id,
@@ -512,7 +507,7 @@ pub fn paint(
     let ppp = ui.ctx().pixels_per_point();
     let (rect, crop) = placement(tile, shown_size(&frame), fit);
     let params = Params {
-        bt709: false,
+        opacity: ui.painter().opacity(),
         turns: (frame.rotation / 90) & 3,
         mirror,
         crop,

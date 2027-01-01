@@ -23,22 +23,13 @@ vi.mock("../auth/mail.ts", async (original) => ({
 
 import { ApiError } from "../api/client.ts";
 import { SECURITY_PATH } from "../auth/signInMethods.ts";
-import type { User } from "../auth/types.ts";
 import { clearToasts, useToasts } from "../components/toasts.ts";
 import { Toasts } from "../components/Toasts.tsx";
 import { setLocale } from "../i18n/locale.ts";
 import { ResetPasswordPage } from "./ResetPasswordPage.tsx";
+import { fakeUser } from "../auth/user.testing.ts";
 
-const lena: User = {
-  id: "u1",
-  email: "lena@example.com",
-  name: "Lena",
-  username: "lena",
-  username_chosen: true,
-  avatar_url: null,
-  created_at: "2026-01-01T00:00:00Z",
-  locale: "de",
-};
+const lena = fakeUser("u1", "Lena", { created_at: "2026-01-01T00:00:00Z" });
 
 /** The reset page from a mailed link, the start page it goes on to and
  * Sicherheit, with the window's toasts. */
@@ -96,7 +87,7 @@ async function showResetPage() {
     </QueryClientProvider>,
   );
   await expect
-    .element(page.getByText(/Eine Anmeldung über einen Anbieter wie Google/))
+    .element(page.getByRole("heading", { name: "Neues Passwort" }))
     .toBeVisible();
 }
 
@@ -111,11 +102,11 @@ describe("a password reset (GEL-243)", () => {
     await resetWith(1);
 
     await expect
-      .element(
-        page.getByText(/Die Anmeldung über einen Anbieter wurde entfernt/),
-      )
+      .element(page.getByText(/Verbinde deinen Anbieter unter Anmeldung/))
       .toBeVisible();
-    await page.getByRole("button", { name: "Sicherheit öffnen" }).click();
+    await page
+      .getByRole("button", { name: "Anmeldung & Sicherheit öffnen" })
+      .click();
 
     await expect
       .element(page.getByRole("heading", { name: "Sicherheit" }))
@@ -126,9 +117,7 @@ describe("a password reset (GEL-243)", () => {
     await resetWith(1, { mfa_required: true, ticket: "ab".repeat(32) });
 
     await expect
-      .element(
-        page.getByText(/Die Anmeldung über einen Anbieter wurde entfernt/),
-      )
+      .element(page.getByText(/Verbinde deinen Anbieter unter Anmeldung/))
       .toBeVisible();
     expect(useToasts.getState().toasts[0]?.action).toBeUndefined();
   });

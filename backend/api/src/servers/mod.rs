@@ -12,12 +12,14 @@
 pub mod access;
 pub mod afk;
 pub mod audit;
+pub mod ban_deletion;
 pub mod bots;
 pub mod channel;
 pub mod content_warning;
 pub mod emoji;
 pub mod events;
 pub mod export;
+pub mod first_members;
 pub mod flags;
 pub mod image;
 pub mod invite;
@@ -43,7 +45,7 @@ pub mod welcome;
 pub mod whiteboard;
 
 use axum::Router;
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
@@ -91,6 +93,7 @@ pub fn router() -> Router<AppState> {
         .merge(content_warning::router())
         .merge(emoji::router())
         .merge(events::router())
+        .merge(first_members::router())
         .merge(flags::router())
         .merge(image::router())
         .merge(invite::router())
@@ -242,10 +245,11 @@ pub struct ServerView {
     /// [`rail`]). The list is in the caller's order (GEL-189), a folder's
     /// servers one after another.
     pub rail_folder: Option<rail::RailFolder>,
-    /// The server has a whiteboard (GEL-284): every one does since v0.32.
+    /// Always true: every server has a whiteboard (GEL-284), but a v0.33 web
+    /// client refuses a server without this. remove in v0.35.
     pub whiteboard: bool,
-    /// The server's text channels take webhooks (GEL-337): every server's do
-    /// since v0.32.
+    /// Always true: every server has webhooks (GEL-337), but a v0.33 web
+    /// client refuses a server without this. remove in v0.35.
     pub webhooks: bool,
 }
 
@@ -347,8 +351,13 @@ pub struct ServerDetail {
     /// Those of `channels` whose content warning the caller still has to
     /// confirm (GEL-264).
     pub channel_notices: Vec<Uuid>,
-    /// Always true: a v0.32 client offers to create a forum only where a
-    /// server says this. remove in v0.34.
+    /// `members` holds only the people of the channel asked for
+    /// ([`first_members`]): the client reads the detail again without
+    /// `people_of` for all of them.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub members_left_out: bool,
+    /// Always true: every server has forums (GEL-272), but a v0.33 web
+    /// client refuses a server detail without this. remove in v0.35.
     pub forums: bool,
 }
 
@@ -501,23 +510,40 @@ async fn create_server(
         warn!(error = err.code(), server_id = %server.id, "creator's presence not announced");
     }
 
-    let detail = load_detail(&state, Membership::base(server, user.id)).await?;
+    let detail = load_detail(&state, Membership::base(server, user.id), None).await?;
     Ok((StatusCode::CREATED, Json(detail)).into_response())
+}
+
+#[derive(Deserialize)]
+struct DetailParams {
+    /// The channel the client opens the server at, where it can show it
+    /// before a long member list is there ([`first_members`]).
+    people_of: Option<Uuid>,
 }
 
 async fn get_server(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Id(server_id): Id,
+    Query(params): Query<DetailParams>,
 ) -> Result<Json<ServerDetail>, ApiError> {
     let member = membership::load(&state.db, server_id, user.id).await?;
-    Ok(Json(load_detail(&state, member).await?))
+    let only = match params.people_of {
+        Some(channel_id) => first_members::load(&state, &member, channel_id).await?,
+        None => None,
+    };
+    Ok(Json(load_detail(&state, member, only).await?))
 }
 
-async fn load_detail(state: &AppState, member: Membership) -> Result<ServerDetail, ApiError> {
+/// `only`: the members to list, or `None` for all of them.
+async fn load_detail(
+    state: &AppState,
+    member: Membership,
+    only: Option<Vec<Uuid>>,
+) -> Result<ServerDetail, ApiError> {
     let db = &state.db;
     let server_id = member.server.id;
-    let owner_id = member.server.owner_id;
+    let listed = only.as_deref().map_or(Listed::All, Listed::Ids);
     let (
         categories,
         channels,
@@ -531,7 +557,7 @@ async fn load_detail(state: &AppState, member: Membership) -> Result<ServerDetai
     ) = tokio::try_join!(
         channel::list_categories(db, server_id),
         channel::list_channels(db, server_id),
-        list_members(state, server_id, member.user_id),
+        list_members(state, server_id, member.user_id, listed),
         roles::list(db, server_id),
         emoji::list(db, server_id),
         welcome::load(db, server_id),
@@ -541,33 +567,9 @@ async fn load_detail(state: &AppState, member: Membership) -> Result<ServerDetai
     )?;
     let (categories, channels) = visible_to(&member, categories, channels);
     channel_notices.retain(|id| channels.iter().any(|channel| channel.id == *id));
-    let moderates = member.can(Permission::ModerateMembers);
-    let members = members
-        .into_iter()
-        .map(
-            |ListedMember {
-                 row: mut user,
-                 card_whole,
-             }| {
-                let id = user.profile.user_id;
-                if !moderates && id != member.user_id {
-                    user.timeout_until = None;
-                }
-                if !card_whole {
-                    user.profile = user.profile.reduced();
-                }
-                Member {
-                    role: if id == owner_id {
-                        Role::Owner
-                    } else {
-                        Role::Member
-                    },
-                    user,
-                }
-            },
-        )
-        .collect();
+    let members = members_seen_by(&member, members);
     Ok(ServerDetail {
+        members_left_out: only.is_some(),
         forums: true,
         server: member.into(),
         categories,
@@ -580,6 +582,35 @@ async fn load_detail(state: &AppState, member: Membership) -> Result<ServerDetai
         rules,
         channel_notices,
     })
+}
+
+/// The rows as `caller` may read them.
+fn members_seen_by(caller: &Membership, rows: Vec<ListedMember>) -> Vec<Member> {
+    let moderates = caller.can(Permission::ModerateMembers);
+    rows.into_iter()
+        .map(
+            |ListedMember {
+                 row: mut user,
+                 card_whole,
+             }| {
+                let id = user.profile.user_id;
+                if !moderates && id != caller.user_id {
+                    user.timeout_until = None;
+                }
+                if !card_whole {
+                    user.profile = user.profile.reduced();
+                }
+                Member {
+                    role: if id == caller.server.owner_id {
+                        Role::Owner
+                    } else {
+                        Role::Member
+                    },
+                    user,
+                }
+            },
+        )
+        .collect()
 }
 
 /// What of the server's layout the caller sees: the channels [`Membership::sees`]
@@ -644,20 +675,48 @@ struct ListedMember {
     card_whole: bool,
 }
 
+/// Which members [`list_members`] lists.
+#[derive(Clone, Copy)]
+enum Listed<'a> {
+    All,
+    Ids(&'a [Uuid]),
+    /// Those whose name one of the texts starts with.
+    Named(&'a [String]),
+}
+
 async fn list_members(
     state: &AppState,
     server_id: Uuid,
     viewer: Uuid,
+    listed: Listed<'_>,
 ) -> Result<Vec<ListedMember>, ApiError> {
-    Ok(sqlx::query_as::<_, ListedMember>(concat!(
-        member_rows!(", ", crate::card_whole!("$3"), " AS card_whole"),
-        " ORDER BY m.joined_at, m.user_id"
-    ))
-    .bind(server_id)
-    .bind(state.directory)
-    .bind(viewer)
-    .fetch_all(&state.db)
-    .await?)
+    macro_rules! listed {
+        ($which:literal) => {
+            concat!(
+                member_rows!(", ", crate::card_whole!("$3"), " AS card_whole"),
+                $which,
+                " ORDER BY m.joined_at, m.user_id"
+            )
+        };
+    }
+    let sql = match listed {
+        Listed::All => listed!(""),
+        Listed::Ids(_) => listed!(" AND m.user_id = ANY($4)"),
+        Listed::Named(_) => listed!(
+            " AND u.name <> '' \
+              AND EXISTS (SELECT 1 FROM unnest($4::text[]) t (text) WHERE starts_with(t.text, u.name))"
+        ),
+    };
+    let query = sqlx::query_as::<_, ListedMember>(sql)
+        .bind(server_id)
+        .bind(state.directory)
+        .bind(viewer);
+    let query = match listed {
+        Listed::All => query,
+        Listed::Ids(ids) => query.bind(ids),
+        Listed::Named(texts) => query.bind(texts),
+    };
+    Ok(query.fetch_all(&state.db).await?)
 }
 
 /// After the commit of a join (invite, open listing, accepted request):
@@ -855,7 +914,7 @@ async fn update_server(
 
     // Only the base role's flags change access; a rename alone does not.
     let before = match member_permissions {
-        Some(_) => Some(access::snapshot(&mut tx, server_id).await?),
+        Some(_) => Some(access::snapshot(&state, &mut tx, server_id).await?),
         None => None,
     };
     let server = sqlx::query_as::<_, ServerRow>(concat!(
@@ -902,8 +961,7 @@ async fn update_server(
     }
     if let Some(before) = &before {
         membership::require_still_manages(&mut tx, server_id, user.id).await?;
-        let after = access::snapshot(&mut tx, server_id).await?;
-        access::after_change(&state, server_id, before, &after).await?;
+        access::after_change(&state, &mut tx, server_id, before).await?;
     }
     let afk_moved = server.afk_channel_id != member.server.afk_channel_id;
     if afk_moved && let Some(channel) = server.afk_channel_id {
@@ -1115,7 +1173,7 @@ async fn leave_server(
         .execute(&mut *tx)
         .await?;
     stats::count(&mut tx, server_id, Tally::Leave, 1).await?;
-    moderation::after_removal(&state, &mut tx, server_id, user.id, "not_found").await?;
+    moderation::after_removal(&state, &mut tx, server_id, &[user.id], "not_found").await?;
     publish_left(&state, server_id, user.id).await;
     tx.commit().await?;
     state.gateway.announce_recheck(Recheck::User(user.id)).await;
@@ -1201,17 +1259,10 @@ pub(crate) async fn hand_over(
     server_id: Uuid,
     target_id: Uuid,
 ) -> Result<Option<ServerRow>, ApiError> {
-    let is_member: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM server_members WHERE server_id = $1 AND user_id = $2)",
-    )
-    .bind(server_id)
-    .bind(target_id)
-    .fetch_one(&mut *tx)
-    .await?;
     // An account under deletion has left every server already; one that is
     // being deleted right now is waited for. A disabled account cannot sign
     // in to manage the server, so it is refused like a non-member.
-    if !is_member {
+    if !directory::is_member(tx, server_id, target_id).await? {
         return Ok(None);
     }
     match account_usable(tx, target_id).await? {
@@ -1386,7 +1437,7 @@ mod tests {
     /// member and publishes its event. The event of a join that committed
     /// before it, still on its way, waits for that, finds the member gone
     /// and sends nothing: the members never get "l" and then "j".
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::migrations::MIGRATOR")]
     async fn a_late_join_event_never_follows_the_leave(pool: PgPool) {
         let state = state(pool.clone());
         let ada = user(&pool, "ada").await;

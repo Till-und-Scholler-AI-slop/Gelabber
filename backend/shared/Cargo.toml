@@ -4,15 +4,19 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Ticket and ICE-URL contract shared by the API and the SFU"
+description = "What the API and the SFU share: the ticket and ICE-URL contract, start-up settings and logging"
 
 [dependencies]
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.151"
 uuid = { version = "1.26.1", features = ["serde"] }
 rand = "0.10.2"
 hmac = "0.13.0"
 sha1 = "0.11.0"
 base64 = "0.23.1"
-# malloc_trim (#614); already in the lock file through Tokio.
+# malloc_trim (#614), setrlimit (GEL-1034); already in the lock file through Tokio.
 libc = "0.2.189"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
+
+[dev-dependencies]
+serde_json = "1.0.151"

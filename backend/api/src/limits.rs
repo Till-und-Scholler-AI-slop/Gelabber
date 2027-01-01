@@ -132,9 +132,10 @@ pub const FEEDBACK_FORM_PER_HOUR: i64 = 20;
 pub const FEEDBACK_FORM_PER_DAY: i64 = 100;
 
 /// Frames one WebSocket may send per minute, and how many at once (GEL-55).
-/// Every frame costs a session and access check in the gateway pool. The
-/// burst covers a reconnect, which subscribes to every text channel of the
-/// open server and every DM at once.
+/// Most frames cost a session and access check in the gateway pool; those of
+/// a server change that cost none count a sixteenth (`gateway/budget.rs`).
+/// The burst covers a reconnect, which subscribes to every text channel of
+/// the open server and every DM at once.
 pub const WS_FRAMES: FrameRate = FrameRate {
     per_min: 1200,
     burst: 300,
@@ -521,7 +522,7 @@ pub async fn gate(
     mut request: Request,
     next: Next,
 ) -> Result<Response, ApiError> {
-    if is_safe(request.method()) {
+    if crate::csrf::is_safe(request.method()) {
         return Ok(next.run(request).await);
     }
 
@@ -663,6 +664,27 @@ fn bot_buckets(state: &AppState, bot: Uuid, message: bool) -> Result<(), (&'stat
     )
 }
 
+/// The answer to a request past the limit of `bucket`, counted in the metrics.
+pub(crate) fn refused(state: &AppState, bucket: &'static str, retry_after: u64) -> ApiError {
+    state.metrics.rate_limited(bucket);
+    ApiError::RateLimited { retry_after }
+}
+
+/// Counts one hit of the account `user_id` in `bucket`, at most `max` per
+/// `window`.
+pub(crate) fn account_hit(
+    state: &AppState,
+    bucket: &'static str,
+    user_id: Uuid,
+    max: u32,
+    window: Duration,
+) -> Result<(), ApiError> {
+    state
+        .limiter
+        .hit(bucket, &user_id.to_string(), max, window)
+        .map_err(|retry_after| refused(state, bucket, retry_after))
+}
+
 /// Counts one message of `user_id` that [`gate`] did not see as one: a
 /// scheduled one (`messages::scheduled`).
 pub fn message(state: &AppState, user_id: Uuid) -> Result<(), ApiError> {
@@ -673,25 +695,12 @@ pub fn message(state: &AppState, user_id: Uuid) -> Result<(), ApiError> {
         state.limits.msg_per_min,
         MINUTE,
     )
-    .map_err(|(bucket, retry_after)| {
-        state.metrics.rate_limited(bucket);
-        ApiError::RateLimited { retry_after }
-    })
+    .map_err(|(bucket, retry_after)| refused(state, bucket, retry_after))
 }
 
 /// Counts one page of shared files or links, a GET that [`gate`] lets pass.
 pub fn shared_page(state: &AppState, user_id: Uuid) -> Result<(), ApiError> {
-    check(
-        &state.limiter,
-        "shared",
-        &user_id.to_string(),
-        SHARED_PER_MIN,
-        MINUTE,
-    )
-    .map_err(|(bucket, retry_after)| {
-        state.metrics.rate_limited(bucket);
-        ApiError::RateLimited { retry_after }
-    })
+    account_hit(state, "shared", user_id, SHARED_PER_MIN, MINUTE)
 }
 
 /// KEYS[1]: a window's count, which ends ARGV[1] ms after its first hit.
@@ -734,10 +743,7 @@ pub async fn shared_hit(
             state.limiter.hit(bucket, id, max, MINUTE)
         }
     };
-    outcome.map_err(|retry_after| {
-        state.metrics.rate_limited(bucket);
-        ApiError::RateLimited { retry_after }
-    })
+    outcome.map_err(|retry_after| refused(state, bucket, retry_after))
 }
 
 fn is_board_path(path: &str) -> bool {
@@ -801,14 +807,10 @@ pub fn address_hit(
     peer: Option<IpAddr>,
 ) -> Result<(), ApiError> {
     let ip = client_ip(headers, peer);
-    check(&state.limiter, bucket, &ip, per_min, MINUTE).map_err(|(bucket, retry_after)| {
-        state.metrics.rate_limited(bucket);
-        ApiError::RateLimited { retry_after }
-    })
-}
-
-fn is_safe(method: &Method) -> bool {
-    matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS)
+    state
+        .limiter
+        .hit(bucket, &ip, per_min, MINUTE)
+        .map_err(|retry_after| refused(state, bucket, retry_after))
 }
 
 fn check(
@@ -1059,13 +1061,8 @@ fn is_per_account(key: &str) -> bool {
         || key.starts_with("login_all:")
         || key.starts_with("known:")
         || key.starts_with("mfa:")
-        || key.starts_with("mail:")
-        || key.starts_with("mail_reset:")
-        || key.starts_with("mail_invite:")
-        || key.starts_with("mail_feedback:")
-        || key.starts_with("mail_notice:")
-        || key.starts_with("mail_new_sign_in:")
-        || key.starts_with("mail_email_changed:")
+        // Every [`MailBudget::bucket`] starts so, and no other bucket.
+        || key.starts_with("mail")
 }
 
 /// The client address the rate limits are keyed by, with IPv6 grouped per
@@ -1092,6 +1089,14 @@ fn actor_key(user: Option<Uuid>, ip: &str) -> String {
     }
 }
 
+/// `upload_bytes_per_day` as the ledger compares it; 0 is no limit.
+fn daily_upload_cap(state: &AppState) -> i64 {
+    match state.limits.upload_bytes_per_day {
+        0 => i64::MAX,
+        cap => i64::try_from(cap).unwrap_or(i64::MAX),
+    }
+}
+
 /// Lock quota in the SAME transaction as attachment insertion. The insert
 /// trigger records the reservation; this conditional upsert holds the ledger
 /// row lock until that insert/commit and serializes competing seats.
@@ -1101,12 +1106,7 @@ pub async fn reserve_upload_quota(
     uploader_id: Uuid,
     size: i64,
 ) -> Result<chrono::NaiveDate, ApiError> {
-    let cap = state.limits.upload_bytes_per_day;
-    let cap = if cap == 0 {
-        i64::MAX
-    } else {
-        cap.min(i64::MAX as u64) as i64
-    };
+    let cap = daily_upload_cap(state);
     let day: Option<chrono::NaiveDate> = sqlx::query_scalar(
         "INSERT INTO upload_daily_usage (uploader_id, day, reserved) \
          SELECT $1, (now() AT TIME ZONE 'UTC')::date, 0 WHERE $2 <= $3 \
@@ -1141,12 +1141,7 @@ pub async fn consume_upload_quota(
     uploader_id: Uuid,
     size: i64,
 ) -> Result<(), ApiError> {
-    let cap = state.limits.upload_bytes_per_day;
-    let cap = if cap == 0 {
-        i64::MAX
-    } else {
-        cap.min(i64::MAX as u64) as i64
-    };
+    let cap = daily_upload_cap(state);
     let day: Option<chrono::NaiveDate> = sqlx::query_scalar(
         "INSERT INTO upload_daily_usage (uploader_id, day, consumed) \
          SELECT $1, (now() AT TIME ZONE 'UTC')::date, $2 WHERE $2 <= $3 \
@@ -1385,6 +1380,9 @@ mod tests {
     #[test]
     fn feedback_mail_budgets_are_spared_by_eviction() {
         for bucket in [
+            MailBudget::Registration.bucket(),
+            MailBudget::Reset.bucket(),
+            MailBudget::Invitation.bucket(),
             MailBudget::Feedback.bucket(),
             MailBudget::Notice.bucket(),
             MailBudget::NewSignIn.bucket(),
@@ -1400,6 +1398,7 @@ mod tests {
         }
         assert!(limiter.hit("mail_feedback", "victim", 1, HOUR).is_err());
         assert!(limiter.hit("mail_notice", "victim", 1, HOUR).is_err());
+        assert!(!is_per_account("up:mail"));
     }
 
     /// A flood of address keys must neither lift the account's ceiling nor
@@ -1538,14 +1537,6 @@ mod tests {
 
     #[test]
     fn mail_budgets_allow_their_hourly_count() {
-        for budget in [
-            MailBudget::Registration,
-            MailBudget::Reset,
-            MailBudget::Invitation,
-            MailBudget::Feedback,
-        ] {
-            assert_eq!(budget.per_hour(), MAIL_PER_ADDRESS_PER_HOUR, "{budget:?}");
-        }
         assert_eq!(MailBudget::Notice.per_hour(), 30);
         assert_eq!(MailBudget::Feedback.bucket(), "mail_feedback");
         assert_eq!(MailBudget::Notice.bucket(), "mail_notice");

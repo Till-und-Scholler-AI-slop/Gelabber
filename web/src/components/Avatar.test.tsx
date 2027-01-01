@@ -11,48 +11,10 @@ const tint = (html: string) => html.match(/--avatar-tint:([^;"]+)/)?.[1];
 
 const UPLOADED =
   "/api/avatars/0b8d6a8e-3f1c-4f7e-9a51-2a1c3e4d5f60/7c9e6679-7425-40de-944b-e07fc1f90ae7";
-/** An animated upload: its file name is a version-8 UUID (GEL-330). */
-const ANIMATED =
-  "/api/avatars/0b8d6a8e-3f1c-4f7e-9a51-2a1c3e4d5f60/7c9e6679-7425-80de-944b-e07fc1f90ae7";
 const LINK = "https://example.org/ada.png";
 
-describe("avatar", () => {
-  it("loads foreign avatar URLs without a referrer", () => {
-    const html = renderToStaticMarkup(
-      <Avatar id={ADA} name="Ada" url={LINK} animate="always" />,
-    );
-    expect(html).toContain(`src="${LINK}"`);
-    expect(html).toContain('referrerPolicy="no-referrer"');
-  });
-});
-
-// GEL-330: playing on hover, by touch and under reduced motion is in
+// The picture itself, still, animated and linked, is in
 // Avatar.browser.test.tsx.
-describe("animated avatar", () => {
-  it("shows the first frame of an uploaded one, and nothing loads the animation", () => {
-    const html = renderToStaticMarkup(
-      <Avatar id={ADA} name="Ada" url={ANIMATED} />,
-    );
-    expect(html).toContain(`src="${ANIMATED}"`);
-    expect(html).not.toContain("/animated");
-  });
-
-  it("plays where it is always shown", () => {
-    const html = renderToStaticMarkup(
-      <Avatar id={ADA} name="Ada" url={ANIMATED} animate="always" />,
-    );
-    expect(html).toContain(`src="${ANIMATED}/animated"`);
-  });
-
-  it("draws a link's first frame instead of showing the link", () => {
-    const html = renderToStaticMarkup(
-      <Avatar id={ADA} name="Ada" url={LINK} />,
-    );
-    expect(html).toContain("<canvas");
-    expect(html).not.toContain("<img");
-  });
-});
-
 describe("avatar tint", () => {
   it("puts initials on one of the tile tints", () => {
     const html = renderToStaticMarkup(
@@ -101,19 +63,19 @@ describe("decorative avatar", () => {
         <Avatar id={ADA} name="Ada" url={url} decorative />,
       );
       expect(html).toContain('aria-hidden="true"');
-      expect(html).not.toContain("Avatar von Ada");
+      expect(html).not.toContain("Profilbild von Ada");
     }
   });
 
   it("keeps its name when it stands alone", () => {
     expect(
       renderToStaticMarkup(<Avatar id={ADA} name="Ada" url={UPLOADED} />),
-    ).toContain('alt="Avatar von Ada"');
+    ).toContain('alt="Profilbild von Ada"');
     const link = renderToStaticMarkup(
       <Avatar id={ADA} name="Ada" url={LINK} />,
     );
     expect(link).toContain('role="img"');
-    expect(link).toContain('aria-label="Avatar von Ada"');
+    expect(link).toContain('aria-label="Profilbild von Ada"');
     expect(link).not.toContain("aria-hidden");
   });
 });

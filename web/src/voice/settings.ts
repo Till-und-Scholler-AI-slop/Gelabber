@@ -55,7 +55,7 @@ export type AudioProcessingMode =
 export const AUDIO_PROCESSING = {
   enhanced: {
     label: "mode.enhanced",
-    hint: "mode.enhancedHint",
+    hint: null,
   },
   strong: {
     label: "mode.strong",
@@ -63,7 +63,7 @@ export const AUDIO_PROCESSING = {
   },
   browser: {
     label: "mode.browser",
-    hint: "mode.browserHint",
+    hint: null,
   },
   original: {
     label: "mode.original",
@@ -71,8 +71,10 @@ export const AUDIO_PROCESSING = {
   },
 } as const satisfies Record<
   AudioProcessingMode,
-  { label: VoiceSettingsKey; hint: VoiceSettingsKey }
+  { label: VoiceSettingsKey; hint: VoiceSettingsKey | null }
 >;
+/** The filters to choose from. The browser's own is for troubleshooting. */
+export const FILTER_STRIP = ["original", "enhanced", "strong"] as const;
 /** Anything unknown is Standard, as an older client reads "strong". */
 export function asProcessingMode(value: unknown): AudioProcessingMode {
   return value === "strong" || value === "browser" || value === "original"
@@ -99,9 +101,10 @@ export const SOURCE_AUDIO_CONSTRAINTS: MediaTrackConstraints = {
   channelCount: 2,
 };
 
-/** What the server may push to this device (GEL-235), as
- * `POST /push/subscriptions` names it: server messages, direct messages,
- * friend and message requests, calls and Lives. */
+/** What is announced on this device, each with a notice and a sound of its
+ * own: server messages, direct messages, friend and message requests, calls
+ * and Lives. The server pushes by the same kinds (GEL-235,
+ * `POST /push/subscriptions`). */
 export const PUSH_KINDS = ["server", "dm", "request", "voice"] as const;
 export type PushKind = (typeof PUSH_KINDS)[number];
 /** Known kinds only, each once, in their order; anything but a list: every
@@ -207,9 +210,6 @@ export type MediaSettings = {
   inputGain: number;
   /** Whether a share carries sound; `sharesSourceAudio` reads it. */
   sourceAudioShare: SourceAudioShare;
-  /** The Tauri app's choice of application sound. Unused here, but kept, as
-   * the native app imports these settings from that app's storage. */
-  sourceAudioApp: string;
   /** Screen/Live audio, 0–2 like `outputVolume`. */
   sourceAudioVolume: number;
   sourceAudioMuted: boolean;
@@ -261,9 +261,9 @@ export type MediaSettings = {
    * for a moment (GEL-211). */
   voiceChatPreview: boolean;
   desktopNotify: boolean;
-  /** A short cue with a message notification on a desktop (issue #247),
-   * and with the popup of a direct message or a mention (GEL-201). */
-  messageSound: boolean;
+  /** What has a short cue: with its notification on a desktop (issue
+   * #247), a direct message or a mention also with its popup (GEL-201). */
+  soundKinds: PushKind[];
   /** The cue also for the conversation being read (GEL-201). */
   openConversationSound: boolean;
   /** The tab's title and icon also mark unread messages that nothing
@@ -272,7 +272,8 @@ export type MediaSettings = {
   /** Web Push to this device (GEL-235). Off keeps the browser's permission
    * and the subscription; the server sends nothing there. */
   pushEnabled: boolean;
-  /** What is pushed here while `pushEnabled`. */
+  /** What the browser announces here while `desktopNotify`, and what is
+   * pushed while `pushEnabled`. */
   pushKinds: PushKind[];
   /** Voice activity, or push-to-talk (pushToTalk.ts). */
   voiceInput: VoiceInputMode;
@@ -314,7 +315,6 @@ export const DEFAULT_MEDIA_SETTINGS: MediaSettings = {
   outputVolume: 1,
   inputGain: 1,
   sourceAudioShare: "auto",
-  sourceAudioApp: "",
   sourceAudioVolume: 1,
   sourceAudioMuted: false,
   liveDucking: false,
@@ -344,7 +344,7 @@ export const DEFAULT_MEDIA_SETTINGS: MediaSettings = {
   messageToasts: true,
   voiceChatPreview: true,
   desktopNotify: false,
-  messageSound: true,
+  soundKinds: [...PUSH_KINDS],
   openConversationSound: false,
   unreadDot: true,
   pushEnabled: true,
@@ -439,12 +439,6 @@ export function playbackSliderPosition(volume: number): number {
   );
 }
 
-/** Filled share of a playback slider, for `.lr-range`'s
- * `--lr-range-value` (WebKit has no progress pseudo). */
-export function playbackSliderFill(volume: number): string {
-  return `${(playbackSliderPosition(volume) * 100) / PLAYBACK_SLIDER_MAX}%`;
-}
-
 /** The volume at a playback slider position, in whole percent. */
 export function playbackSliderVolume(position: number): number {
   const step = Math.min(PLAYBACK_SLIDER_MAX, Math.max(0, position));
@@ -504,60 +498,50 @@ export function uploadLimitFromField(text: string): number | null {
   return clampVideoUploadLimit(mbit * 1_000_000);
 }
 
+const SETTING_KEYS = Object.keys(
+  DEFAULT_MEDIA_SETTINGS,
+) as readonly (keyof MediaSettings)[];
+
 function snapshot(state: MediaSettingsState): MediaSettings {
-  return {
-    audioInputId: state.audioInputId,
-    audioOutputId: state.audioOutputId,
-    videoInputId: state.videoInputId,
-    echoCancellation: state.echoCancellation,
-    noiseSuppression: state.noiseSuppression,
-    autoGainControl: state.autoGainControl,
-    outputVolume: state.outputVolume,
-    inputGain: state.inputGain,
-    sourceAudioShare: state.sourceAudioShare,
-    sourceAudioApp: state.sourceAudioApp,
-    sourceAudioVolume: state.sourceAudioVolume,
-    sourceAudioMuted: state.sourceAudioMuted,
-    liveDucking: state.liveDucking,
-    liveDuckingStrength: state.liveDuckingStrength,
-    liveDuckingOwn: state.liveDuckingOwn,
-    livePreview: state.livePreview,
-    autoWatchLives: state.autoWatchLives,
-    spatialAudio: state.spatialAudio,
-    liveFloat: state.liveFloat,
-    cameraPreview: state.cameraPreview,
-    cameraBackground: state.cameraBackground,
-    hideOwnPicture: state.hideOwnPicture,
-    onlyWithPicture: state.onlyWithPicture,
-    pictureStats: state.pictureStats,
-    quality: state.quality,
-    processingMode: state.processingMode,
-    economyMode: state.economyMode,
-    cameraProfile: state.cameraProfile,
-    screenProfile: state.screenProfile,
-    screenMode: state.screenMode,
-    videoUploadLimit: state.videoUploadLimit,
-    videoEncoder: state.videoEncoder,
-    preferredCodec: state.preferredCodec,
-    callSounds: state.callSounds,
-    callSoundVolume: state.callSoundVolume,
-    callSoundGroups: state.callSoundGroups,
-    messageToasts: state.messageToasts,
-    voiceChatPreview: state.voiceChatPreview,
-    desktopNotify: state.desktopNotify,
-    messageSound: state.messageSound,
-    openConversationSound: state.openConversationSound,
-    unreadDot: state.unreadDot,
-    pushEnabled: state.pushEnabled,
-    pushKinds: state.pushKinds,
-    voiceInput: state.voiceInput,
-    shortcuts: state.shortcuts,
-    pttReleaseDelay: state.pttReleaseDelay,
-    gateAuto: state.gateAuto,
-    gateThresholdDb: state.gateThresholdDb,
-    joinMuted: state.joinMuted,
-    joinDeafened: state.joinDeafened,
-  };
+  return Object.fromEntries(
+    SETTING_KEYS.map((key) => [key, state[key]]),
+  ) as MediaSettings;
+}
+
+/** What `patch` makes of a value before it is kept; the other settings are
+ * kept as they come. */
+const CLEAN: {
+  readonly [K in keyof MediaSettings]?: (
+    value: MediaSettings[K],
+  ) => MediaSettings[K];
+} = {
+  outputVolume: clampPlaybackVolume,
+  inputGain: clampGain,
+  sourceAudioShare: asSourceAudioShare,
+  sourceAudioVolume: clampPlaybackVolume,
+  quality: asQuality,
+  processingMode: asProcessingMode,
+  cameraProfile: asStreamProfile,
+  screenProfile: asStreamProfile,
+  screenMode: asScreenMode,
+  videoUploadLimit: clampVideoUploadLimit,
+  callSoundVolume: clampVolume,
+  pushKinds: asPushKinds,
+  soundKinds: asPushKinds,
+  voiceInput: asVoiceInputMode,
+  shortcuts: asCallShortcuts,
+  pttReleaseDelay: clampReleaseDelay,
+  gateThresholdDb: clampGateThreshold,
+};
+
+function take<K extends keyof MediaSettings>(
+  next: MediaSettings,
+  key: K,
+  value: MediaSettings[K] | undefined,
+): void {
+  if (value === undefined) return;
+  const clean = CLEAN[key];
+  next[key] = clean ? clean(value) : value;
 }
 
 export const useMediaSettings = create<MediaSettingsState>()(
@@ -568,133 +552,9 @@ export const useMediaSettings = create<MediaSettingsState>()(
       screenProfileApply: "idle",
       patch: (partial) => {
         const prev = snapshot(get());
-        set({
-          audioInputId:
-            partial.audioInputId !== undefined
-              ? partial.audioInputId
-              : prev.audioInputId,
-          audioOutputId:
-            partial.audioOutputId !== undefined
-              ? partial.audioOutputId
-              : prev.audioOutputId,
-          videoInputId:
-            partial.videoInputId !== undefined
-              ? partial.videoInputId
-              : prev.videoInputId,
-          echoCancellation:
-            partial.echoCancellation !== undefined
-              ? partial.echoCancellation
-              : prev.echoCancellation,
-          noiseSuppression:
-            partial.noiseSuppression !== undefined
-              ? partial.noiseSuppression
-              : prev.noiseSuppression,
-          autoGainControl:
-            partial.autoGainControl !== undefined
-              ? partial.autoGainControl
-              : prev.autoGainControl,
-          outputVolume:
-            partial.outputVolume !== undefined
-              ? clampPlaybackVolume(partial.outputVolume)
-              : prev.outputVolume,
-          inputGain:
-            partial.inputGain !== undefined
-              ? clampGain(partial.inputGain)
-              : prev.inputGain,
-          sourceAudioShare:
-            partial.sourceAudioShare !== undefined
-              ? asSourceAudioShare(partial.sourceAudioShare)
-              : prev.sourceAudioShare,
-          sourceAudioApp: partial.sourceAudioApp ?? prev.sourceAudioApp,
-          sourceAudioVolume:
-            partial.sourceAudioVolume !== undefined
-              ? clampPlaybackVolume(partial.sourceAudioVolume)
-              : prev.sourceAudioVolume,
-          sourceAudioMuted: partial.sourceAudioMuted ?? prev.sourceAudioMuted,
-          liveDucking: partial.liveDucking ?? prev.liveDucking,
-          liveDuckingStrength:
-            partial.liveDuckingStrength ?? prev.liveDuckingStrength,
-          liveDuckingOwn: partial.liveDuckingOwn ?? prev.liveDuckingOwn,
-          livePreview: partial.livePreview ?? prev.livePreview,
-          autoWatchLives: partial.autoWatchLives ?? prev.autoWatchLives,
-          spatialAudio: partial.spatialAudio ?? prev.spatialAudio,
-          liveFloat: partial.liveFloat ?? prev.liveFloat,
-          cameraPreview: partial.cameraPreview ?? prev.cameraPreview,
-          cameraBackground: partial.cameraBackground ?? prev.cameraBackground,
-          hideOwnPicture: partial.hideOwnPicture ?? prev.hideOwnPicture,
-          onlyWithPicture: partial.onlyWithPicture ?? prev.onlyWithPicture,
-          pictureStats: partial.pictureStats ?? prev.pictureStats,
-          quality:
-            partial.quality !== undefined
-              ? asQuality(partial.quality)
-              : prev.quality,
-          processingMode:
-            partial.processingMode !== undefined
-              ? asProcessingMode(partial.processingMode)
-              : prev.processingMode,
-          economyMode: partial.economyMode ?? prev.economyMode,
-          cameraProfile:
-            partial.cameraProfile !== undefined
-              ? asStreamProfile(partial.cameraProfile)
-              : prev.cameraProfile,
-          screenProfile:
-            partial.screenProfile !== undefined
-              ? asStreamProfile(partial.screenProfile)
-              : prev.screenProfile,
-          screenMode:
-            partial.screenMode !== undefined
-              ? asScreenMode(partial.screenMode)
-              : prev.screenMode,
-          videoUploadLimit:
-            partial.videoUploadLimit !== undefined
-              ? clampVideoUploadLimit(partial.videoUploadLimit)
-              : prev.videoUploadLimit,
-          videoEncoder: partial.videoEncoder ?? prev.videoEncoder,
-          preferredCodec: partial.preferredCodec ?? prev.preferredCodec,
-          callSounds: partial.callSounds ?? prev.callSounds,
-          callSoundVolume:
-            partial.callSoundVolume !== undefined
-              ? clampVolume(partial.callSoundVolume)
-              : prev.callSoundVolume,
-          callSoundGroups: partial.callSoundGroups ?? prev.callSoundGroups,
-          messageToasts:
-            partial.messageToasts !== undefined
-              ? partial.messageToasts
-              : prev.messageToasts,
-          voiceChatPreview: partial.voiceChatPreview ?? prev.voiceChatPreview,
-          desktopNotify:
-            partial.desktopNotify !== undefined
-              ? partial.desktopNotify
-              : prev.desktopNotify,
-          messageSound: partial.messageSound ?? prev.messageSound,
-          openConversationSound:
-            partial.openConversationSound ?? prev.openConversationSound,
-          unreadDot: partial.unreadDot ?? prev.unreadDot,
-          pushEnabled: partial.pushEnabled ?? prev.pushEnabled,
-          pushKinds:
-            partial.pushKinds !== undefined
-              ? asPushKinds(partial.pushKinds)
-              : prev.pushKinds,
-          voiceInput:
-            partial.voiceInput !== undefined
-              ? asVoiceInputMode(partial.voiceInput)
-              : prev.voiceInput,
-          shortcuts:
-            partial.shortcuts !== undefined
-              ? asCallShortcuts(partial.shortcuts)
-              : prev.shortcuts,
-          pttReleaseDelay:
-            partial.pttReleaseDelay !== undefined
-              ? clampReleaseDelay(partial.pttReleaseDelay)
-              : prev.pttReleaseDelay,
-          gateAuto: partial.gateAuto ?? prev.gateAuto,
-          gateThresholdDb:
-            partial.gateThresholdDb !== undefined
-              ? clampGateThreshold(partial.gateThresholdDb)
-              : prev.gateThresholdDb,
-          joinMuted: partial.joinMuted ?? prev.joinMuted,
-          joinDeafened: partial.joinDeafened ?? prev.joinDeafened,
-        });
+        const next = { ...prev };
+        for (const key of SETTING_KEYS) take(next, key, partial[key]);
+        set(next);
         listener?.(prev, snapshot(get()));
       },
     }),
@@ -754,10 +614,12 @@ export const useMediaSettings = create<MediaSettingsState>()(
             typeof stored.callSounds === "boolean" ? stored.callSounds : true,
           callSoundVolume: clampVolume(stored.callSoundVolume ?? 0.35),
           callSoundGroups: storedCallSoundGroups(stored),
-          messageSound:
-            typeof stored.messageSound === "boolean"
-              ? stored.messageSound
-              : current.messageSound,
+          // One switch for every kind until v0.34; remove in v0.36.
+          soundKinds:
+            !("soundKinds" in stored) &&
+            (stored as { messageSound?: unknown }).messageSound === false
+              ? []
+              : asPushKinds(stored.soundKinds),
           openConversationSound: flag(
             stored.openConversationSound,
             current.openConversationSound,
@@ -780,10 +642,6 @@ export const useMediaSettings = create<MediaSettingsState>()(
           videoEncoder: asVideoEncoderMode(stored.videoEncoder),
           preferredCodec: asPreferredCodec(stored.preferredCodec),
           sourceAudioShare: asSourceAudioShare(stored.sourceAudioShare),
-          sourceAudioApp:
-            typeof stored.sourceAudioApp === "string"
-              ? stored.sourceAudioApp
-              : "",
           outputVolume: clampPlaybackVolume(stored.outputVolume ?? 1),
           sourceAudioVolume: clampPlaybackVolume(stored.sourceAudioVolume ?? 1),
           sourceAudioMuted: stored.sourceAudioMuted === true,
@@ -876,7 +734,6 @@ const RESET: Record<keyof MediaSettings, boolean> = {
   outputVolume: true,
   inputGain: true,
   sourceAudioShare: true,
-  sourceAudioApp: false,
   sourceAudioVolume: true,
   sourceAudioMuted: true,
   liveFloat: true,
@@ -906,7 +763,7 @@ const RESET: Record<keyof MediaSettings, boolean> = {
   messageToasts: false,
   voiceChatPreview: false,
   desktopNotify: false,
-  messageSound: false,
+  soundKinds: false,
   openConversationSound: false,
   unreadDot: false,
   pushEnabled: false,
@@ -1007,39 +864,6 @@ export function videoConstraintsFor(
   };
 }
 
-export type StreamEstimate = {
-  resolution: string;
-  fps: string;
-  maxBitrate: number | null;
-};
-
-/** What the settings UI shows — same numbers the capturer and sender use. */
-export function streamEstimate(
-  kind: StreamKind,
-  profile: StreamProfileId,
-): StreamEstimate {
-  const spec = STREAM_PROFILES[profile];
-  if (profile === "balanced" && kind === "camera") {
-    return {
-      resolution: "720p ideal, max. 1080p",
-      fps: "30 FPS",
-      maxBitrate: null,
-    };
-  }
-  if (profile === "balanced" && kind === "screen") {
-    return {
-      resolution: "max. 1080p",
-      fps: "15 FPS ideal, max. 30",
-      maxBitrate: null,
-    };
-  }
-  return {
-    resolution: spec.height === 2160 ? "4K (2160p)" : `${spec.height}p`,
-    fps: `${spec.fps} FPS`,
-    maxBitrate: null,
-  };
-}
-
 export function formatVideoBitrate(bitsPerSecond: number): string {
   const rounded = Math.round((bitsPerSecond / 1_000_000) * 10) / 10;
   const text = formatNumber(rounded, {
@@ -1133,21 +957,6 @@ function withDevice(
   return { ...constraints, deviceId: { ideal: deviceId } };
 }
 
-export function displayConstraints(): MediaTrackConstraints {
-  return videoConstraintsFor(
-    "screen",
-    useMediaSettings.getState().screenProfile,
-  );
-}
-
-export function cameraConstraints(): MediaTrackConstraints {
-  const settings = useMediaSettings.getState();
-  return withDevice(
-    videoConstraintsFor("camera", settings.cameraProfile),
-    settings.videoInputId,
-  );
-}
-
 export type DeviceOption = { id: string; label: string };
 
 export type DeviceList = {
@@ -1198,4 +1007,11 @@ export function usePushToTalkKeyName(): string | null {
       ? (shortcutKeys("pushToTalk", s.shortcuts)?.text ?? null)
       : null,
   );
+}
+
+/** Whether the browser announces something of this kind here; a reminder has
+ * none, as for a push (backend/api/src/push/reminder.rs). */
+export function announces(kind: PushKind | null): boolean {
+  const { desktopNotify, pushKinds } = useMediaSettings.getState();
+  return desktopNotify && (kind === null || pushKinds.includes(kind));
 }

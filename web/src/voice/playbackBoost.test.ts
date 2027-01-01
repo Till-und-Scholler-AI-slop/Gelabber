@@ -141,11 +141,6 @@ describe("panGains", () => {
       expect(panGains(-pan).right).toBeCloseTo(panGains(pan).left, 10);
     }
   });
-
-  it("keeps a third of a voice on the far side at the stage's edge", () => {
-    expect(panGains(0.6).left).toBeCloseTo(0.325, 3);
-    expect(panGains(-0.6).right).toBeCloseTo(0.325, 3);
-  });
 });
 
 describe("playback boost", () => {

@@ -36,7 +36,7 @@ pub async fn require(request: Request, next: Next) -> Result<Response, ApiError>
     Ok(next.run(request).await)
 }
 
-fn is_safe(method: &Method) -> bool {
+pub(crate) fn is_safe(method: &Method) -> bool {
     matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS)
 }
 

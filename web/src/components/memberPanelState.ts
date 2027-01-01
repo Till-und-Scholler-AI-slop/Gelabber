@@ -11,11 +11,16 @@
 // stage. The list's button then shows it again over the chat, which takes
 // the stage's place or steps aside; neither is remembered.
 //
+// The look-up beside the chat (LookUp.tsx) takes the list's or the profile's
+// place while it is open: one thing at a time stands at the right.
+//
 // A direct message's profile column (GEL-324) takes the list's place on
 // wide screens. One flag for all direct messages, kept apart from the
 // list's, closed until the user opens it.
 
 import { create } from "zustand";
+
+import { readStored, writeStored } from "../lib/storage.ts";
 
 const KEY = "gelabber.members.hidden";
 const VIDEO_KEY = "gelabber.members.hiddenWithVideo";
@@ -35,23 +40,21 @@ type PanelState = {
   keptOverChat: boolean;
   /** The profile column next to a direct message. */
   dmProfileOpen: boolean;
+  /** The open look-up, by its conversation and account. */
+  lookUp: { scope: string; tab: LookUpTab } | null;
+  /** It stands beside the chat, not in its place. */
+  lookUpBeside: boolean;
 };
 
+export type LookUpTab = "all" | "pins" | "media" | "files" | "links";
+
 function load(key: string): boolean | null {
-  try {
-    const value = localStorage.getItem(key);
-    return value === null ? null : value === "1";
-  } catch {
-    return null;
-  }
+  const value = readStored(key);
+  return value === null ? null : value === "1";
 }
 
 function save(key: string, value: boolean): void {
-  try {
-    localStorage.setItem(key, value ? "1" : "0");
-  } catch {
-    /* Storage can be blocked; the toggle still works for this tab. */
-  }
+  writeStored(key, value ? "1" : "0");
 }
 
 const usePanel = create<PanelState>(() => ({
@@ -61,14 +64,21 @@ const usePanel = create<PanelState>(() => ({
   chatRoom: false,
   keptOverChat: false,
   dmProfileOpen: load(DM_PROFILE_KEY) ?? false,
+  lookUp: null,
+  lookUpBeside: false,
 }));
 
 /** The user's choice where the list is now: next to pictures or not. */
 const chosenHidden = (state: PanelState): boolean =>
   state.video ? (state.withVideo ?? true) : state.hidden;
 
+const lookUpBeside = (state: PanelState): boolean =>
+  state.lookUp !== null && state.lookUpBeside;
+
 const hiddenOf = (state: PanelState): boolean =>
-  chosenHidden(state) || (state.chatRoom && !state.keptOverChat);
+  lookUpBeside(state) ||
+  chosenHidden(state) ||
+  (state.chatRoom && !state.keptOverChat);
 
 export function useMemberPanelHidden(): boolean {
   return usePanel(hiddenOf);
@@ -76,6 +86,11 @@ export function useMemberPanelHidden(): boolean {
 
 export function toggleMemberPanel(): void {
   const state = usePanel.getState();
+  if (lookUpBeside(state)) {
+    usePanel.setState({ lookUp: null });
+    if (hiddenOf(usePanel.getState())) toggleMemberPanel();
+    return;
+  }
   if (state.chatRoom) {
     // Over the chat that folded it, or back to the chat: not remembered.
     // Shown from the user's own choice, it stays shown over the chat too.
@@ -141,11 +156,38 @@ export function memberPanelHidden(): boolean {
 }
 
 export function useDmProfileOpen(): boolean {
-  return usePanel((state) => state.dmProfileOpen);
+  return usePanel((state) => state.dmProfileOpen && !lookUpBeside(state));
 }
 
 export function toggleDmProfile(): void {
-  const dmProfileOpen = !usePanel.getState().dmProfileOpen;
-  usePanel.setState({ dmProfileOpen });
+  const state = usePanel.getState();
+  const dmProfileOpen = lookUpBeside(state) || !state.dmProfileOpen;
+  usePanel.setState({
+    dmProfileOpen,
+    lookUp: lookUpBeside(state) ? null : state.lookUp,
+  });
   save(DM_PROFILE_KEY, dmProfileOpen);
+}
+
+/** The tab of the look-up open in this conversation, or null. */
+export function useLookUp(scope: string): LookUpTab | null {
+  return usePanel((state) =>
+    state.lookUp?.scope === scope ? state.lookUp.tab : null,
+  );
+}
+
+export function openLookUp(scope: string, tab: LookUpTab): void {
+  usePanel.setState({ lookUp: { scope, tab } });
+}
+
+/** Closes the look-up of this conversation; another's stays. */
+export function closeLookUp(scope: string): void {
+  if (usePanel.getState().lookUp?.scope === scope)
+    usePanel.setState({ lookUp: null });
+}
+
+/** Whether the look-up has room beside the chat. */
+export function setLookUpBeside(beside: boolean): void {
+  if (usePanel.getState().lookUpBeside !== beside)
+    usePanel.setState({ lookUpBeside: beside });
 }

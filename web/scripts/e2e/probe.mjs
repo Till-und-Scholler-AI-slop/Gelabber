@@ -702,7 +702,7 @@ export async function sampleVideoConsumers({ publisher, deadlineEpochMs }) {
 }
 // Bind native sender stats to actual fixture capture objects in browser memory.
 // Persist fixture ordinals and RID labels, never native track identifiers or SDP.
-export async function sampleVideoSenders({ deadlineEpochMs } = {}) {
+export async function sampleVideoSenders({ deadlineEpochMs }) {
   const state = window.__e2e;
   const captures = state.captures
     .map((capture, index) => ({ capture, index }))
@@ -714,23 +714,20 @@ export async function sampleVideoSenders({ deadlineEpochMs } = {}) {
       const track = sender.track;
       if (track?.kind !== "video" || track.readyState !== "live") continue;
       const capture = captures.find((item) => item.capture.track === track);
-      if (deadlineEpochMs !== undefined && Date.now() >= deadlineEpochMs)
+      if (Date.now() >= deadlineEpochMs)
         throw new Error("E2E_NATIVE_STATS_DEADLINE");
       let timer;
       let report;
       try {
-        report =
-          deadlineEpochMs === undefined
-            ? await sender.getStats()
-            : await Promise.race([
-                sender.getStats(),
-                new Promise((_, reject) => {
-                  timer = setTimeout(
-                    () => reject(new Error("E2E_NATIVE_STATS_DEADLINE")),
-                    Math.max(0, deadlineEpochMs - Date.now() - 10),
-                  );
-                }),
-              ]);
+        report = await Promise.race([
+          sender.getStats(),
+          new Promise((_, reject) => {
+            timer = setTimeout(
+              () => reject(new Error("E2E_NATIVE_STATS_DEADLINE")),
+              Math.max(0, deadlineEpochMs - Date.now() - 10),
+            );
+          }),
+        ]);
       } finally {
         if (timer !== undefined) clearTimeout(timer);
       }
@@ -796,48 +793,44 @@ export async function sample({ deadlineEpochMs } = {}) {
       continue;
     }
     let report = new Map();
-    if (pc.connectionState !== "closed") {
+    try {
+      if (deadlineEpochMs !== undefined && Date.now() >= deadlineEpochMs)
+        throw new Error("E2E_NATIVE_STATS_DEADLINE");
+      let statsTimer;
       try {
-        state.samplePhase = "native-getStats";
-        if (deadlineEpochMs !== undefined && Date.now() >= deadlineEpochMs)
-          throw new Error("E2E_NATIVE_STATS_DEADLINE");
-        let statsTimer;
-        try {
-          report =
-            deadlineEpochMs === undefined
-              ? await pc.getStats()
-              : await Promise.race([
-                  pc.getStats(),
-                  new Promise((_, reject) => {
-                    statsTimer = setTimeout(
-                      () => reject(new Error("E2E_NATIVE_STATS_DEADLINE")),
-                      Math.max(
-                        0,
-                        deadlineEpochMs -
-                          Date.now() -
-                          Math.min(
-                            100,
-                            Math.max(1, (deadlineEpochMs - Date.now()) / 10),
-                          ),
-                      ),
-                    );
-                  }),
-                ]);
-        } finally {
-          if (statsTimer !== undefined) clearTimeout(statsTimer);
-        }
-        state.samplePhase = "native-stats-resolved";
-      } catch (error) {
-        // Firefox can reject or leave getStats pending when close races this
-        // sample. Only a confirmed closed peer has unavailable native stats.
-        if (pc.connectionState !== "closed") {
-          if (error.message === "E2E_NATIVE_STATS_DEADLINE")
-            throw new Error(
-              `${error.message} pc=${state.peers.indexOf(pc)} connection=${pc.connectionState} ice=${pc.iceConnectionState}`,
-              { cause: error },
-            );
-          throw error;
-        }
+        report =
+          deadlineEpochMs === undefined
+            ? await pc.getStats()
+            : await Promise.race([
+                pc.getStats(),
+                new Promise((_, reject) => {
+                  statsTimer = setTimeout(
+                    () => reject(new Error("E2E_NATIVE_STATS_DEADLINE")),
+                    Math.max(
+                      0,
+                      deadlineEpochMs -
+                        Date.now() -
+                        Math.min(
+                          100,
+                          Math.max(1, (deadlineEpochMs - Date.now()) / 10),
+                        ),
+                    ),
+                  );
+                }),
+              ]);
+      } finally {
+        if (statsTimer !== undefined) clearTimeout(statsTimer);
+      }
+    } catch (error) {
+      // Firefox can reject or leave getStats pending when close races this
+      // sample. Only a confirmed closed peer has unavailable native stats.
+      if (pc.connectionState !== "closed") {
+        if (error.message === "E2E_NATIVE_STATS_DEADLINE")
+          throw new Error(
+            `${error.message} pc=${state.peers.indexOf(pc)} connection=${pc.connectionState} ice=${pc.iceConnectionState}`,
+            { cause: error },
+          );
+        throw error;
       }
     }
     if (pc.connectionState === "closed") {
@@ -845,14 +838,13 @@ export async function sample({ deadlineEpochMs } = {}) {
       continue;
     }
     const entries = [...report.values()];
-    audioRtpTracks.set(
-      pc,
+    const rtpTrackIds = (kind) =>
       new Set(
         entries
           .filter(
             (s) =>
               s.type === "inbound-rtp" &&
-              (s.kind ?? s.mediaType) === "audio" &&
+              (s.kind ?? s.mediaType) === kind &&
               s.packetsReceived > 0,
           )
           .map(
@@ -860,25 +852,9 @@ export async function sample({ deadlineEpochMs } = {}) {
               s.trackIdentifier ?? report.get(s.receiverId)?.trackIdentifier,
           )
           .filter((id) => typeof id === "string"),
-      ),
-    );
-    videoRtpTracks.set(
-      pc,
-      new Set(
-        entries
-          .filter(
-            (s) =>
-              s.type === "inbound-rtp" &&
-              (s.kind ?? s.mediaType) === "video" &&
-              s.packetsReceived > 0,
-          )
-          .map(
-            (s) =>
-              s.trackIdentifier ?? report.get(s.receiverId)?.trackIdentifier,
-          )
-          .filter((id) => typeof id === "string"),
-      ),
-    );
+      );
+    audioRtpTracks.set(pc, rtpTrackIds("audio"));
+    videoRtpTracks.set(pc, rtpTrackIds("video"));
     const selected = [];
     for (const transport of entries.filter(
       (s) => s.type === "transport" && s.selectedCandidatePairId,
@@ -919,7 +895,6 @@ export async function sample({ deadlineEpochMs } = {}) {
           jitter: s.jitter ?? 0,
           pli: s.pliCount ?? 0,
         }));
-    state.samplePhase = "native-peer-getters";
     peers.push({
       connection: pc.connectionState,
       ice: pc.iceConnectionState,
@@ -963,7 +938,6 @@ export async function sample({ deadlineEpochMs } = {}) {
       outbound: rtp("outbound-rtp", true),
     });
   }
-  state.samplePhase = "native-video-observation";
   const videos = [...document.querySelectorAll("figure video")].map((video) => {
     const figcaption = video.closest("figure").querySelector("figcaption");
     const caption = figcaption?.textContent ?? "";
@@ -973,11 +947,11 @@ export async function sample({ deadlineEpochMs } = {}) {
     // caption.
     const floating = Boolean(video.closest(".live-float"));
     // The stage's Live caption has the LIVE badge; the overview's reads
-    // "{name} — Live".
+    // "Live von {name}".
     const live =
       floating ||
       Boolean(figcaption?.classList?.contains("voice-live-caption")) ||
-      caption.includes("— Live");
+      caption.startsWith("Live von ");
     let pixels = null;
     if (video.readyState >= 2 && video.videoWidth) {
       const canvas = document.createElement("canvas");
@@ -1044,7 +1018,6 @@ export async function sample({ deadlineEpochMs } = {}) {
       pixels,
     };
   });
-  state.samplePhase = "native-snapshot-complete";
   return {
     micCalls: state.micCalls,
     displayCalls: state.displayCalls,
@@ -1192,9 +1165,9 @@ export async function sample({ deadlineEpochMs } = {}) {
   };
 }
 // What the publisher sends of one source, per simulcast layer, every
-// `everyMs` for `forMs` (GEL-460): whether a slow first frame waited for the
+// 200 ms for `forMs` (GEL-460): whether a slow first frame waited for the
 // encoder or for the server. Runs in the page; read it with sendTimeline().
-export function startSendTimeline({ kind, everyMs = 200, forMs = 6_000 }) {
+export function startSendTimeline({ kind, forMs = 6_000 }) {
   const state = window.__e2e;
   const samples = (state.sendTimeline = []);
   const until = Date.now() + forMs;
@@ -1228,7 +1201,7 @@ export function startSendTimeline({ kind, everyMs = 200, forMs = 6_000 }) {
       sample.error = true;
     }
     samples.push(sample);
-    if (Date.now() < until) state.sendTimelineTimer = setTimeout(tick, everyMs);
+    if (Date.now() < until) state.sendTimelineTimer = setTimeout(tick, 200);
   };
   clearTimeout(state.sendTimelineTimer);
   void tick();

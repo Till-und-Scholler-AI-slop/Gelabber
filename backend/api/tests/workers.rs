@@ -31,7 +31,7 @@ fn server_state(pool: PgPool) -> AppState {
 /// pass. The intervals are shorter, so the test does not wait minutes for
 /// the first sweep. The struct is taken apart field by field: a new worker
 /// does not compile here until it is listed with the passes that show it ran.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_server_runs_every_background_worker(pool: PgPool) {
     let Workers {
         delivery,
@@ -45,6 +45,7 @@ async fn a_server_runs_every_background_worker(pool: PgPool) {
         last_call,
         feedback_sweep,
         audit_sweep,
+        ban_deletions,
         report_mail,
         measure_expiry,
         scheduled_messages,
@@ -77,6 +78,7 @@ async fn a_server_runs_every_background_worker(pool: PgPool) {
         ("last_call", last_call, &[Worker::LastCall]),
         ("feedback_sweep", feedback_sweep, &[Worker::FeedbackSweep]),
         ("audit_sweep", audit_sweep, &[Worker::AuditSweep]),
+        ("ban_deletions", ban_deletions, &[Worker::BanDeletions]),
         ("report_mail", report_mail, &[Worker::ReportMail]),
         ("measure_expiry", measure_expiry, &[Worker::MeasureExpiry]),
         (
@@ -112,6 +114,7 @@ async fn a_server_runs_every_background_worker(pool: PgPool) {
         last_call: short(last_call),
         feedback_sweep: short(feedback_sweep),
         audit_sweep: short(audit_sweep),
+        ban_deletions: short(ban_deletions),
         report_mail: short(report_mail),
         measure_expiry: short(measure_expiry),
         scheduled_messages: short(scheduled_messages),

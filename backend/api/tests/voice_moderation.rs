@@ -3,7 +3,7 @@
 //! requests go to another API process than the sockets, as they may in
 //! production.
 
-use crate::common;
+use crate::common::{self, create_server, registered, ticket_claim};
 
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -13,8 +13,8 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use common::Client;
 use common::ws::{Ws, connect, send, until, within};
-use common::{Client, redis_url};
 
 /// The owner Ada with the members Bob and Cara, and the server's voice
 /// channel "Lounge" and text channel.
@@ -28,13 +28,12 @@ pub(crate) struct Team {
 }
 
 pub async fn register(pool: &PgPool, name: &str) -> Client {
-    let mut client = Client::new(pool.clone());
-    client.bootstrap().await;
-    let res = client
-        .register(&format!("{name}@example.test"), "test-pass-123", name)
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
+    registered(
+        &common::state(pool.clone()),
+        &format!("{name}@example.test"),
+        name,
+    )
+    .await
 }
 
 pub fn id(value: &Value) -> Uuid {
@@ -57,26 +56,12 @@ pub(crate) async fn team(pool: &PgPool) -> Team {
     let mut ada = register(pool, "ada").await;
     let mut bob = register(pool, "bob").await;
     let mut cara = register(pool, "cara").await;
-    let res = ada
-        .send(Method::POST, "/api/servers", Some(json!({"name": "Team"})))
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let sid = id(&res.body["id"]);
-    let text = id(&res.body["channels"][0]["id"]);
-    let invite = ada
-        .send(
-            Method::POST,
-            &format!("/api/servers/{sid}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    assert_eq!(invite.status, StatusCode::CREATED, "{}", invite.body);
-    let code = invite.body["code"].as_str().unwrap().to_owned();
+    let res = create_server(&mut ada, "Team").await;
+    let sid = id(&res["id"]);
+    let text = id(&res["channels"][0]["id"]);
+    let code = common::invite(&mut ada, sid).await;
     for client in [&mut bob, &mut cara] {
-        let res = client
-            .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-            .await;
-        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+        common::join_by_code(client, &code).await;
     }
     let lounge = voice_channel(&mut ada, sid, json!({"name": "Lounge", "kind": "voice"})).await;
     Team {
@@ -145,34 +130,11 @@ pub async fn audit(client: &mut Client, sid: Uuid) -> Vec<(String, Value, Value)
         .collect()
 }
 
-/// The claim of a media ticket `client` gets for `room` now.
-pub async fn ticket(client: &mut Client, room: Uuid) -> Value {
-    let res = client
-        .send(
-            Method::POST,
-            &format!("/api/channels/{room}/media-ticket"),
-            None,
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    let mut redis = redis::Client::open(redis_url())
-        .unwrap()
-        .get_multiplexed_async_connection()
-        .await
-        .unwrap();
-    let raw: String = redis::cmd("GET")
-        .arg(format!("gb:mt:{}", res.body["ticket"].as_str().unwrap()))
-        .query_async(&mut redis)
-        .await
-        .unwrap();
-    serde_json::from_str(&raw).unwrap()
-}
-
 pub fn sig<'a>(t: &'a str, user: &'a str) -> impl Fn(&Value) -> bool + 'a {
     move |f| f["op"] == "sig" && f["t"] == t && f["u"] == user
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_moderator_disconnects_a_member_from_the_call(pool: PgPool) {
     let Team {
         mut ada,
@@ -206,7 +168,7 @@ async fn a_moderator_disconnects_a_member_from_the_call(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_moderator_mute_and_deafen_hold_in_the_call_and_across_a_rejoin(pool: PgPool) {
     let Team {
         mut ada,
@@ -269,7 +231,7 @@ async fn a_moderator_mute_and_deafen_hold_in_the_call_and_across_a_rejoin(pool: 
         None
     );
     // His ticket may not speak, so the media service refuses it too.
-    assert_eq!(ticket(&mut bob, lounge).await["a"], false);
+    assert_eq!(ticket_claim(&mut bob, lounge).await["a"], false);
 
     // A rejoin keeps it: Bob's own join answer and the room's join event.
     send(
@@ -312,7 +274,7 @@ async fn a_moderator_mute_and_deafen_hold_in_the_call_and_across_a_rejoin(pool: 
     assert_eq!(res.body, json!({"muted": true, "deafened": true}));
     let deafened = until(&mut ada_ws, sig("sd", &bob_id)).await;
     assert_eq!(deafened["on"], true);
-    assert_eq!(ticket(&mut bob, lounge).await["h"], false);
+    assert_eq!(ticket_claim(&mut bob, lounge).await["h"], false);
 
     // Unmuted: the microphone is Bob's again.
     let res = voice(
@@ -327,7 +289,7 @@ async fn a_moderator_mute_and_deafen_hold_in_the_call_and_across_a_rejoin(pool: 
     assert_eq!(lifted["on"], false);
     send(&mut bob_ws, microphone).await;
     until(&mut ada_ws, sig("p", &bob_id)).await;
-    let claim = ticket(&mut bob, lounge).await;
+    let claim = ticket_claim(&mut bob, lounge).await;
     assert_eq!((&claim["a"], &claim["h"]), (&json!(true), &json!(true)));
 
     let actions: Vec<String> = audit(&mut ada, sid)
@@ -350,7 +312,7 @@ async fn a_moderator_mute_and_deafen_hold_in_the_call_and_across_a_rejoin(pool: 
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn voice_moderation_needs_moderate_members_and_a_lower_rank(pool: PgPool) {
     let Team {
         mut ada,
@@ -424,7 +386,7 @@ async fn voice_moderation_needs_moderate_members_and_a_lower_rank(pool: PgPool) 
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_moderator_moves_a_member_to_a_channel_they_may_join(pool: PgPool) {
     let Team {
         mut ada,
@@ -485,7 +447,7 @@ async fn a_moderator_moves_a_member_to_a_channel_they_may_join(pool: PgPool) {
         json!({"op": "vr", "s": sid, "c": lounge, "to": stage})
     );
     until(&mut ada_ws, sig("l", &bob_id)).await;
-    assert_eq!(ticket(&mut bob, stage).await["c"], json!(stage));
+    assert_eq!(ticket_claim(&mut bob, stage).await["c"], json!(stage));
 
     let moves: Vec<_> = audit(&mut ada, sid)
         .await
@@ -514,7 +476,7 @@ async fn try_join(ws: &mut Ws, client: &Client, sid: Uuid, room: Uuid) -> Value 
 
 /// GEL-158: the user limit holds for members, not for whoever moderates nor
 /// for whom they move in.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_full_channel_takes_moderators_and_whom_they_move(pool: PgPool) {
     let Team {
         mut ada,
@@ -548,10 +510,10 @@ async fn a_full_channel_takes_moderators_and_whom_they_move(pool: PgPool) {
     assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
     assert_eq!(res.body["error"], "forbidden");
     assert_eq!(res.body["reason"], "channel_full");
-    ticket(&mut bob, stage).await;
+    ticket_claim(&mut bob, stage).await;
 
     // The owner may join, and move Cara in.
-    ticket(&mut ada, stage).await;
+    ticket_claim(&mut ada, stage).await;
     let _ada_ws = seated(addr, &ada, sid, stage).await;
     let res = voice(
         &mut ada,
@@ -562,7 +524,7 @@ async fn a_full_channel_takes_moderators_and_whom_they_move(pool: PgPool) {
     .await;
     assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
     until(&mut cara_ws, |f| f["op"] == "vr").await;
-    ticket(&mut cara, stage).await;
+    ticket_claim(&mut cara, stage).await;
     let joined = try_join(&mut cara_ws, &cara, sid, stage).await;
     assert_eq!(joined["t"], "j", "{joined}");
 

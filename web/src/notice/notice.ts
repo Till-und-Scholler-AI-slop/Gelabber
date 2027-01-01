@@ -7,8 +7,10 @@ import { api } from "../api/client.ts";
 import { reportMalformed } from "../api/wire.ts";
 import { translate } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
-import { formatDate, formatTime } from "../i18n/format.ts";
+import { readStored, writeStored } from "../lib/storage.ts";
+import { formatDate, formatDateTime, formatTime } from "../i18n/format.ts";
 import type { Locale } from "../i18n/locale.ts";
+import { sameDay } from "../lib/localDay.ts";
 
 export const NOTICE_KINDS = ["maintenance", "outage"] as const;
 export type NoticeKind = (typeof NOTICE_KINDS)[number];
@@ -77,16 +79,6 @@ export function noticeText(notice: Notice, locale: Locale): string {
   return locale === "de" ? notice.text_de : notice.text_en;
 }
 
-const sameDay = (a: Date, b: Date) =>
-  a.getFullYear() === b.getFullYear() &&
-  a.getMonth() === b.getMonth() &&
-  a.getDate() === b.getDate();
-
-const DATE_AND_TIME: Intl.DateTimeFormatOptions = {
-  dateStyle: "medium",
-  timeStyle: "short",
-};
-
 /**
  * The banner's title, in the interface's language and the viewer's time
  * zone: when a scheduled maintenance runs, else what kind of notice it is.
@@ -108,8 +100,8 @@ export function noticeTitle(notice: Notice): string {
       end: formatTime(end),
     });
   return translate(shell, "notice.scheduledSpan", {
-    start: formatDate(start, DATE_AND_TIME),
-    end: formatDate(end, DATE_AND_TIME),
+    start: formatDateTime(start),
+    end: formatDateTime(end),
   });
 }
 
@@ -123,18 +115,10 @@ export const CLOSED_NOTICE_KEY = "gelabber.notice.closed";
 
 /** The id of the notice closed last, or `null` (also without storage). */
 export function closedNotice(): string | null {
-  try {
-    return localStorage.getItem(CLOSED_NOTICE_KEY);
-  } catch {
-    return null;
-  }
+  return readStored(CLOSED_NOTICE_KEY);
 }
 
 /** Remembers that this notice was closed; without storage, for this page. */
 export function closeNotice(id: string): void {
-  try {
-    localStorage.setItem(CLOSED_NOTICE_KEY, id);
-  } catch {
-    // Private mode or full: it stays closed until the page reloads.
-  }
+  writeStored(CLOSED_NOTICE_KEY, id);
 }

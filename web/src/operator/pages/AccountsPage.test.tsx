@@ -41,8 +41,8 @@ vi.mock("../queries.ts", () => ({
   useOperatorAction: () => ({ isPending: false, mutate: vi.fn() }),
   useOperatorRefresh: () => vi.fn(),
 }));
-vi.mock("../../components/ui/ChipGroup.tsx", () => ({
-  ChipGroup: (props: {
+vi.mock("../../components/ui/Strip.tsx", () => ({
+  Strip: (props: {
     label: string;
     options: { value: string; label: string }[];
   }) => {
@@ -52,6 +52,7 @@ vi.mock("../../components/ui/ChipGroup.tsx", () => ({
 }));
 
 import { AccountsPage } from "./AccountsPage.tsx";
+import { htmlText } from "../../html.testing.ts";
 
 const account = (overrides: Partial<Account> = {}): Account => ({
   id: "tom",
@@ -85,11 +86,6 @@ beforeEach(() => {
 afterEach(() => setLocale("de", { persist: false }));
 
 const render = () => renderToStaticMarkup(<AccountsPage />);
-const text = (html: string) =>
-  html
-    .replace(/<[^>]+>/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
 
 describe("Konten page", () => {
   it("shows its title, search and chips", () => {
@@ -130,7 +126,7 @@ describe("Konten page", () => {
       ]),
     };
     const html = render();
-    const body = text(html);
+    const body = htmlText(html);
     expect(body).toContain("Name E-Mail Seit Server Status Aktionen");
     expect(body).toContain(
       "T Tom tom@example.test 01.10.2026 2 / 5 2 eigene, Mitglied in 5 Aktiv",
@@ -150,7 +146,7 @@ describe("Konten page", () => {
       'class="ui-badge ui-badge--neutral">Deaktiviert</span>',
     );
     setLocale("en", { persist: false });
-    expect(text(render())).toContain("Deactivated");
+    expect(htmlText(render())).toContain("Deactivated");
   });
 
   it("says until when a disabling lasts (GEL-176)", () => {
@@ -161,7 +157,7 @@ describe("Konten page", () => {
         account({ id: "mira", name: "Mira", status: "disabled" }),
       ]),
     };
-    const body = text(render());
+    const body = htmlText(render());
     const date = formatDate(until, { dateStyle: "medium", timeStyle: "short" });
     expect(body).toContain(`Gesperrt bis ${date}`);
     expect(body.match(/ bis /g)).toHaveLength(1);
@@ -198,7 +194,7 @@ describe("Konten page", () => {
     };
     const html = render();
     expect(html).toContain(
-      'class="ui-badge ui-badge--warning" title="Registriert, als dieser Server keine Mails verschickte. Meldet sich erst nach der Bestätigung wieder an.">Nie bestätigt',
+      'class="ui-badge ui-badge--warning" title="Registriert, als dieser Server keine E-Mails verschickte. Meldet sich erst nach der Bestätigung wieder an.">Nie bestätigt',
     );
   });
 
@@ -207,33 +203,33 @@ describe("Konten page", () => {
     fixture.overview = { mail: true, mail_failing: false };
     expect(render()).not.toContain("operator-notice");
     fixture.overview = { mail: true, mail_failing: true };
-    expect(text(render())).toContain(
-      "Die letzte Mail ist nicht rausgegangen. Prüfe die SMTP-Einstellungen und das Log der API (account mail failed).",
+    expect(htmlText(render())).toContain(
+      "Die letzte E-Mail ist nicht rausgegangen. Prüfe die SMTP-Einstellungen und das Log der API (account mail failed).",
     );
   });
 
   it("pages, and has an empty state and a load error", () => {
     fixture.result = { data: page([account()], 75) };
-    expect(text(render())).toContain("1–50 von 75 Zurück Weiter");
+    expect(htmlText(render())).toContain("1–50 von 75 Zurück Weiter");
     fixture.result = { data: page([]) };
     expect(render()).toContain("Keine Konten gefunden.");
     fixture.result = { isError: true };
     const html = render();
     expect(html).toContain('role="alert"');
-    expect(html).toContain("Die Konten konnten nicht geladen werden.");
+    expect(html).toContain("Konten nicht geladen.");
   });
 
   it("speaks English", () => {
     setLocale("en", { persist: false });
     fixture.result = { data: page([account({ status: "pending" })]) };
-    const body = text(render());
+    const body = htmlText(render());
     expect(body).toContain("Accounts");
     expect(body).toContain("Name Email Since Servers Status Actions");
     expect(body).toContain("2 / 5 2 owned, member of 5 Unconfirmed");
     fixture.result = {
       data: page([account({ status: "unconfirmed", email_verified: false })]),
     };
-    expect(text(render())).toContain("Never confirmed");
+    expect(htmlText(render())).toContain("Never confirmed");
     expect(fixture.chips.at(-1)?.options.map((o) => o.label)).toEqual([
       "All",
       "Disabled",
@@ -244,6 +240,6 @@ describe("Konten page", () => {
     fixture.result = {
       data: page([account({ deletion_due_on: "2027-01-15" })]),
     };
-    expect(text(render())).toContain("Due for deletion on 15 Jan 2027");
+    expect(htmlText(render())).toContain("Due for deletion on 15 Jan 2027");
   });
 });

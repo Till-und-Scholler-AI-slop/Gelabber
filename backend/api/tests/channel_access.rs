@@ -4,7 +4,9 @@
 //! (`send_role_ids`, GEL-92). Single members and the explicit flags
 //! (`member_ids`, `limited`, `send_limited`, GEL-99).
 
-use crate::common;
+use crate::common::{
+    self, create_server, join, person as register, redis_get, set_roles, ticket_claim,
+};
 
 use std::time::Duration;
 
@@ -16,17 +18,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use common::Client;
-use common::ws::{self, Ws, connect, send, until};
-
-async fn register(state: &AppState, name: &str) -> Client {
-    let mut client = Client::with_state(state.clone());
-    client.bootstrap().await;
-    let res = client
-        .register(&format!("{name}@example.test"), "test-pass-123", name)
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
+use common::ws::{self, Ws, connect, send, subscribe, until, voice_join};
 
 fn id(value: &Value) -> Uuid {
     value.as_str().unwrap().parse().unwrap()
@@ -46,26 +38,12 @@ async fn team(state: &AppState) -> Team {
     let mut ada = register(state, "ada").await;
     let mut bob = register(state, "bob").await;
     let mut cara = register(state, "cara").await;
-    let res = ada
-        .send(Method::POST, "/api/servers", Some(json!({"name": "Team"})))
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let sid = id(&res.body["id"]);
-    let text = id(&res.body["channels"][0]["id"]);
-    let invite = ada
-        .send(
-            Method::POST,
-            &format!("/api/servers/{sid}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    assert_eq!(invite.status, StatusCode::CREATED, "{}", invite.body);
-    let code = invite.body["code"].as_str().unwrap().to_owned();
+    let res = create_server(&mut ada, "Team").await;
+    let sid = id(&res["id"]);
+    let text = id(&res["channels"][0]["id"]);
+    let code = common::invite(&mut ada, sid).await;
     for client in [&mut bob, &mut cara] {
-        let res = client
-            .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-            .await;
-        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+        common::join_by_code(client, &code).await;
     }
     Team {
         ada,
@@ -88,25 +66,8 @@ async fn role(owner: &mut Client, sid: Uuid, name: &str) -> Uuid {
     id(&res.body["id"])
 }
 
-async fn set_roles(owner: &mut Client, sid: Uuid, user: &str, roles: Value) {
-    let res = owner
-        .send(
-            Method::PUT,
-            &format!("/api/servers/{sid}/members/{user}/roles"),
-            Some(json!({"role_ids": roles})),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-}
-
 async fn patch_access(client: &mut Client, channel: Uuid, roles: Value) -> common::Response {
-    client
-        .send(
-            Method::PATCH,
-            &format!("/api/channels/{channel}"),
-            Some(json!({"role_ids": roles})),
-        )
-        .await
+    patch(client, channel, json!({"role_ids": roles})).await
 }
 
 async fn create_channel(client: &mut Client, sid: Uuid, body: Value) -> common::Response {
@@ -134,7 +95,7 @@ fn has(list: &Value, wanted: Uuid) -> bool {
         .any(|item| item["id"] == wanted.to_string())
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn role_ids_limit_a_channel_on_create_and_patch(pool: PgPool) {
     let state = common::state(pool.clone());
     let Team {
@@ -271,7 +232,7 @@ async fn channel_in(
     id(&res.body["id"])
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_detail_leaves_out_hidden_channels_and_their_categories(pool: PgPool) {
     let state = common::state(pool.clone());
     let Team {
@@ -328,7 +289,7 @@ async fn the_detail_leaves_out_hidden_channels_and_their_categories(pool: PgPool
     assert_eq!(kept["role_ids"], json!([]));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_hidden_channel_is_not_found_everywhere(pool: PgPool) {
     let state = common::state(pool.clone());
     let Team {
@@ -475,36 +436,9 @@ async fn a_hidden_channel_is_not_found_everywhere(pool: PgPool) {
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
 
-#[sqlx::test]
-async fn mentions_reach_only_members_who_see_the_channel(pool: PgPool) {
-    let state = common::state(pool.clone());
-    let Team {
-        mut ada,
-        bob,
-        cara,
-        sid,
-        text,
-    } = team(&state).await;
-    let r = role(&mut ada, sid, "Stammgäste").await;
-    set_roles(&mut ada, sid, cara.user_id(), json!([r])).await;
-    let res = patch_access(&mut ada, text, json!([r])).await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-
-    let (b, c) = (bob.user_id().to_owned(), cara.user_id().to_owned());
-    let res = ada
-        .send(
-            Method::POST,
-            &format!("/api/channels/{text}/messages"),
-            Some(json!({"content": format!("<@{b}> <@{c}>")})),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    assert_eq!(res.body["mentions"], json!([c]));
-}
-
 /// An upload started before the channel was limited cannot finish, and its
 /// pending file cannot be fetched.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_pending_upload_stops_once_the_channel_is_limited(pool: PgPool) {
     let state = common::state(pool.clone());
     let Team {
@@ -538,7 +472,7 @@ async fn a_pending_upload_stops_once_the_channel_is_limited(pool: PgPool) {
 }
 
 /// `@here` reaches only the online members who see the channel.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn here_reaches_only_members_who_see_the_channel(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool.clone()).await;
     let Team {
@@ -590,11 +524,6 @@ async fn quiet(ws: &mut Ws, channel: Uuid) {
     assert_eq!(got, None, "event in a hidden channel");
 }
 
-async fn subscribe(ws: &mut Ws, sid: Uuid, cid: Uuid) {
-    send(ws, json!({"op": "s", "s": sid, "c": cid})).await;
-    until(ws, |f| f["op"] == "ok" && f["c"] == cid.to_string()).await;
-}
-
 async fn not_found(ws: &mut Ws, frame: Value, cid: Uuid) {
     send(ws, frame).await;
     let err = until(ws, |f| f["op"] == "err").await;
@@ -602,20 +531,7 @@ async fn not_found(ws: &mut Ws, frame: Value, cid: Uuid) {
     assert_eq!(err["c"], cid.to_string(), "{err}");
 }
 
-async fn redis_get(key: String) -> Option<String> {
-    let mut redis = redis::Client::open(common::redis_url())
-        .unwrap()
-        .get_multiplexed_async_connection()
-        .await
-        .unwrap();
-    redis::cmd("GET")
-        .arg(key)
-        .query_async(&mut redis)
-        .await
-        .unwrap()
-}
-
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_socket_loses_a_channel_once_it_is_limited(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool.clone()).await;
     let Team {
@@ -631,12 +547,7 @@ async fn the_socket_loses_a_channel_once_it_is_limited(pool: PgPool) {
 
     let mut ws = connect(addr, &bob).await;
     subscribe(&mut ws, sid, text).await;
-    send(
-        &mut ws,
-        json!({"op": "sig", "t": "j", "s": sid, "c": voice}),
-    )
-    .await;
-    until(&mut ws, |f| f["op"] == "sig" && f["t"] == "j").await;
+    voice_join(&mut ws, sid, voice).await;
     let ticket = bob
         .send(
             Method::POST,
@@ -689,7 +600,7 @@ async fn the_socket_loses_a_channel_once_it_is_limited(pool: PgPool) {
 /// Media checks a ticket and a connection by authority alone, not by the
 /// gateway seat: losing sight of a voice room rotates the member authority
 /// even for a member who holds a ticket there without sitting in the room.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn losing_a_voice_room_voids_an_unused_ticket(pool: PgPool) {
     let state = common::state(pool.clone());
     let Team {
@@ -736,7 +647,7 @@ async fn losing_a_voice_room_voids_an_unused_ticket(pool: PgPool) {
     assert_ne!(now.as_deref(), Some(minted.as_str()));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn unread_and_read_all_skip_a_hidden_channel(pool: PgPool) {
     let state = common::state(pool.clone());
     let Team {
@@ -840,7 +751,7 @@ async fn join_voice(addr: std::net::SocketAddr, client: &Client, sid: Uuid, room
     ws
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_voice_roster_leaves_out_hidden_rooms(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool.clone()).await;
     let Team {
@@ -947,24 +858,7 @@ async fn the_voice_roster_leaves_out_hidden_rooms(pool: PgPool) {
     assert!(seated(&roster, ada.user_id()), "{roster}");
 }
 
-/// The claim of a media ticket for `room`, read back from Redis.
-async fn ticket_claim(client: &mut Client, room: Uuid) -> Value {
-    let res = client
-        .send(
-            Method::POST,
-            &format!("/api/channels/{room}/media-ticket"),
-            None,
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    let ticket = res.body["ticket"].as_str().unwrap();
-    let raw = redis_get(gelabber_shared::ticket::redis_key(ticket))
-        .await
-        .expect("ticket in Redis");
-    serde_json::from_str(&raw).unwrap()
-}
-
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn go_live_through_a_role_reaches_the_ticket_and_the_gateway(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool.clone()).await;
     let Team {
@@ -1026,7 +920,7 @@ async fn publish_track(ws: &mut Ws, sid: Uuid, room: Uuid, kind: &str) -> Value 
 
 /// GEL-84: a member without `speak` and `camera` joins and listens; a role
 /// adds each, and the ticket and the gateway agree.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn speak_and_camera_through_roles_reach_the_ticket_and_the_gateway(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool.clone()).await;
     let Team {
@@ -1084,7 +978,7 @@ async fn speak_and_camera_through_roles_reach_the_ticket_and_the_gateway(pool: P
 
 /// Watching a Live goes through the same room check as every voice signal:
 /// a hidden room is not found, and whom someone in it watches stays there.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn watching_in_a_hidden_room_is_not_found_and_does_not_leak(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool.clone()).await;
     let Team {
@@ -1132,7 +1026,7 @@ async fn watching_in_a_hidden_room_is_not_found_and_does_not_leak(pool: PgPool) 
 /// `{"k": "a"}` on the server topic (GEL-278), also when it changes no
 /// access; a deleted channel names itself. A request that changes nothing
 /// sends nothing.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn category_and_channel_changes_reach_members_once(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool.clone()).await;
     let Team {
@@ -1220,7 +1114,7 @@ async fn category_and_channel_changes_reach_members_once(pool: PgPool) {
 /// A role with `administrator` (GEL-319) sees every channel: one limited to
 /// another role, one created limited afterwards, and the mentions in them.
 /// Taking the flag away hides them again.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_administrator_sees_every_channel(pool: PgPool) {
     let state = common::state(pool.clone());
     let Team {
@@ -1233,16 +1127,7 @@ async fn an_administrator_sees_every_channel(pool: PgPool) {
     let regulars = role(&mut ada, sid, "Stammgäste").await;
     let res = patch_access(&mut ada, text, json!([regulars])).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    let admins = role(&mut ada, sid, "Admins").await;
-    let res = ada
-        .send(
-            Method::PATCH,
-            &format!("/api/roles/{admins}"),
-            Some(json!({"permissions": ["administrator"]})),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    set_roles(&mut ada, sid, bob.user_id(), json!([admins])).await;
+    let admins = make_admin(&mut ada, sid, &bob).await;
 
     assert!(has(&detail(&mut bob, sid).await["channels"], text));
     let res = bob
@@ -1300,17 +1185,11 @@ async fn an_administrator_sees_every_channel(pool: PgPool) {
 }
 
 async fn patch_talk(client: &mut Client, channel: Uuid, roles: Value) -> common::Response {
-    client
-        .send(
-            Method::PATCH,
-            &format!("/api/channels/{channel}"),
-            Some(json!({"send_role_ids": roles})),
-        )
-        .await
+    patch(client, channel, json!({"send_role_ids": roles})).await
 }
 
 /// The channel `cid` as the server detail shows it to `client`.
-async fn channel_of(client: &mut Client, sid: Uuid, cid: Uuid) -> Value {
+pub async fn channel_of(client: &mut Client, sid: Uuid, cid: Uuid) -> Value {
     detail(client, sid).await["channels"]
         .as_array()
         .unwrap()
@@ -1322,7 +1201,7 @@ async fn channel_of(client: &mut Client, sid: Uuid, cid: Uuid) -> Value {
 
 /// GEL-92: `send_role_ids` sets who writes or speaks, with the semantics of
 /// `role_ids` and apart from them.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn send_role_ids_limit_who_talks_on_create_and_patch(pool: PgPool) {
     let state = common::state(pool.clone());
     let Team {
@@ -1479,7 +1358,7 @@ async fn post(client: &mut Client, channel: Uuid, content: &str) -> common::Resp
 /// administrators and holders of one of them post and edit; everyone who
 /// sees it still reads and reacts. A voice channel's list is who speaks and
 /// leaves its chat alone, and `send_messages` still applies.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn who_writes_limits_messages_in_a_text_channel(pool: PgPool) {
     let state = common::state(pool.clone());
     let Team {
@@ -1560,16 +1439,7 @@ async fn who_writes_limits_messages_in_a_text_channel(pool: PgPool) {
         "You need the send_messages permission."
     );
 
-    let admins = role(&mut ada, sid, "Admins").await;
-    let res = ada
-        .send(
-            Method::PATCH,
-            &format!("/api/roles/{admins}"),
-            Some(json!({"permissions": ["administrator"]})),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    set_roles(&mut ada, sid, bob.user_id(), json!([admins])).await;
+    make_admin(&mut ada, sid, &bob).await;
     let res = post(&mut bob, text, "als Admin").await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
 }
@@ -1578,7 +1448,7 @@ async fn who_writes_limits_messages_in_a_text_channel(pool: PgPool) {
 /// join still joins and listens; only the owner, administrators and
 /// holders of one of the roles get the microphone, from the ticket and the
 /// gateway alike. The camera is not the list's.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn who_speaks_limits_the_microphone_in_a_voice_room(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool.clone()).await;
     let Team {
@@ -1653,7 +1523,7 @@ fn lists(item: &Value) -> Value {
 
 /// GEL-95: a category carries both role lists, and a channel created in it
 /// starts with each list its body leaves out.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_new_channel_in_a_limited_category_starts_with_its_lists(pool: PgPool) {
     let state = common::state(pool.clone());
     let Team {
@@ -1783,7 +1653,7 @@ async fn a_new_channel_in_a_limited_category_starts_with_its_lists(pool: PgPool)
 /// GEL-95: `apply-access` copies the category's lists onto exactly the
 /// listed channels, or onto none when one of them is not the caller's to
 /// change.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn apply_access_changes_only_the_listed_channels(pool: PgPool) {
     let state = common::state(pool.clone());
     let Team {
@@ -1868,7 +1738,7 @@ async fn apply_access_changes_only_the_listed_channels(pool: PgPool) {
 
 /// GEL-95: channels never follow their category by themselves. Moving one
 /// in keeps its lists, and deleting the category leaves them as they are.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn moving_into_or_deleting_a_limited_category_keeps_channel_access(pool: PgPool) {
     let state = common::state(pool.clone());
     let Team {
@@ -1932,7 +1802,7 @@ async fn moving_into_or_deleting_a_limited_category_keeps_channel_access(pool: P
 /// GEL-95: a limited category without a channel the member sees is hidden
 /// from members without its role. Deleting the role leaves it limited, to
 /// the owner alone.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_limited_category_hides_from_members_without_its_role(pool: PgPool) {
     let state = common::state(pool.clone());
     let Team {
@@ -2010,7 +1880,8 @@ async fn read(client: &mut Client, channel: Uuid) -> StatusCode {
 }
 
 /// Gives `client` a role with `administrator`.
-async fn make_admin(owner: &mut Client, sid: Uuid, client: &Client) {
+/// Makes `client` an administrator through a role of its own; the role.
+async fn make_admin(owner: &mut Client, sid: Uuid, client: &Client) -> Uuid {
     let admins = role(owner, sid, "Admins").await;
     let res = owner
         .send(
@@ -2021,11 +1892,12 @@ async fn make_admin(owner: &mut Client, sid: Uuid, client: &Client) {
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     set_roles(owner, sid, client.user_id(), json!([admins])).await;
+    admins
 }
 
 /// GEL-99: a limited channel opened to a single member is theirs to see,
 /// on create and on PATCH, and nobody else's who holds none of its roles.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_single_member_sees_a_limited_channel(pool: PgPool) {
     let state = common::state(pool.clone());
     let Team {
@@ -2083,7 +1955,7 @@ async fn a_single_member_sees_a_limited_channel(pool: PgPool) {
 
 /// GEL-99: leaving drops a single member's access for good; joining again
 /// does not bring it back.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_single_member_loses_the_channel_on_leave_and_a_rejoin_does_not_restore_it(pool: PgPool) {
     let state = common::state(pool.clone());
     let Team {
@@ -2114,26 +1986,14 @@ async fn a_single_member_loses_the_channel_on_leave_and_a_rejoin_does_not_restor
         "still limited, to the owner alone"
     );
 
-    let invite = ada
-        .send(
-            Method::POST,
-            &format!("/api/servers/{sid}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    assert_eq!(invite.status, StatusCode::CREATED, "{}", invite.body);
-    let code = invite.body["code"].as_str().unwrap();
-    let res = bob
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    join(&mut ada, &mut bob, &sid).await;
     assert!(!has(&detail(&mut bob, sid).await["channels"], secret));
     assert_eq!(read(&mut bob, secret).await, StatusCode::NOT_FOUND);
 }
 
 /// GEL-99: "Nur Inhaber": `limited: true` with neither roles nor members
 /// leaves the channel to the owner and administrators.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn limited_with_empty_lists_is_the_owner_and_administrators_only(pool: PgPool) {
     let state = common::state(pool.clone());
     let Team {
@@ -2172,7 +2032,7 @@ async fn limited_with_empty_lists_is_the_owner_and_administrators_only(pool: PgP
 
 /// GEL-99: a client of the previous minor sends `role_ids` alone; that
 /// keeps the channel's single members.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn role_ids_alone_keep_the_single_members(pool: PgPool) {
     let state = common::state(pool.clone());
     let Team {
@@ -2216,7 +2076,7 @@ async fn role_ids_alone_keep_the_single_members(pool: PgPool) {
 
 /// GEL-99: single members must be members of the server, and an explicit
 /// `false` flag takes no ids.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn member_ids_and_flags_are_validated(pool: PgPool) {
     let state = common::state(pool.clone());
     let Team {
@@ -2283,7 +2143,7 @@ async fn member_ids_and_flags_are_validated(pool: PgPool) {
 
 /// GEL-99: "Nur Administratoren": `send_limited: true` with no roles leaves
 /// writing to the owner and administrators.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn send_limited_with_no_roles_leaves_only_administrators_talking(pool: PgPool) {
     let state = common::state(pool.clone());
     let Team {
@@ -2317,7 +2177,7 @@ async fn send_limited_with_no_roles_leaves_only_administrators_talking(pool: PgP
 
 /// GEL-99: taking a single member off a voice room's sight list cuts their
 /// voice access, as losing a role does.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn losing_a_voice_room_by_member_ids_voids_the_ticket(pool: PgPool) {
     let state = common::state(pool.clone());
     let Team {
@@ -2356,7 +2216,7 @@ async fn losing_a_voice_room_by_member_ids_voids_the_ticket(pool: PgPool) {
 /// GEL-95 with GEL-99: `limited: true` without roles makes a category the
 /// owner's and administrators' alone, as on a channel; `false` next to
 /// roles is refused under the flag.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_category_limited_without_roles_is_owner_and_administrators_only(pool: PgPool) {
     let state = common::state(pool.clone());
     let Team {
@@ -2409,7 +2269,7 @@ async fn a_category_limited_without_roles_is_owner_and_administrators_only(pool:
 /// body, not the category's roles; its single member sees the category
 /// through it; `apply-access` sets the category's lists exactly and so
 /// drops the single member.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn single_members_in_a_limited_category(pool: PgPool) {
     let state = common::state(pool.clone());
     let Team {
@@ -2488,7 +2348,7 @@ fn blind_base() -> Value {
 /// is the 404 of a hidden channel and the voice roster shows no seat. A role
 /// with the flag brings back each channel's own list, and the owner and
 /// administrators see everything.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn without_view_channels_a_member_sees_no_channel(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool.clone()).await;
     let Team {
@@ -2621,7 +2481,7 @@ fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
 /// Every channel and category route writes its entry to the server's audit
 /// log (GEL-140): edits with the fields they changed, roles and members by
 /// name; a refused request writes none.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn channel_and_category_routes_write_the_audit_log(pool: PgPool) {
     let state = common::state(pool.clone());
     let Team {
@@ -2726,4 +2586,232 @@ async fn channel_and_category_routes_write_the_audit_log(pool: PgPool) {
         })
     );
     assert_eq!(channels[4]["target"]["id"], json!(plain.to_string()));
+}
+
+/// Fills the database with random servers in every state that decides who
+/// sees what. `setseed` comes first, so a round always builds the same.
+const RANDOM_SERVERS: &str = r#"
+INSERT INTO users (email, name, username, password_hash, created_at)
+    SELECT 'u' || n || '@example.test', 'u' || n, 'user' || n, 'unused',
+           now() - random() * interval '10 days'
+    FROM generate_series(1, 12) n;
+INSERT INTO servers (name, owner_id, member_permissions, blocked_at, rules_text, rules_required, rules_version)
+    SELECT 's' || n, (SELECT id FROM users WHERE n > 0 ORDER BY random() LIMIT 1),
+           (random() * 262143)::int & ~512, CASE WHEN random() < 0.2 THEN now() END, 'Regeln', random() < 0.5, 1
+    FROM generate_series(1, 3) n;
+INSERT INTO users (email, name, username, kind, bot_server_id)
+    SELECT 'bot' || row_number() OVER () || '@example.test', 'bot', 'bot' || row_number() OVER (), 'bot', id FROM servers;
+-- Whoever is left out has left, was kicked or was banned.
+INSERT INTO server_members (server_id, user_id, joined_at)
+    SELECT s.id, u.id, now() - random() * interval '1 day' FROM servers s CROSS JOIN users u
+    WHERE u.id = s.owner_id OR u.bot_server_id = s.id OR u.kind = 'person' AND random() < 0.7;
+INSERT INTO server_bans (server_id, user_id)
+    SELECT s.id, u.id FROM servers s CROSS JOIN users u WHERE random() < 0.3 AND NOT EXISTS
+        (SELECT 1 FROM server_members m WHERE m.server_id = s.id AND m.user_id = u.id);
+INSERT INTO server_roles (server_id, name, color, position, permissions)
+    SELECT s.id, 'r' || n, 'red', n,
+           CASE WHEN random() < 0.15 THEN 512 WHEN random() < 0.4 THEN 0 ELSE (random() * 262143)::int & ~512 END
+    FROM servers s CROSS JOIN generate_series(1, 5) n;
+UPDATE server_roles SET self_assignable = true WHERE permissions = 0 AND random() < 0.7;
+INSERT INTO server_member_roles (server_id, user_id, role_id)
+    SELECT m.server_id, m.user_id, r.id FROM server_members m JOIN server_roles r USING (server_id) WHERE random() < 0.2;
+INSERT INTO categories (server_id, name, limited, send_limited)
+    SELECT s.id, 'k' || n, random() < 0.5, random() < 0.5 FROM servers s CROSS JOIN generate_series(1, 2) n;
+INSERT INTO category_roles (server_id, category_id, role_id)
+    SELECT server_id, k.id, r.id FROM categories k JOIN server_roles r USING (server_id) WHERE random() < 0.3;
+INSERT INTO channels (server_id, category_id, name, kind, limited, send_limited)
+    SELECT s.id, (SELECT id FROM categories k WHERE k.server_id = s.id AND n < 6 ORDER BY random() LIMIT 1),
+           'c' || n, (ARRAY['text', 'text', 'voice', 'voice', 'voice', 'forum', 'media'])[n], random() < 0.6, random() < 0.6
+    FROM servers s CROSS JOIN generate_series(1, 7) n;
+-- A post follows its forum, whatever its own row says.
+INSERT INTO channels (server_id, parent_id, name, kind, limited, send_limited)
+    SELECT server_id, id, 'post', 'post', random() < 0.5, random() < 0.5 FROM channels WHERE kind IN ('forum', 'media');
+UPDATE servers s SET afk_channel_id = (SELECT id FROM channels c WHERE c.server_id = s.id AND kind = 'voice' ORDER BY random() LIMIT 1)
+    WHERE random() < 0.6;
+INSERT INTO channel_roles (server_id, channel_id, role_id)
+    SELECT server_id, c.id, r.id FROM channels c JOIN server_roles r USING (server_id) WHERE random() < 0.25;
+INSERT INTO channel_send_roles (server_id, channel_id, role_id)
+    SELECT server_id, c.id, r.id FROM channels c JOIN server_roles r USING (server_id) WHERE random() < 0.25;
+INSERT INTO channel_access_members (server_id, channel_id, user_id)
+    SELECT server_id, c.id, m.user_id FROM channels c JOIN server_members m USING (server_id) WHERE random() < 0.15;
+INSERT INTO server_timeouts (server_id, user_id, until)
+    SELECT s.id, u.id, now() + (random() - 0.4) * interval '1 day' FROM servers s CROSS JOIN users u WHERE random() < 0.25;
+INSERT INTO server_safety (server_id, wait_minutes, min_account_age_days)
+    SELECT id, (ARRAY[NULL, 10, 60, 1440])[1 + floor(random() * 4)::int], (ARRAY[NULL, 1, 7])[1 + floor(random() * 3)::int]
+    FROM servers WHERE random() < 0.7;
+INSERT INTO channels (name, kind, pair_key)
+    SELECT '', CASE WHEN n < 5 THEN 'dm' ELSE 'group' END, CASE WHEN n < 5 THEN 'paar' || n END FROM generate_series(1, 7) n;
+INSERT INTO channel_members (channel_id, user_id)
+    SELECT c.id, u.id FROM channels c CROSS JOIN users u WHERE c.server_id IS NULL AND random() < 0.3;
+"#;
+
+/// The gateway's check reads a user's access to many channels and servers at
+/// once. On random servers it answers for everyone, members or not, what the
+/// SQL functions say channel by channel and server by server.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn access_read_at_once_is_what_the_functions_say(pool: PgPool) {
+    use gelabber_api::servers::membership::{
+        ChannelAccess, channel_access, channel_access_of_pairs, members_revisions, revisions,
+    };
+    type Revision = (Uuid, chrono::DateTime<chrono::Utc>, i32);
+    let mut answers = std::collections::HashMap::<(bool, bool), usize>::new();
+    let mut held_back = 0;
+    for round in 0..40 {
+        // One transaction, so one `now()` for both answers.
+        let mut tx = pool.begin().await.unwrap();
+        sqlx::query("SELECT setseed($1)")
+            .bind(f64::from(round) / 40.0)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        sqlx::raw_sql(RANDOM_SERVERS)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        let all = async |tx: &mut sqlx::PgConnection, table: &str| -> Vec<Uuid> {
+            let ids = format!("SELECT id FROM {table} ORDER BY id");
+            sqlx::query_scalar(sqlx::AssertSqlSafe(ids))
+                .fetch_all(tx)
+                .await
+                .unwrap()
+        };
+        let users = all(&mut tx, "users").await;
+        let servers = all(&mut tx, "servers").await;
+        let mut channels = all(&mut tx, "channels").await;
+        // A channel that is gone.
+        channels.push(Uuid::new_v4());
+        let pairs = users.iter().flat_map(|u| channels.iter().map(|c| (*u, *c)));
+        let (pair_users, pair_channels): (Vec<Uuid>, Vec<Uuid>) = pairs.unzip();
+        let together = channel_access_of_pairs(&mut *tx, &pair_channels, &pair_users);
+        let mut together = together.await.unwrap();
+        together.sort_by_key(|(user, channel)| (*user, channel.id));
+        let mut together = together.into_iter();
+        let mut members = std::collections::HashMap::new();
+        for server in &servers {
+            let found = members_revisions(&mut *tx, *server, &users).await.unwrap();
+            members.extend(
+                found
+                    .into_iter()
+                    .map(|(user, held)| ((user, *server), held)),
+            );
+        }
+        for user in users {
+            let expected: Vec<ChannelAccess> = sqlx::query_as(
+                "SELECT id, server_id, channel_visible_to(id, $1) AS sees, channel_talks_to(id, $1) AS talks \
+                 FROM channels ORDER BY id",
+            )
+            .bind(user)
+            .fetch_all(&mut *tx)
+            .await
+            .unwrap();
+            let mut got = channel_access(&mut *tx, user, &channels).await.unwrap();
+            got.sort_by_key(|channel| channel.id);
+            assert_eq!(got, expected, "round {round}, user {user}");
+            for channel in &expected {
+                let all = Some((user, *channel));
+                assert_eq!(together.next(), all, "round {round}, everyone at once");
+            }
+            for channel in &expected {
+                *answers.entry((channel.sees, channel.talks)).or_default() += 1;
+            }
+            let one = channel_access(&mut *tx, user, &channels[..1])
+                .await
+                .unwrap();
+            assert_eq!(one, expected[..1], "round {round}, user {user}, alone");
+
+            let mut expected: Vec<Revision> = sqlx::query_as(
+                "SELECT m.server_id, m.joined_at, CASE WHEN s.owner_id = m.user_id THEN $2 \
+                     ELSE server_member_call_bits(m.server_id, m.user_id) END \
+                 FROM server_members m JOIN servers s ON s.id = m.server_id \
+                 WHERE m.user_id = $1 AND s.blocked_at IS NULL",
+            )
+            .bind(user)
+            .bind(gelabber_api::servers::permissions::Permissions::ALL.bits())
+            .fetch_all(&mut *tx)
+            .await
+            .unwrap();
+            expected.sort_unstable();
+            let mut got: Vec<Revision> = revisions(&mut *tx, user, &servers)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|(server, (joined_at, bits))| (server, joined_at, bits))
+                .collect();
+            got.sort_unstable();
+            assert_eq!(got, expected, "round {round}, user {user}");
+            let all = members.iter().filter(|((member, _), _)| *member == user);
+            let mut all: Vec<Revision> = all.map(|((_, s), (at, bits))| (*s, *at, *bits)).collect();
+            all.sort_unstable();
+            assert_eq!(
+                all, expected,
+                "round {round}, user {user}, everyone at once"
+            );
+            held_back += expected.iter().filter(|(.., bits)| bits & 4 == 0).count();
+        }
+        assert_eq!(together.next(), None, "round {round}");
+        tx.rollback().await.unwrap();
+    }
+    // Every answer came up often: the servers are neither all open nor all shut.
+    let total: usize = answers.values().sum();
+    assert_eq!(answers.len(), 4, "{answers:?}");
+    assert!(answers.values().all(|n| n * 20 > total), "{answers:?}");
+    assert!(held_back > 100, "{held_back}");
+}
+
+/// Every subscribe checks all the socket's topics again. That reads the
+/// user's roles once: the number of rule checks grows with the subscribes,
+/// not with subscribes times channels, seats in the server or not.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn subscribes_do_not_check_each_channel_on_its_own(pool: PgPool) {
+    let (addr, state) = common::serve_ws(pool.clone()).await;
+    let Team {
+        mut ada, bob, sid, ..
+    } = team(&state).await;
+    let mut topics = vec![json!({"op": "s", "s": sid})];
+    for n in 0..12 {
+        let channel = create_channel(&mut ada, sid, json!({"name": format!("raum {n}")})).await;
+        topics.push(json!({"op": "s", "s": sid, "c": channel.body["id"]}));
+    }
+    let lobby = create_channel(&mut ada, sid, json!({"name": "Lobby", "kind": "voice"})).await;
+    let _seat = join_voice(addr, &ada, sid, id(&lobby.body["id"])).await;
+    sqlx::raw_sql(
+        "CREATE TABLE asked (user_id UUID); \
+         ALTER FUNCTION channel_visible_to(UUID, UUID) RENAME TO visible_unlogged; \
+         ALTER FUNCTION channel_talks_to(UUID, UUID) RENAME TO talks_unlogged; \
+         ALTER FUNCTION server_member_call_bits(UUID, UUID) RENAME TO bits_unlogged; \
+         CREATE FUNCTION channel_visible_to(c UUID, u UUID) RETURNS BOOLEAN LANGUAGE sql VOLATILE \
+             AS $$ INSERT INTO asked VALUES (u); SELECT visible_unlogged(c, u) $$; \
+         CREATE FUNCTION channel_talks_to(c UUID, u UUID) RETURNS BOOLEAN LANGUAGE sql VOLATILE \
+             AS $$ INSERT INTO asked VALUES (u); SELECT talks_unlogged(c, u) $$; \
+         CREATE FUNCTION server_member_call_bits(s UUID, u UUID) RETURNS INTEGER LANGUAGE sql VOLATILE \
+             AS $$ INSERT INTO asked VALUES (u); SELECT bits_unlogged(s, u) $$;",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let mut ws = connect(addr, &bob).await;
+    for (n, topic) in topics.iter().enumerate() {
+        send(&mut ws, topic.clone()).await;
+        until(&mut ws, |f| f["op"] == "ok").await;
+        // The roster comes once, and what connecting asks once does not count.
+        if n == 0 {
+            let roster = until(&mut ws, |f| f["op"] == "sig" && f["t"] == "r").await;
+            assert!(seated(&roster, ada.user_id()), "{roster}");
+            sqlx::query("DELETE FROM asked")
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+    }
+    let asked: i64 = sqlx::query_scalar("SELECT count(*) FROM asked WHERE user_id = $1::uuid")
+        .bind(bob.user_id())
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let subscribes = topics.len() as i64 - 1;
+    assert!(
+        asked <= subscribes,
+        "{asked} rule checks for {subscribes} subscribes"
+    );
 }

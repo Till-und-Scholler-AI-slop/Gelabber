@@ -17,6 +17,7 @@ import { contextPage, contextRows, type ContextParam } from "./contextPages.ts";
 import type { Anchor } from "./messageJump.ts";
 import type { Message } from "./types.ts";
 import { Button } from "../components/ui/Button.tsx";
+import { SkeletonRows } from "../components/ui/Skeleton.tsx";
 import { personName } from "../components/personName.ts";
 
 /** Closer to an end than this, in px, the next page that way is read. */
@@ -27,13 +28,11 @@ export function MessageContextView({
   messageId,
   target = messageId,
   at,
-  onBack,
-  onClose,
-  closeLabel,
   renderMessage,
   placeRef,
   listed,
   onJoin,
+  underPills = false,
 }: {
   channelId: string;
   /** The message the view is read around. */
@@ -43,12 +42,6 @@ export function MessageContextView({
   /** Where it opens: this row this far from the top. By default the framed
    * message in the middle, focused. */
   at?: Anchor;
-  /** Back to the search hits; absent when no search led here. */
-  onBack?: () => void;
-  /** "Zurück zum Chat"; absent, the view has no bar. */
-  onClose?: () => void;
-  /** By default "Zurück zum Chat". */
-  closeLabel?: string;
   renderMessage: (message: Message) => ReactNode;
   /** The row on top as the reader leaves it, for "Zurück zur vorherigen
    * Stelle". */
@@ -58,6 +51,8 @@ export function MessageContextView({
   /** The newest message is here and the reader scrolled to a row the live
    * list has: the list takes over at that row (GEL-314). */
   onJoin?: (anchor: Anchor) => void;
+  /** The jump pills lie over the view: room for them below the last row. */
+  underPills?: boolean;
 }) {
   const t = useT(chat);
   const day = useLocalDay();
@@ -200,27 +195,14 @@ export function MessageContextView({
   const missing =
     query.error instanceof ApiError &&
     ["not_found", "forbidden"].includes(query.error.code);
-  const bar = onBack || onClose;
   return (
     <section
       className="flex min-h-0 flex-1 flex-col"
       aria-label={t("context.label")}
     >
-      {bar ? (
-        <div className="flex flex-wrap gap-2 border-b p-3">
-          {onBack ? (
-            <Button onClick={onBack}>{t("context.backToResults")}</Button>
-          ) : null}
-          {onClose ? (
-            <Button onClick={onClose}>
-              {closeLabel ?? t("pane.backToChat")}
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
       <div
         ref={list}
-        className="min-h-0 flex-1 overflow-y-auto py-3"
+        className={`min-h-0 flex-1 overflow-y-auto py-3 ${underPills ? "lr-under-pills lr-pill-space" : ""}`}
         style={{ overflowAnchor: "none" }}
         aria-busy={query.isFetching || undefined}
         onScroll={() => {
@@ -260,11 +242,7 @@ export function MessageContextView({
         }}
       >
         <div ref={content}>
-          {query.isPending ? (
-            <p role="status" className="px-4">
-              {t("context.loading")}
-            </p>
-          ) : null}
+          {query.isPending ? <SkeletonRows count={6} avatars /> : null}
           {failed ? (
             <div role="alert" className="px-4">
               <p>{t(missing ? "context.missing" : "context.failed")}</p>

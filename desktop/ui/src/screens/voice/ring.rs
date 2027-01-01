@@ -1,4 +1,4 @@
-//! "Leute holen" (voice/RingDialog.tsx, GEL-202): whoever may still join
+//! "Mitglieder anrufen" (voice/RingDialog.tsx, GEL-202): whoever may still join
 //! the call, to ring them into it. And "Beitreten" on a ring, from its card
 //! (shell/overlays/message_toasts.rs) or its system notification.
 
@@ -12,10 +12,12 @@ use gelabber_i18n::{common, voice as texts};
 use parking_lot::Mutex;
 use uuid::Uuid;
 
+use super::place::Guest;
 use super::session::{self, Join, Way};
 use crate::app::AppCtx;
 use crate::icons::Icon;
 use crate::route::Route;
+use crate::screens::server_settings::roles;
 use crate::screens::shell::overlays::picker::{self, PickerState, Row, RowIcon};
 use crate::task::{Pending, poll};
 use crate::widgets::{Button, Modal};
@@ -112,8 +114,7 @@ impl Dialog {
 
     /// Whoever can be rung and matches the search, by name.
     fn rows(&self, app: &AppCtx) -> Vec<(Uuid, Row)> {
-        let wanted = self.picker.query.trim().to_lowercase();
-        let matches = |name: &str| name.to_lowercase().contains(&wanted);
+        let matches = |name: &str| roles::matches(name, &self.picker.query);
         let mut rows = app.client.with_state(|s| {
             let Some(detail) = s.detail(self.server) else {
                 return Vec::new();
@@ -134,7 +135,6 @@ impl Dialog {
                         let row = Row {
                             label: member.name.clone(),
                             detail: None,
-                            note: None,
                             trailing: asked.then(|| texts::ring_asked().to_owned()),
                             icon: RowIcon::Avatar {
                                 id: Some(member.user_id),
@@ -158,21 +158,84 @@ impl Dialog {
     }
 }
 
-/// Opens "Leute holen" for the call in `channel`.
+impl Dialog {
+    fn new(app: &AppCtx, server: Uuid, channel: Uuid) -> Self {
+        let mut dialog = Self {
+            server,
+            channel,
+            picker: PickerState::default(),
+            inside: Vec::new(),
+            loading: None,
+            members: None,
+            failed: false,
+            again: None,
+            ringing: None,
+        };
+        dialog.read(app);
+        dialog
+    }
+
+    fn ring(&mut self, app: &AppCtx, user: Uuid) {
+        let (http, channel) = (app.client.http().clone(), self.channel);
+        self.ringing = Some(Pending::spawn(app.client, async move {
+            http.ring_member(channel, user).await
+        }));
+    }
+}
+
+/// Whoever is online and could be fetched, for the stage: by name, and
+/// their rings.
+#[derive(Clone)]
+pub(super) struct Candidates(Slot);
+
+impl Candidates {
+    /// Of the call in `channel`, read once per stay and followed from there.
+    pub(super) fn of(
+        ctx: &egui::Context,
+        app: &mut AppCtx,
+        server: Uuid,
+        channel: Uuid,
+    ) -> (Self, Vec<Guest>) {
+        let id = Id::unique("gelabber-stage-candidates");
+        let frame = ctx.cumulative_frame_nr();
+        let kept = ctx
+            .data(|d| d.get_temp::<(Slot, u64)>(id))
+            .filter(|(slot, last)| last + 1 >= frame && slot.lock().channel == channel)
+            .map(|(slot, _)| slot);
+        let slot = kept.unwrap_or_else(|| Arc::new(Mutex::new(Dialog::new(app, server, channel))));
+        ctx.data_mut(|d| d.insert_temp(id, (slot.clone(), frame)));
+        let mut dialog = slot.lock();
+        dialog.follow(ctx, app);
+        let online = |user| {
+            let status = app.client.with_state(|s| s.presence_of(server, user));
+            status != gelabber_client::PresenceStatus::Offline
+        };
+        let people = dialog
+            .rows(app)
+            .into_iter()
+            .filter(|(id, _)| online(*id))
+            .map(|(id, row)| Guest {
+                id,
+                asked: row.disabled,
+                avatar: match row.icon {
+                    RowIcon::Avatar { url, .. } => url,
+                    _ => None,
+                },
+                name: row.label,
+            })
+            .collect();
+        drop(dialog);
+        (Self(slot), people)
+    }
+
+    pub(super) fn ring(&self, app: &AppCtx, user: Uuid) {
+        self.0.lock().ring(app, user);
+    }
+}
+
+/// Opens "Mitglieder anrufen" for the call in `channel`.
 pub fn open(ctx: &egui::Context, app: &AppCtx, server: Uuid, channel: Uuid) {
-    let mut dialog = Dialog {
-        server,
-        channel,
-        picker: PickerState::default(),
-        inside: Vec::new(),
-        loading: None,
-        members: None,
-        failed: false,
-        again: None,
-        ringing: None,
-    };
-    dialog.read(app);
-    let slot: Slot = Arc::new(Mutex::new(dialog));
+    let slot: Slot = Arc::new(Mutex::new(Dialog::new(app, server, channel)));
     ctx.data_mut(|d| d.insert_temp(dialog_id(), Some(slot)));
 }
 
@@ -312,10 +375,7 @@ pub(super) fn show(ctx: &egui::Context, app: &mut AppCtx) {
         may_invite.then_some(&mut footer as &mut dyn FnMut(&mut Ui)),
     );
     if let Some(i) = picked {
-        let (http, user) = (app.client.http().clone(), users[i]);
-        dialog.ringing = Some(Pending::spawn(app.client, async move {
-            http.ring_member(channel, user).await
-        }));
+        dialog.ring(app, users[i]);
     }
     if retry {
         dialog.read(app);

@@ -3,7 +3,8 @@
 //! the 90-day sweep. Each instrumented route's own entry is checked next to
 //! that route's other tests.
 
-use crate::common;
+use crate::common::{self, create_server, join};
+use crate::roles::user;
 
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
@@ -11,43 +12,12 @@ use sqlx::PgPool;
 
 use common::Client;
 
-pub async fn user(pool: &PgPool, email: &str, name: &str) -> Client {
-    let mut client = Client::new(pool.clone());
-    client.bootstrap().await;
-    let res = client.register(email, "test-pass-123", name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
-
 /// A server of `owner` that `member` joined.
 pub async fn server_with(owner: &mut Client, member: &mut Client) -> String {
-    let res = owner
-        .send(
-            Method::POST,
-            "/api/servers",
-            Some(json!({ "name": "Team" })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let server_id = res.body["id"].as_str().unwrap().to_owned();
+    let res = create_server(owner, "Team").await;
+    let server_id = res["id"].as_str().unwrap().to_owned();
     join(owner, member, &server_id).await;
     server_id
-}
-
-pub async fn join(owner: &mut Client, member: &mut Client, server_id: &str) {
-    let invite = owner
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server_id}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    assert_eq!(invite.status, StatusCode::CREATED, "{}", invite.body);
-    let code = invite.body["code"].as_str().unwrap();
-    let res = member
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
 
 /// The first page of the server's log, optionally filtered (`actor=…&kind=…`).
@@ -71,7 +41,7 @@ pub async fn entries(client: &mut Client, server_id: &str, kind: &str) -> Vec<Va
         .clone()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn kick_ban_and_unban_are_logged_with_their_reason(pool: PgPool) {
     let mut owner = user(&pool, "owner@example.com", "Ada").await;
     let mut member = user(&pool, "member@example.com", "Bob").await;
@@ -118,7 +88,7 @@ async fn kick_ban_and_unban_are_logged_with_their_reason(pool: PgPool) {
     assert_eq!(log[1]["reason"], Value::Null);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_refused_kick_or_ban_writes_no_entry(pool: PgPool) {
     let mut owner = user(&pool, "owner@example.com", "Ada").await;
     let mut member = user(&pool, "member@example.com", "Bob").await;
@@ -158,7 +128,7 @@ async fn a_refused_kick_or_ban_writes_no_entry(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_log_is_for_the_owner_and_managers_and_moderators(pool: PgPool) {
     let mut owner = user(&pool, "owner@example.com", "Ada").await;
     let mut member = user(&pool, "member@example.com", "Bob").await;
@@ -209,7 +179,7 @@ async fn seed(pool: &PgPool, server_id: &str, actor: &str, action: &str, count: 
     .unwrap();
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_log_pages_by_fifty_newest_first_and_filters(pool: PgPool) {
     let mut owner = user(&pool, "owner@example.com", "Ada").await;
     let mut member = user(&pool, "member@example.com", "Bob").await;
@@ -271,7 +241,7 @@ async fn the_log_pages_by_fifty_newest_first_and_filters(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn entries_outlive_deleted_accounts(pool: PgPool) {
     let mut owner = user(&pool, "owner@example.com", "Ada").await;
     let mut member = user(&pool, "member@example.com", "Bob").await;
@@ -309,7 +279,7 @@ async fn entries_outlive_deleted_accounts(pool: PgPool) {
     assert_eq!(log[0]["reason"], "Spam");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_sweep_removes_entries_older_than_ninety_days(pool: PgPool) {
     let mut owner = user(&pool, "owner@example.com", "Ada").await;
     let mut member = user(&pool, "member@example.com", "Bob").await;

@@ -25,7 +25,6 @@ beforeEach(async () => {
     open: false,
     width: null,
     panel: null,
-    kino: false,
     page: null,
     asked: null,
   });

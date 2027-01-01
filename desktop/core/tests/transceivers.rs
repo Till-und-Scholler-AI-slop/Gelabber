@@ -7,15 +7,14 @@
 
 mod common;
 
-use common::{Server, blocking};
-use gelabber_media_core::{Audio, Device, Direction, Engine, Source, Transport, VideoFrame};
+use common::{Server, at_server, blocking};
+use gelabber_media_core::{Audio, Direction, Engine, Source, VideoFrame};
 use mediasoup::prelude::*;
 // Trait methods (id, consume); the name is taken by the native transport.
-use mediasoup::prelude::Transport as _;
 use serde_json::json;
 use std::{
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicU64, Ordering},
     },
     time::{Duration, Instant},
@@ -33,29 +32,12 @@ async fn closed_producers_and_consumers_release_their_transceivers() {
 
 async fn toggle(server: &Server) {
     let engine = Engine::new(Audio::Dummy).unwrap();
-    let device = Device::new(&engine).unwrap();
-    let caps = serde_json::to_value(server.router.rtp_capabilities()).unwrap();
-    device.load(&caps).unwrap();
+    let device = server.device(&engine);
     let client_caps: RtpCapabilities =
         serde_json::from_value(device.rtp_capabilities().unwrap()).unwrap();
 
-    let server_producers = Arc::new(Mutex::new(Vec::new()));
-    let (server_send, send_params) = server.transport().await;
-    let (send, send_events) = Transport::new(&device, Direction::Send, &send_params).unwrap();
-    server.serve(
-        send.clone(),
-        server_send,
-        send_events,
-        server_producers.clone(),
-    );
-    let (server_recv, recv_params) = server.transport().await;
-    let (recv, recv_events) = Transport::new(&device, Direction::Recv, &recv_params).unwrap();
-    server.serve(
-        recv.clone(),
-        server_recv.clone(),
-        recv_events,
-        Arc::new(Mutex::new(Vec::new())),
-    );
+    let (send, _, server_producers) = server.connect(&device, Direction::Send).await;
+    let (recv, server_recv, _) = server.connect(&device, Direction::Recv).await;
 
     // (cycle, consumer's receiver released, producer's sender released)
     let mut held = Vec::new();
@@ -67,13 +49,7 @@ async fn toggle(server: &Server) {
                 .await
                 .unwrap()
         };
-        let server_producer = server_producers
-            .lock()
-            .unwrap()
-            .iter()
-            .find(|p| p.id().to_string() == producer.id())
-            .cloned()
-            .unwrap();
+        let server_producer = at_server(&server_producers, producer.id());
         let server_consumer = server_recv
             .consume(ConsumerOptions::new(
                 server_producer.id(),

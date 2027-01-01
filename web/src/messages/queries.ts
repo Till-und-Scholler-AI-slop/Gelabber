@@ -1,8 +1,9 @@
 // TanStack Query layer for a channel's messages.
 //
 // Feel rule: a send lands in the pending overlay *before* the request
-// leaves, so the row is on screen in the same frame (< 50 ms). An error
-// drops that row (no ghost). Edit/delete patch the cache first and roll
+// leaves, so the row is on screen in the same frame (< 50 ms). After an
+// error the row stays, queued or failed, and offers the retry; only a
+// blocked peer's refusal removes it. Edit/delete patch the cache first and roll
 // back on failure. History is an infinite query: first page = latest,
 // `fetchNextPage` walks older via the id cursor.
 
@@ -20,9 +21,11 @@ import {
 import { useEffect } from "react";
 
 import { ApiError } from "../api/client.ts";
+import { startReread } from "./reread.ts";
 import { sideViewKeys } from "./sideViews.ts";
 import { altTextOf } from "./altText.ts";
 import { fileNameOf } from "./fileName.ts";
+import { awaitThumbnails, thumbnailsCame } from "./freshPictures.ts";
 import { isSpoiler } from "./spoilers.ts";
 import { voiceOf } from "./voiceMessage.ts";
 import { notifyDroppedMentions } from "./droppedMentions.ts";
@@ -47,7 +50,6 @@ import { notifyError } from "../components/toasts.ts";
 import { translate } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { randomUuid } from "../lib/uuid.ts";
-import { isPendingId } from "../servers/queries.ts";
 import type { ProfileChange } from "../profile/changes.ts";
 import type { GifPick } from "../gifs/api.ts";
 import { refreshChatWorkflows } from "./readState.ts";
@@ -59,14 +61,17 @@ import {
   spoilersById,
   forgetUploads,
   rejectedUploads,
+  uploadEach,
   uploadFile,
 } from "./uploads.ts";
 import {
   applyMessageChanges,
+  chronological,
   combineMessageChange,
   encodeCursor,
   olderCursor,
   refreshReplies,
+  snapshotStart,
   stampOlder,
   type MessageChange,
 } from "./pages.ts";
@@ -77,6 +82,7 @@ import {
   confirmEcho,
   confirmPending,
   markUpload,
+  pauseUploads,
   forgetAttempt,
   removePending,
   saveAttempt,
@@ -103,6 +109,15 @@ import { asPreviewList, asReply } from "./types.ts";
 export const messageKeys = {
   channel: (userId: string, generation: number, channelId: string) =>
     ["user", userId, generation, "messages", channelId] as const,
+  /** The stretch around the first unread message (unreadWindow.ts), or with
+   * no `mark` all of them of a channel. */
+  window: (
+    userId: string,
+    generation: number,
+    channelId: string,
+    ...mark: [] | [string | null]
+  ) =>
+    ["user", userId, generation, "message-window", channelId, ...mark] as const,
 };
 
 /** Mentions asked for per page of the inbox (GEL-221). */
@@ -152,8 +167,9 @@ export function useAttachmentText(attachmentId: string, enabled: boolean) {
 }
 
 type Cache = InfiniteData<MessagePage, string | undefined>;
+export type MessageHistory = InfiniteData<MessagePage>;
 
-const STALE_MS = 30_000;
+export const STALE_MS = 30_000;
 
 function tmpId(): string {
   return `tmp:${randomUuid()}`;
@@ -344,6 +360,7 @@ function patchPages(
   channelId: string,
   update: (pages: MessagePage[]) => MessagePage[],
 ): void {
+  patchWindows(client, userId, generation, channelId, update);
   const key = messageKeys.channel(userId, generation, channelId);
   const query = client.getQueryCache().find({ queryKey: key, exact: true });
   const previous = query?.state;
@@ -369,6 +386,108 @@ function patchPages(
       refetchType: "none",
     });
   }
+}
+
+/** The windows around first unread messages show the same changes, but no
+ * new message: between it and their last row there are others. */
+function patchWindows(
+  client: QueryClient,
+  userId: string,
+  generation: number,
+  channelId: string,
+  update: (pages: MessagePage[]) => MessagePage[],
+): void {
+  for (const query of client.getQueryCache().findAll({
+    queryKey: messageKeys.window(userId, generation, channelId),
+  })) {
+    const { data, dataUpdatedAt, isInvalidated } = query.state;
+    if (!data) continue;
+    const { pages, pageParams } = data as Cache;
+    const had = new Set(pages.flatMap((page) => page.messages.map(idOf)));
+    client.setQueryData<Cache>(
+      query.queryKey,
+      {
+        pageParams,
+        pages: update(pages).map((page) =>
+          page.messages.every((row) => had.has(row.id))
+            ? page
+            : {
+                ...page,
+                messages: page.messages.filter((row) => had.has(row.id)),
+              },
+        ),
+      },
+      { updatedAt: dataUpdatedAt },
+    );
+    if (isInvalidated)
+      void client.invalidateQueries({
+        queryKey: query.queryKey,
+        exact: true,
+        refetchType: "none",
+      });
+  }
+}
+
+const idOf = (row: { id: string }) => row.id;
+
+/** A window's answer with the changes that are newer than it. */
+export function shareWindow(
+  client: QueryClient,
+  userId: string,
+  generation: number,
+  channelId: string,
+  previous: unknown,
+  next: unknown,
+): unknown {
+  const data = next as Cache;
+  const floors = channelEntities(client, userId, generation, channelId);
+  return shareHistory(previous as Cache | undefined, {
+    ...data,
+    pages: applyMessageChanges(data.pages, floors.values()),
+  });
+}
+
+/** Puts the rows of a window that meets the loaded history above it, as if
+ * they had been paged in. */
+export function joinHistory(
+  client: QueryClient,
+  userId: string,
+  generation: number,
+  channelId: string,
+  window: readonly MessagePage[],
+): void {
+  const key = messageKeys.channel(userId, generation, channelId);
+  const state = client.getQueryState<Cache>(key);
+  const oldest = state?.data?.pages.at(-1);
+  if (!state?.data || !oldest?.has_more || state.fetchStatus !== "idle") return;
+  const start = snapshotStart(oldest);
+  if (!start) return;
+  const above: MessagePage[] = [];
+  for (const { messages, has_more, older } of window) {
+    const rows = messages.filter((row) => chronological(row, start) < 0);
+    if (rows.length > 0 || above.length > 0)
+      above.push({ messages: rows, has_more, older });
+  }
+  if (above.length === 0) return;
+  const pages = [...state.data.pages, ...above];
+  writeByHand(client, key, () => {
+    client.setQueryData<Cache>(
+      key,
+      {
+        pages,
+        pageParams: pages.map((_, at) =>
+          at === 0 ? undefined : olderCursor(pages[at - 1]!),
+        ),
+      },
+      { updatedAt: state.dataUpdatedAt },
+    );
+  });
+  if (state.isInvalidated)
+    void client.invalidateQueries({
+      queryKey: key,
+      exact: true,
+      refetchType: "none",
+    });
 }
 
 /**
@@ -432,6 +551,69 @@ export function useMessages(channelId: string | undefined, enabled: boolean) {
   });
 }
 
+/** Reads the newest messages before their pane is there. Nobody shows them
+ * yet, so a failed read waits for the pane, and the gateway's recovery leaves
+ * it alone as any history that is not on screen (GEL-1015). */
+export function usePreloadMessages(channelId: string, wanted: boolean): void {
+  const client = useQueryClient();
+  const userId = useSession((state) => state.user)?.id ?? "";
+  const generation = scopeGeneration();
+  useEffect(() => {
+    if (wanted && userId)
+      void client.prefetchInfiniteQuery(
+        messageQueryOptions(client, userId, generation, channelId),
+      );
+  }, [client, userId, generation, channelId, wanted]);
+}
+
+/** `next`, or `previous` when it holds the same objects in the same order. */
+function keepList<T>(previous: T[] | undefined, next: T[]): T[] {
+  return previous?.length === next.length &&
+    next.every((item, index) => item === previous[index])
+    ? previous
+    : next;
+}
+
+/** `replaceEqualDeep` for the history, but it finds a message's previous
+ * object by id. By index, one new message shifts the full newest page and
+ * every row on screen renders again. */
+export function shareHistory(previous: Cache | undefined, next: Cache): Cache {
+  if (!previous) return next;
+  const known = new Map(
+    previous.pages.flatMap((page) =>
+      page.messages.map((message) => [message.id, message] as const),
+    ),
+  );
+  const pages = next.pages.map((page, at) => {
+    const old = previous.pages[at];
+    const messages = keepList(
+      old?.messages,
+      page.messages.map((message, index) => {
+        // Two pages can hold the same message: its own place comes first.
+        const here = old?.messages[index];
+        return replaceEqualDeep(
+          here?.id === message.id ? here : known.get(message.id),
+          message,
+        );
+      }),
+    );
+    const shared = { ...page, messages };
+    return messages === old?.messages ? replaceEqualDeep(old, shared) : shared;
+  });
+  const data = {
+    ...next,
+    pages: keepList(previous.pages, pages),
+    pageParams: replaceEqualDeep(previous.pageParams, next.pageParams),
+  };
+  return data.pages === previous.pages &&
+    data.pageParams === previous.pageParams
+    ? previous
+    : data;
+}
+
+/** Pages being read again, by the signal all reads of one fetch share. */
+const rereads = new WeakMap<AbortSignal, ReturnType<typeof startReread>>();
+
 /** Shared by the hook and recovery tests using the real infinite-query engine. */
 export function messageQueryOptions(
   client: QueryClient,
@@ -443,14 +625,19 @@ export function messageQueryOptions(
   const key = messageKeys.channel(userId, generation, channelId);
   return infiniteQueryOptions({
     queryKey: key,
-    queryFn: async ({ pageParam, signal }) =>
-      stampOlder(
-        await remote.listMessages(
-          channelId,
-          { before: pageParam, limit: PAGE_SIZE },
-          signal,
-        ),
-      ),
+    queryFn: ({ pageParam, signal }) => {
+      const read = async (before: string | undefined, limit: number) =>
+        stampOlder(
+          await remote.listMessages(channelId, { before, limit }, signal),
+        );
+      // Without a cursor it is the newest page: a first read, or the start
+      // of reading every loaded page again.
+      if (pageParam === undefined) {
+        const loaded = client.getQueryData<Cache>(key)?.pages ?? [];
+        if (loaded.length > 1) rereads.set(signal, startReread(loaded, read));
+      }
+      return rereads.get(signal)?.(pageParam) ?? read(pageParam, PAGE_SIZE);
+    },
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (page) => olderCursor(page),
     structuralSharing: (previous, incoming) => {
@@ -481,7 +668,7 @@ export function messageQueryOptions(
               pages: applyMessageChanges(data.pages, read.changes.values()),
             }
           : data;
-      return replaceEqualDeep(previous, merged);
+      return shareHistory(previous as Cache | undefined, merged);
     },
     staleTime: STALE_MS,
     retry: false,
@@ -615,38 +802,58 @@ async function deliver(attempt: SendAttempt): Promise<Message> {
   saveAttempt(attempt);
   try {
     requireAttempt(attempt);
-    // One after another: the upload link is the bottleneck, and a retry
-    // continues after the files that already arrived.
-    for (
-      let index = attempt.uploadedIds.length;
-      index < attempt.files.length;
-      index++
-    ) {
-      const uploading = attempt.id;
-      const id = await uploadFile(channelId, attempt.files[index]!, {
-        userId: attempt.stamp.userId,
-        signal: attempt.controller.signal,
-        check: () => requireAttempt(attempt),
-        onStage: (stage) => {
-          attempt = { ...attempt, stage };
+    // A retry continues after the files that already arrived.
+    const uploading = attempt.id;
+    const ids = [...attempt.uploadedIds];
+    const stages: SendAttempt["stage"][] = [];
+    try {
+      await uploadEach(
+        attempt.files,
+        ids.length,
+        (file, index) =>
+          uploadFile(channelId, file, {
+            userId: attempt.stamp.userId,
+            signal: attempt.controller.signal,
+            check: () => requireAttempt(attempt),
+            onStage: (stage) => {
+              stages[index] = stage;
+              attempt = { ...attempt, stage };
+              saveAttempt(attempt);
+              if (stage === "presign")
+                markUpload(channelId, uploading, index, "uploading");
+            },
+            onPercent: (percent) =>
+              markUpload(
+                channelId,
+                uploading,
+                index,
+                "uploading",
+                percent / 100,
+              ),
+          }),
+        (index, id) => {
+          ids[index] = id;
+          // Without the ones that arrived before a file ahead of them.
+          const missing = attempt.files.findIndex((_, at) => !ids[at]);
+          attempt = {
+            ...attempt,
+            uploadedIds: missing < 0 ? ids : ids.slice(0, missing),
+          };
           saveAttempt(attempt);
-          if (stage === "presign")
-            markUpload(channelId, uploading, index, "uploading");
+          markUpload(channelId, uploading, index, "done");
         },
-        onPercent: (percent) =>
-          markUpload(channelId, uploading, index, "uploading", percent / 100),
-      });
-      attempt = {
-        ...attempt,
-        uploadedIds: [...attempt.uploadedIds, id],
-      };
-      saveAttempt(attempt);
-      markUpload(channelId, attempt.id, index, "done");
+      );
+    } catch (error) {
+      // It failed on the first file that is not up; others may have got
+      // further.
+      const stage = stages[attempt.uploadedIds.length];
+      if (stage) attempt = { ...attempt, stage };
+      throw error;
     }
     requireAttempt(attempt);
     attempt = { ...attempt, stage: "bind" };
     saveAttempt(attempt);
-    // A repeat carries the same nonce: a v0.18 server answers it with the
+    // A repeat carries the same nonce: the server answers it with the
     // message it saved the first time.
     const message = await remote.createMessage(
       channelId,
@@ -719,8 +926,8 @@ async function deliver(attempt: SendAttempt): Promise<Message> {
           : [failure.text, ...(rejected ?? [])].join(" "),
       retry: failure.retry,
     });
-    // The file it broke on is not going up now.
-    markUpload(channelId, attempt.id, attempt.uploadedIds.length, "waiting");
+    // The files it broke on are not going up now.
+    pauseUploads(channelId, attempt.id);
     // No toast: the row itself says it was not sent and offers the retry.
     throw error;
   }
@@ -1226,14 +1433,16 @@ export function dropAuthorMessages(
   authorId: string,
 ): void {
   for (const channelId of channelIds) {
-    const cached = client.getQueryData<Cache>(
-      messageKeys.channel(userId, generation, channelId),
-    );
-    if (!cached) continue;
-    const ids = cached.pages.flatMap((page) =>
-      page.messages
+    const ids = new Set(
+      [
+        messageKeys.channel(userId, generation, channelId),
+        messageKeys.window(userId, generation, channelId),
+      ]
+        .flatMap((queryKey) => client.getQueriesData<Cache>({ queryKey }))
+        .flatMap(([, data]) => data?.pages ?? [])
+        .flatMap((page) => page.messages)
         .filter((message) => message.author.id === authorId)
-        .map((message) => message.id),
+        .map(idOf),
     );
     for (const id of ids)
       applyMessageDeleted(client, userId, generation, channelId, id);
@@ -1271,16 +1480,19 @@ export function applyAuthorProfile(
           }
         : message.reply,
   });
-  for (const query of client.getQueryCache().findAll({
-    queryKey: ["user", userId, generation, "messages"],
-  })) {
-    const channelId = query.queryKey[4];
-    const cached = query.state.data as Cache | undefined;
-    if (
-      typeof channelId !== "string" ||
-      !cached?.pages.some((page) => page.messages.some(stale))
-    )
-      continue;
+  const channelIds = new Set(
+    ["messages", "message-window"]
+      .flatMap((kind) =>
+        client.getQueriesData<Cache>({
+          queryKey: ["user", userId, generation, kind],
+        }),
+      )
+      .filter(([, data]) =>
+        data?.pages.some((page) => page.messages.some(stale)),
+      )
+      .map(([key]) => String(key[4])),
+  );
+  for (const channelId of channelIds) {
     patchPages(client, userId, generation, channelId, (pages) =>
       pages.map((page) =>
         page.messages.some(stale)
@@ -1337,10 +1549,12 @@ export function applyChannelEvent(
       : { previews: asPreviewList(event.d.previews) }),
   };
   if (event.t === "c") {
+    awaitThumbnails(message);
     applyMessageCreated(client, userId, generation, channelId, message);
     applyDmMessageCreated(client, userId, generation, channelId, message);
     confirmEcho(channelId, userId, message);
   } else {
+    thumbnailsCame(message);
     applyMessageEdited(client, userId, generation, channelId, message);
     applyDmMessageEdited(client, userId, generation, channelId, message);
   }
@@ -1414,6 +1628,9 @@ export function deleteMessageOptions(client: QueryClient, channelId: string) {
         queryKey: messageKeys.channel(ctx.userId, ctx.generation, channelId),
         exact: true,
       });
+      void client.invalidateQueries({
+        queryKey: messageKeys.window(ctx.userId, ctx.generation, channelId),
+      });
       notifyError(error, translate(chat, "delete.failed"));
     },
   };
@@ -1428,5 +1645,3 @@ export function useDeleteMessage(channelId: string) {
     },
   });
 }
-
-export { isPendingId };

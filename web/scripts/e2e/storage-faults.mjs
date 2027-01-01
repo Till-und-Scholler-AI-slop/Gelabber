@@ -218,14 +218,6 @@ export async function storageFaultScenarios(h, f, runtime) {
     }
   });
   const cleanupId = "upload-abandoned-object-cleanup";
-  if (!runtime) {
-    h.blocked(
-      cleanupId,
-      "requires owned API, dedicated DB/bucket and accelerated own fixture deadlines",
-      ["10"],
-    );
-    return;
-  }
   await h.run(cleanupId, ["10"], async () => {
     const channel = f.textPath.split("/").at(-1);
     const bytes = await readFile(

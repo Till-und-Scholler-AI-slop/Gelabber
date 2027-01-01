@@ -16,20 +16,20 @@ import { useFormErrors } from "../auth/useFormErrors.ts";
 import { Field } from "../components/Field.tsx";
 import { FormError } from "../components/FormError.tsx";
 import { MoreIcon, SearchIcon } from "../components/Icons.tsx";
-import { GhostButton, Modal } from "../components/Modal.tsx";
+import { Modal } from "../components/Modal.tsx";
 import { RowMenu } from "../components/RowMenu.tsx";
 import type { MenuEntry } from "../components/rowMenuEntries.ts";
 import { ServerIconFace } from "../components/ServerIcon.tsx";
 import { tileInitials, tileTone } from "../components/initials.ts";
 import { isPlainClick } from "../components/plainClick.ts";
-import { Button } from "../components/ui/Button.tsx";
+import { Button, GhostButton } from "../components/ui/Button.tsx";
 import { Checkbox } from "../components/ui/Checkbox.tsx";
 import { IconButton } from "../components/ui/IconButton.tsx";
 import { Input } from "../components/ui/Input.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { operator } from "../i18n/catalogs/operator.ts";
-import { formatDate } from "../i18n/format.ts";
+import { formatDateTime } from "../i18n/format.ts";
 import { SEARCH_MAX } from "./areas.ts";
 import { utcInstant } from "./format.ts";
 import "./operator.css";
@@ -178,7 +178,7 @@ export function Until({ at }: { at: string | null | undefined }) {
   return (
     <time className="operator-until" dateTime={at}>
       {t("row.until", {
-        date: formatDate(at, { dateStyle: "medium", timeStyle: "short" }),
+        date: formatDateTime(at),
       })}
     </time>
   );
@@ -386,5 +386,16 @@ function ReasonForm({
         </Button>
       </div>
     </form>
+  );
+}
+
+/** "–", read out as "keine Angabe". */
+export function None() {
+  const t = useT(operator);
+  return (
+    <>
+      <span aria-hidden="true">{t("cell.none")}</span>
+      <span className="sr-only">{t("cell.noneLabel")}</span>
+    </>
   );
 }

@@ -1,4 +1,4 @@
-// The server settings section "Vorlagen" (GEL-142): the owner saves the
+// "Vorlagen" under Weitergeben oder löschen (GEL-142): the owner saves the
 // server's structure as a link, syncs it with the server or deletes it.
 // Before each save a dialog shows what goes into the link and names the
 // channels not every member sees, as whoever has the link does see them.
@@ -10,9 +10,10 @@ import { confirmAction } from "../components/confirm.ts";
 import { FormError } from "../components/FormError.tsx";
 import { LayoutPreview } from "../components/LayoutPreview.tsx";
 import { LoadError } from "../components/LoadError.tsx";
-import { GhostButton, Modal } from "../components/Modal.tsx";
+import { MoreButton } from "../components/MoreButton.tsx";
+import { Modal } from "../components/Modal.tsx";
 import { notifyError } from "../components/toasts.ts";
-import { Button } from "../components/ui/Button.tsx";
+import { Button, GhostButton } from "../components/ui/Button.tsx";
 import { CopyButton } from "../components/ui/CopyButton.tsx";
 import { InlineStatus } from "../components/ui/InlineStatus.tsx";
 import { Input } from "../components/ui/Input.tsx";
@@ -94,10 +95,7 @@ export function TemplatePanel({ serverId }: { serverId: string }) {
           </div>
           <p className="settings-hint">
             {t("template.updated", {
-              date: formatDate(template.updated_at, {
-                dateStyle: "medium",
-                timeStyle: "short",
-              }),
+              date: formatDate(template.updated_at, { dateStyle: "medium" }),
             })}
           </p>
         </>
@@ -105,17 +103,26 @@ export function TemplatePanel({ serverId }: { serverId: string }) {
       <div className="settings-actions">
         {template ? (
           <>
-            <Button onClick={() => save("sync")}>{t("template.sync")}</Button>
-            <Button
-              variant="danger-outline"
-              disabled={change.isPending}
-              onClick={() => void remove()}
-            >
-              {t("template.delete")}
+            <Button size="sm" onClick={() => save("sync")}>
+              {t("template.sync")}
             </Button>
+            <MoreButton
+              label={t("moreFor", { name: t("template.linkLabel") })}
+              entries={[
+                {
+                  kind: "item",
+                  label: t("template.delete"),
+                  icon: "trash",
+                  disabled: change.isPending,
+                  onSelect: () => void remove(),
+                },
+              ]}
+            />
           </>
         ) : (
-          <Button onClick={() => save("create")}>{t("template.create")}</Button>
+          <Button size="sm" onClick={() => save("create")}>
+            {t("template.create")}
+          </Button>
         )}
         <InlineStatus status={status} />
       </div>

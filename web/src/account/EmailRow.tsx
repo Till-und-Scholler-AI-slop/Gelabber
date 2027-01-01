@@ -23,11 +23,12 @@ import {
 import { StepUpCodeField } from "../auth/StepUpCodeField.tsx";
 import { useFormErrors } from "../auth/useFormErrors.ts";
 import { useStepUpCode } from "../auth/useStepUpCode.ts";
+import { ActionRow } from "../components/ActionRow.tsx";
 import { Field } from "../components/Field.tsx";
 import { FormError } from "../components/FormError.tsx";
-import { GhostButton, Modal } from "../components/Modal.tsx";
+import { Modal } from "../components/Modal.tsx";
 import { SubmitButton } from "../components/SubmitButton.tsx";
-import { Button } from "../components/ui/Button.tsx";
+import { Button, GhostButton } from "../components/ui/Button.tsx";
 import { PasswordField } from "../components/ui/PasswordField.tsx";
 import { T, useT } from "../i18n/catalog.ts";
 import { auth } from "../i18n/catalogs/auth.ts";
@@ -38,10 +39,7 @@ const strong = {
   b: (text: string) => <strong className="settings-strong">{text}</strong>,
 };
 
-/**
- * "Angemeldet als l•••@example.test" with "Anzeigen", masked again on every
- * visit, and "E-Mail ändern".
- */
+/** The address, masked again on every visit, and changing it. */
 export function EmailRow({ userId, email }: { userId: string; email: string }) {
   const t = useT(settings);
   const search = useSearch({ strict: false });
@@ -54,44 +52,45 @@ export function EmailRow({ userId, email }: { userId: string; email: string }) {
   // Decided as the dialog opens, so it does not change while typing.
   const [confirmFirst, setConfirmFirst] = useState(false);
   return (
-    <div className="settings-email">
-      <p className="settings-hint">
-        <T
-          catalog={settings}
-          k="security.signedInAs"
-          params={{ email: shown ? email : maskEmail(email) }}
-          tags={strong}
-        />
-      </p>
-      <Button
-        size="sm"
-        variant="ghost"
-        aria-pressed={shown}
-        onClick={() => setShown(!shown)}
-      >
-        {shown ? t("security.email.hide") : t("security.email.show")}
-      </Button>
-      <Button
-        size="sm"
-        className="settings-email-change"
-        onClick={() => {
-          // Only an account without a password confirms with a sign-in.
-          setConfirmFirst(
-            methods?.password === false &&
-              needsFreshSignIn(sessions, Date.now()),
-          );
-          setOpen(true);
-        }}
-      >
-        {t("security.email.change")}
-      </Button>
+    <ActionRow
+      setting="email"
+      title={t("security.email.label")}
+      hint={shown ? email : maskEmail(email)}
+      action={(describedBy) => (
+        <>
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-pressed={shown}
+            aria-describedby={describedBy}
+            onClick={() => setShown(!shown)}
+          >
+            {shown ? t("security.email.hide") : t("security.email.show")}
+          </Button>
+          <Button
+            size="sm"
+            aria-describedby={describedBy}
+            onClick={() => {
+              // Only an account without a password confirms with a sign-in.
+              setConfirmFirst(
+                methods?.password === false &&
+                  needsFreshSignIn(sessions, Date.now()),
+              );
+              setOpen(true);
+            }}
+          >
+            {t("security.email.changeShort")}
+          </Button>
+        </>
+      )}
+    >
       <ChangeEmailDialog
         userId={userId}
         open={open}
         confirmFirst={confirmFirst}
         onClose={() => setOpen(false)}
       />
-    </div>
+    </ActionRow>
   );
 }
 
@@ -110,20 +109,17 @@ type Step =
  * for an account without one, which may need a fresh sign-in through its
  * provider instead), then a code while two-factor sign-in is on.
  */
-export function ChangeEmailDialog({
+function ChangeEmailDialog({
   userId,
   open,
   onClose,
-  confirmFirst = false,
-  initialReauth = false,
+  confirmFirst,
 }: {
   userId: string;
   open: boolean;
   onClose: () => void;
   /** The sign-in is too old: ask for a fresh one before the address. */
-  confirmFirst?: boolean;
-  /** Opens as after `reauth_required` (for tests and previews). */
-  initialReauth?: boolean;
+  confirmFirst: boolean;
 }) {
   const t = useT(settings);
   const tc = useT(common);
@@ -141,7 +137,7 @@ export function ChangeEmailDialog({
   // The address the person already checked, so a code asked afterwards
   // does not show it a second time.
   const [checked, setChecked] = useState<string | null>(null);
-  const [reauth, setReauth] = useState(initialReauth);
+  const [reauth, setReauth] = useState(false);
   const code = useStepUpCode(methods ? twoFactorOn(methods) : false);
   const { errors, clear, clearField, setFields, fromError, cooldown } =
     useFormErrors(form);

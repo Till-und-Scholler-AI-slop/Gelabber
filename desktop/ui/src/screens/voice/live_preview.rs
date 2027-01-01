@@ -6,9 +6,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use egui::{
-    Align2, Color32, Id, Order, Painter, Rect, Stroke, StrokeKind, TextureHandle, pos2, vec2,
-};
+use egui::{Align2, Color32, Id, Order, Rect, StrokeKind, TextureHandle, pos2, vec2};
 use gelabber_client::{Client, LivePicture};
 use parking_lot::Mutex;
 use uuid::Uuid;
@@ -104,13 +102,6 @@ pub fn forget_old(ctx: &egui::Context, client: &Client) {
     }
 }
 
-/// The picture covering `rect`.
-pub fn cover(painter: &Painter, rect: Rect, radius: f32, texture: &TextureHandle) {
-    let uv = images::cover_uv(texture.resolution_vec2(), rect.size());
-    let shape = egui::epaint::RectShape::filled(rect, corner(radius), Color32::WHITE);
-    painter.add(shape.with_texture(texture.id(), uv));
-}
-
 /// The card's 16:9 picture.
 const CARD: egui::Vec2 = vec2(320.0, 180.0);
 
@@ -140,7 +131,7 @@ pub fn card(ctx: &egui::Context, anchor: Rect, texture: &TextureHandle) {
                 rect,
                 radius,
                 c.elevated,
-                Stroke::new(1.0, c.border),
+                crate::widgets::line(ui.ctx(), c.border),
                 StrokeKind::Inside,
             );
             let place = Rect::from_center_size(rect.center(), CARD);
@@ -148,6 +139,6 @@ pub fn card(ctx: &egui::Context, anchor: Rect, texture: &TextureHandle) {
             let picture = texture.resolution_vec2().max(vec2(1.0, 1.0));
             let scale = (CARD / picture).min_elem();
             let picture = Rect::from_center_size(place.center(), picture * scale);
-            cover(painter, picture, 0.0, texture);
+            images::paint_cover(painter, picture, corner(0.0), texture);
         });
 }

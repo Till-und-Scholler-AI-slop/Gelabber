@@ -1,6 +1,6 @@
 //! The floating view (GEL-147) drawn in egui_kittest: off the call's page
 //! the watched Live stays in view, with the way back, the step between
-//! Lives, the corner and size, and "Ausblenden"; and the smaller points of
+//! Lives, the corner and the size, and "Ausblenden"; and the smaller points of
 //! its design review (GEL-513).
 
 use std::sync::{Arc, Mutex};
@@ -20,18 +20,15 @@ use crate::screens::voice::floating::{self, Corner};
 use crate::screens::voice::session::{self, Room};
 use crate::screens::voice::stage::{Kind, PicId};
 use crate::screens::voice::video::{self, Fit};
-use crate::screens::voice::{quick, tile, window};
-use crate::toasts::Toasts;
-use crate::widgets::IconButton;
+use crate::screens::voice::{call_bar, tile, window};
 
-/// The end of the view's name, "Live von Jonas in der schwebenden Ansicht".
-const VIEW: &str = "in der schwebenden Ansicht";
+/// The end of the view's name, "Schwebendes Live von Jonas".
+const VIEW: &str = "Schwebendes Live von";
 const BACK: &str = "Zurück zu Sofa";
-const PLACE: &str = "Position und Größe";
+const PLACE: &str = "Position";
+const SIZE: &str = "Größe";
 const HIDE: &str = "Ausblenden";
 const SHOW: &str = "Bild einblenden";
-const SOUND: &str = "Live-Ton";
-const MUTE: &str = "Live-Ton stummschalten";
 
 /// The text channel on screen, whose composer takes the view's focus.
 const ALLGEMEIN: Uuid = Uuid::from_u128(0x30);
@@ -47,7 +44,8 @@ fn page() -> Rect {
 struct Scene {
     room: Room,
     on_call_page: bool,
-    pinned: Option<PicId>,
+    /// What the viewer put on the stage's wall.
+    front: Option<PicId>,
     /// The page's composer, where it has one.
     composer: Option<Rect>,
     /// The top of a conversation's typing line, and its composer's field.
@@ -56,10 +54,8 @@ struct Scene {
     card: Option<Rect>,
     /// The stage's tile of Jonas's Live, on the call's page.
     stage_tile: Option<Rect>,
-    /// Whether the shell gets as far as the view (Kino returns before it).
+    /// Whether the shell gets as far as the view (a full screen returns before it).
     reached: bool,
-    /// A toast over the call bar.
-    toast: bool,
     /// A new message's toast at the top right.
     message_toast: bool,
 }
@@ -107,10 +103,38 @@ impl Stage {
         self.h.run_steps(4);
     }
 
-    /// Picks `item` from the view's place and size menu.
-    fn pick(&mut self, item: &str) {
-        self.click(PLACE);
-        self.click(item);
+    /// The channel in the call bar, which opens the connection.
+    fn press_connection(&mut self) {
+        let id = call_bar::control_id("connection");
+        let at = self.h.ctx.read_response(id).expect("the channel").rect;
+        for pressed in [true, false] {
+            self.h.event(egui::Event::PointerMoved(at.center()));
+            self.h.event(egui::Event::PointerButton {
+                pos: at.center(),
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+            self.h.run_steps(2);
+        }
+        self.h.run_steps(4);
+    }
+
+    /// Moves the view into `corner` from the keyboard, as the bar's arrows.
+    fn to(&mut self, corner: Corner) {
+        use egui::Key;
+        let (vertical, horizontal) = match corner {
+            Corner::TopLeft => (Key::ArrowUp, Key::ArrowLeft),
+            Corner::TopRight => (Key::ArrowUp, Key::ArrowRight),
+            Corner::BottomLeft => (Key::ArrowDown, Key::ArrowLeft),
+            Corner::BottomRight => (Key::ArrowDown, Key::ArrowRight),
+        };
+        self.h.get_by_label(PLACE).focus();
+        self.h.run_steps(2);
+        for key in [vertical, horizontal] {
+            self.h.key_press(key);
+            self.h.run_steps(4);
+        }
     }
 
     fn corner(&self) -> String {
@@ -131,20 +155,18 @@ fn stage(name: &str, call_state: CallState, client_state: &State) -> Stage {
     let scene = Arc::new(Mutex::new(Scene {
         room,
         on_call_page: false,
-        pinned: None,
+        front: None,
         composer: None,
         typing_top: None,
         card: None,
         stage_tile: None,
         reached: true,
-        toast: false,
         message_toast: false,
     }));
     let went = Arc::new(Mutex::new(None));
     let heard = Arc::new(Mutex::new(Vec::new()));
     let noticed = Arc::new(Mutex::new(Vec::new()));
     let (drawn, sent, asked, notes) = (scene.clone(), went.clone(), heard.clone(), noticed.clone());
-    let mut toasts = Toasts::default();
     let mut message_toasts = MessageToasts::default();
     let mut draft = String::new();
     let mut h = harness(client, call.clone(), move |ui, app| {
@@ -168,8 +190,8 @@ fn stage(name: &str, call_state: CallState, client_state: &State) -> Stage {
         if let Some(rect) = scene.stage_tile {
             let pic = floating::lives(&scene.room).remove(0);
             let person = scene.room.person(pic.id.user);
-            let place = tile::Place::Grid;
-            tile::picture(ui, app, rect, &pic, person, place, false, false, 1.0, None);
+            let place = tile::Place::Stage;
+            super::show_picture(ui, app, rect, &pic, person, place, None);
         }
         asked.lock().unwrap().push(app.call.video_request(key));
         if scene.reached {
@@ -178,7 +200,7 @@ fn stage(name: &str, call_state: CallState, client_state: &State) -> Stage {
                 app,
                 &scene.room,
                 scene.on_call_page,
-                scene.pinned,
+                scene.front,
                 page(),
             );
             notes
@@ -186,16 +208,9 @@ fn stage(name: &str, call_state: CallState, client_state: &State) -> Stage {
                 .unwrap()
                 .extend(app.toasts.texts().into_iter().map(str::to_owned));
         }
-        // The call bar's stream sound, after the view as in the shell.
-        let sound = Rect::from_min_size(pos2(1200.0, 756.0), vec2(32.0, 32.0));
-        let response = ui.put(sound, IconButton::new(crate::icons::Icon::Speaker, SOUND));
-        quick::sound_button(ui, response, sound);
-        // The toasts last, over the call bar's top.
-        if scene.toast && toasts.texts().is_empty() {
-            toasts.notify("Link kopiert");
-        }
-        crate::toasts::set_floor(ui.ctx(), page().bottom());
-        toasts.show(ui, false);
+        // The call bar, after the view as in the shell.
+        let bar = Rect::from_min_max(pos2(288.0, 800.0 - call_bar::HEIGHT), pos2(1280.0, 800.0));
+        call_bar::show(ui, app, bar);
         // New messages' toasts, in every pass as the shell's overlays.
         if scene.message_toast {
             message_toasts.push_direct_message(ui.input(|i| i.time));
@@ -255,7 +270,7 @@ fn room(call: &CallState, s: &State) -> Room {
 
 /// Which Lives can float: those of others that play here, whoever went
 /// live first in front, never the own one; the one the viewer stepped to,
-/// else the one pinned on the stage, is the one shown.
+/// else the one on the stage's wall, is the one shown.
 #[test]
 fn the_watched_lives_of_others_can_float() {
     let (mut call, mut s) = jonas_live();
@@ -276,17 +291,17 @@ fn the_watched_lives_of_others_can_float() {
     let all = room(&call, &s);
     assert_eq!(users(&all), [(MIRA, false), (JONAS, false)]);
     let lives = floating::lives(&all);
-    let of = |pinned, chosen| floating::live_of(&lives, pinned, chosen).map(|p| p.id.user);
+    let of = |front, chosen| floating::live_of(&lives, front, chosen).map(|p| p.id.user);
     assert_eq!(of(None, None), Some(MIRA));
     let live = |user| PicId {
         user,
         kind: Kind::Live,
     };
     assert_eq!(of(Some(live(JONAS)), None), Some(JONAS));
-    // The one stepped to in the view comes before the pin, while it plays.
+    // The one stepped to in the view comes before it, while it plays.
     assert_eq!(of(Some(live(JONAS)), Some(MIRA)), Some(MIRA));
     assert_eq!(of(Some(live(JONAS)), Some(LENA)), Some(JONAS));
-    // A pinned camera is no Live: the first one stays.
+    // A camera on the wall is no Live: the first one stays.
     let camera = PicId {
         user: JONAS,
         kind: Kind::Camera,
@@ -318,7 +333,7 @@ fn the_watched_live_floats_off_the_calls_page() {
     stage.h.get_by_label(BACK);
     stage.h.get_by_label(PLACE);
     let hide = stage.h.get_by_label(HIDE).rect();
-    let picture = stage.h.get_by_label("Jonas — Live").rect();
+    let picture = stage.h.get_by_label("Live von Jonas").rect();
     assert!(view.contains_rect(picture), "{picture:?} in {view:?}");
     // One Live: nothing to step through.
     assert!(stage.h.query_by_label("Nächstes Live").is_none());
@@ -327,22 +342,17 @@ fn the_watched_live_floats_off_the_calls_page() {
         stage.call.video_request(VideoKey::live(JONAS)),
         Some((352, 198, 30))
     );
-    // "Nicht mehr zuschauen" sits at the picture's bottom, away from
-    // "Ausblenden" in the bar.
-    let stop = stage.h.get_by_label("Nicht mehr zuschauen").rect();
-    assert!(stop.top() > picture.center().y, "{stop:?} in {picture:?}");
-    assert!(
-        stop.top() - hide.bottom() > 100.0,
-        "{stop:?} under {hide:?}"
-    );
-    // The pin and the large view belong to the stage.
-    assert!(stage.h.query_by_label("Anheften").is_none());
+    // What ends the watch is in the picture's menu, away from "Ausblenden".
+    assert!(stage.h.query_by_label("Nicht mehr zuschauen").is_none());
+    let more = stage.h.get_by_label("Weitere Aktionen").rect();
+    assert!(!more.intersects(hide), "{more:?} under {hide:?}");
+    // The full screen belongs to the stage.
     assert!(stage.h.query_by_label("Vollbild").is_none());
 
     stage.set(|scene| scene.on_call_page = true);
     assert!(!stage.shown());
     assert!(stage.h.query_by_label(BACK).is_none());
-    assert!(stage.h.query_by_label("Jonas — Live").is_none());
+    assert!(stage.h.query_by_label("Live von Jonas").is_none());
 }
 
 /// The view asks for its Live alone. The overview's card of the same
@@ -371,7 +381,7 @@ fn the_view_beside_a_card_of_its_live_keeps_one_request() {
     let tall = Rect::from_min_max(pos2(288.0, 119.0), pos2(1280.0, 744.0));
     stage.pass(|scene| scene.composer = Some(tall));
     assert!(stage.shown());
-    assert!(stage.h.query_by_label("Jonas — Live").is_none());
+    assert!(stage.h.query_by_label("Live von Jonas").is_none());
     assert_eq!(stage.call.video_request(key), Some((352, 198, 15)));
 }
 
@@ -392,13 +402,13 @@ fn the_stage_after_the_view_asks_for_its_own_size_at_once() {
     assert_eq!(stage.call.video_request(key), Some((960, 540, 30)));
 }
 
-/// Kino returns before the shell gets to the view. A view that is no
+/// A full screen returns before the shell gets to the view. A view that is no
 /// longer drawn holds no request back either: the tile gives way in the
 /// pass after the view's last, and asks in the next.
 #[test]
 fn a_view_the_shell_no_longer_draws_holds_no_request_back() {
     let (call, s) = jonas_live();
-    let mut stage = stage("float-then-kino", call, &s);
+    let mut stage = stage("float-then-full", call, &s);
     stage.pass(|scene| {
         scene.reached = false;
         scene.stage_tile = Some(stage_tile());
@@ -443,7 +453,7 @@ fn back_to_the_call_opens_the_calls_page() {
 fn a_press_on_the_picture_goes_back_to_the_call() {
     let (call, s) = jonas_live();
     let mut stage = stage("float-press", call, &s);
-    let picture = stage.h.get_by_label("Jonas — Live").rect();
+    let picture = stage.h.get_by_label("Live von Jonas").rect();
     stage.h.hover_at(picture.center());
     stage.h.run_steps(2);
     stage.h.drag_at(picture.center());
@@ -510,52 +520,25 @@ fn hiding_keeps_the_watch_for_that_live() {
     assert!(stage.shown());
 
     // "Nicht mehr zuschauen" on the picture is what ends the watch.
+    stage.click("Weitere Aktionen");
     stage.click("Nicht mehr zuschauen");
     assert_eq!(stage.call.watch_asks(), [(JONAS, false)]);
 }
 
-/// A hidden view comes back from the call bar's stream sound, and the
-/// popover closes with it.
+/// A hidden view comes back from the call bar's connection, and the popover
+/// closes with it.
 #[test]
-fn the_stream_sound_shows_the_picture_again() {
+fn the_connection_shows_the_picture_again() {
     let (call, s) = jonas_live();
     let mut stage = stage("float-show", call, &s);
-    stage.click(SOUND);
+    stage.press_connection();
     assert!(stage.h.query_by_label(SHOW).is_none(), "nothing is hidden");
-    stage.click(SOUND);
+    stage.press_connection();
     stage.click(HIDE);
-    stage.click(SOUND);
+    stage.press_connection();
     stage.click(SHOW);
     assert!(stage.shown());
     assert!(stage.h.query_by_label(SHOW).is_none());
-    assert!(stage.h.query_by_label(MUTE).is_none(), "the popover closed");
-}
-
-/// GEL-515 (F20): the volumes are the headset arrow's; the stream sound
-/// keeps the Live sound's mute, the whole row a switch.
-#[test]
-fn the_stream_sound_holds_the_mute_and_no_volume() {
-    let (call, s) = jonas_live();
-    let mut stage = stage("float-sound", call, &s);
-    stage.click(SOUND);
-    assert!(stage.h.query_by_label("Anrufe").is_none());
-    assert!(
-        stage
-            .h
-            .query_by_role_and_label(egui::accesskit::Role::Slider, "Live-Ton")
-            .is_none()
-    );
-    let mute = stage
-        .h
-        .query_by_role_and_label(egui::accesskit::Role::Switch, MUTE)
-        .expect("the mute switch")
-        .rect();
-    assert_eq!(mute.height(), 36.0);
-    assert!(!prefs::get(&stage.h.ctx).source_audio_muted);
-    stage.click(MUTE);
-    assert!(prefs::get(&stage.h.ctx).source_audio_muted);
-    stage.click(MUTE);
-    assert!(!prefs::get(&stage.h.ctx).source_audio_muted);
 }
 
 /// The voice settings turn the view off: no view, and nothing offers it.
@@ -571,7 +554,7 @@ fn the_setting_turns_the_view_off() {
     floating::show_again(&stage.h.ctx);
     stage.set(|_| {});
     assert!(!stage.shown());
-    stage.click(SOUND);
+    stage.press_connection();
     assert!(stage.h.query_by_label(SHOW).is_none());
     prefs::update(&stage.h.ctx, |p| p.live_float = true);
     stage.set(|_| {});
@@ -595,8 +578,7 @@ fn the_focus_goes_to_the_composer_when_the_view_goes() {
     assert!(!stage.shown());
     assert_eq!(stage.focused(), Some(field));
 
-    // Back with the next Live; it ends while "Position und Größe" has the
-    // focus.
+    // Back with the next Live; it ends while "Position" has the focus.
     let mut ended = call.clone();
     ended.participants[1].live = None;
     ended.participants[1].watching = false;
@@ -620,20 +602,20 @@ fn the_bar_steps_through_several_lives() {
     s.live.insert(SERVER, [(SOFA, vec![MIRA, JONAS])].into());
     let mut stage = stage("float-step", call.clone(), &s);
     stage.h.get_by_label("Live 1 von 2");
-    stage.h.get_by_label("Mira — Live");
+    stage.h.get_by_label("Live von Mira");
     stage.click("Nächstes Live");
     stage.h.get_by_label("Live 2 von 2");
-    stage.h.get_by_label("Jonas — Live");
+    stage.h.get_by_label("Live von Jonas");
     stage.click("Nächstes Live");
-    stage.h.get_by_label("Mira — Live");
+    stage.h.get_by_label("Live von Mira");
     stage.click("Vorheriges Live");
-    stage.h.get_by_label("Jonas — Live");
+    stage.h.get_by_label("Live von Jonas");
     // Jonas's Live ends: Mira's shows, and the step is gone.
     let mut ended = call.clone();
     ended.participants[1].live = None;
     ended.participants[1].watching = false;
     stage.set(|scene| scene.room = room(&ended, &s));
-    stage.h.get_by_label("Mira — Live");
+    stage.h.get_by_label("Live von Mira");
     assert!(stage.h.query_by_label("Nächstes Live").is_none());
 }
 
@@ -641,11 +623,12 @@ fn corner_of(view: Rect, room: Rect) -> Corner {
     floating::nearest(view.center(), room)
 }
 
-/// The menu puts the view in each corner, and in two sizes; each is kept
-/// for the next start. Under the header and above the composer in all of
-/// them, also when a long draft leaves the view little room.
+/// The arrow keys put the view in each corner, and the free corner sizes
+/// it; both are kept for the next start. Under the header and above the
+/// composer in all of them, also when a long draft leaves the view little
+/// room.
 #[test]
-fn the_menu_moves_and_sizes_the_view_clear_of_the_composer() {
+fn the_keyboard_moves_and_sizes_the_view_clear_of_the_composer() {
     let (call, s) = jonas_live();
     let mut stage = stage("float-corners", call, &s);
     let composer = Rect::from_min_max(pos2(288.0, 660.0), pos2(1280.0, 744.0));
@@ -654,70 +637,106 @@ fn the_menu_moves_and_sizes_the_view_clear_of_the_composer() {
     assert_eq!(room.bottom(), 648.0);
     let full = stage.view();
     assert_eq!(corner_of(full, room), Corner::TopRight);
-    for (corner, item, key) in [
-        (Corner::BottomLeft, "Unten links", "bottom-left"),
-        (Corner::TopLeft, "Oben links", "top-left"),
-        (Corner::BottomRight, "Unten rechts", "bottom-right"),
-        (Corner::TopRight, "Oben rechts", "top-right"),
+    for (corner, key) in [
+        (Corner::BottomLeft, "bottom-left"),
+        (Corner::TopLeft, "top-left"),
+        (Corner::BottomRight, "bottom-right"),
+        (Corner::TopRight, "top-right"),
     ] {
-        // The button stays where it was until the pick.
-        let button = stage.h.get_by_label(PLACE).rect();
-        stage.click(PLACE);
-        assert_eq!(stage.h.get_by_label(PLACE).rect(), button);
-        stage.click(item);
-        assert!(stage.h.query_by_label(item).is_none(), "the menu closed");
+        stage.to(corner);
         let view = stage.view();
         assert_eq!(corner_of(view, room), corner);
         assert!(room.contains_rect(view), "{corner:?}: {view:?} in {room:?}");
         assert_eq!(view.size(), full.size());
         assert_eq!(stage.corner(), key);
+        // Its handle for the size is at the corner that is free to move.
+        let handle = stage.h.get_by_label(SIZE).rect();
+        assert!(handle.width() >= 24.0 && handle.height() >= 24.0);
+        let away = handle.center() - view.center();
+        let to_corner = view.center() - room.center();
+        assert!(away.x * to_corner.x < 0.0 && away.y * to_corner.y < 0.0);
     }
     assert_eq!(stage.view(), full);
-    assert_eq!(full.right_bottom().y, 64.0 + full.height());
 
-    // Large: half the window, 640 wide; kept too.
-    stage.pick("Groß");
+    // Larger from the keyboard; kept too.
+    stage.h.get_by_label(SIZE).focus();
+    stage.h.run_steps(2);
+    for _ in 0..2 {
+        // Out of the view, where the free corner lies.
+        stage.h.key_press(egui::Key::ArrowDown);
+        stage.h.run_steps(4);
+    }
     let large = stage.view();
-    assert_eq!(large.width(), 640.0);
+    assert_eq!(large.width(), full.width() + 64.0);
     assert!(room.contains_rect(large));
-    assert_eq!(prefs::get(&stage.h.ctx).live_float_size, "large");
+    assert_eq!(prefs::get(&stage.h.ctx).live_float_size, "424");
 
     // A draft that fills most of the page: the view shrinks and stays
     // above it, with its bar.
     let tall = Rect::from_min_max(pos2(288.0, 220.0), pos2(1280.0, 744.0));
     stage.set(|scene| scene.composer = Some(tall));
-    for item in ["Unten links", "Klein", "Oben links"] {
+    for corner in [Corner::BottomLeft, Corner::TopLeft, Corner::TopRight] {
+        stage.to(corner);
         let view = stage.view();
         assert!(view.bottom() <= tall.top() - 12.0, "{view:?}");
         assert!(view.top() >= 52.0 + 12.0, "{view:?}");
         assert!(view.height() < full.height());
         assert!(view.contains_rect(stage.h.get_by_label(BACK).rect()));
-        stage.pick(item);
     }
 }
 
-/// In a conversation the room ends above the typing line, which the
-/// toasts' room lies under; on a page without one, above the toasts over
-/// the call bar.
+/// Drawn at its free corner the view follows the pointer, and keeps that
+/// size.
 #[test]
-fn the_view_ends_above_the_typing_line_and_the_toasts() {
+fn the_free_corner_drags_the_view_larger() {
+    let (call, s) = jonas_live();
+    let mut stage = stage("float-size", call, &s);
+    let before = stage.view();
+    let grip = stage.h.get_by_label(SIZE).rect().center();
+    stage.h.hover_at(grip);
+    stage.h.run_steps(2);
+    stage.h.drag_at(grip);
+    stage.h.run_steps(2);
+    let over = grip + vec2(-160.0, 90.0);
+    stage.h.hover_at(over);
+    stage.h.run_steps(3);
+    let under_way = stage.view();
+    assert!(under_way.width() > before.width() + 120.0, "{under_way:?}");
+    stage.h.drop_at(over);
+    stage.h.run_steps(4);
+    let after = stage.view();
+    assert_eq!(after.width(), under_way.width());
+    assert_eq!(after.right_top(), before.right_top(), "its corner stays");
+    // Opened again it has the size it was left with.
+    stage.set(|scene| scene.on_call_page = true);
+    stage.set(|scene| scene.on_call_page = false);
+    assert_eq!(stage.view(), after);
+}
+
+/// While the view lies over the messages, their column ends beside it.
+#[test]
+fn the_messages_make_room_beside_the_view() {
+    let (call, s) = jonas_live();
+    let mut stage = stage("float-messages", call, &s);
+    let list = Rect::from_min_max(pos2(288.0, 52.0), pos2(1280.0, 648.0));
+    let view = stage.view();
+    let covered = floating::covers_right(&stage.h.ctx, list);
+    assert!(list.right() - covered <= view.left(), "{covered} {view:?}");
+    stage.to(Corner::TopLeft);
+    assert_eq!(floating::covers_right(&stage.h.ctx, list), 0.0);
+    stage.to(Corner::TopRight);
+    stage.click(HIDE);
+    assert_eq!(floating::covers_right(&stage.h.ctx, list), 0.0);
+}
+
+/// In a conversation the room ends above the typing line.
+#[test]
+fn the_view_ends_above_the_typing_line() {
     let (call, s) = jonas_live();
     let mut stage = stage("float-floor", call, &s);
-    stage.pick("Unten rechts");
+    stage.to(Corner::BottomRight);
     stage.set(|scene| scene.typing_top = Some(600.0));
     assert_eq!(stage.view().bottom(), 600.0 - 12.0);
-
-    stage.set(|scene| {
-        scene.typing_top = None;
-        scene.toast = true;
-    });
-    let toast = stage.h.get_by_label("Link kopiert").rect();
-    let view = stage.view();
-    assert!(
-        view.bottom() <= toast.top() - 12.0,
-        "{view:?} over {toast:?}"
-    );
-    assert!(!view.intersects(toast));
 }
 
 /// A new message's toast at the top right: a view in a top corner starts
@@ -752,12 +771,12 @@ fn the_jump_to_the_newest_message_keeps_beside_the_view() {
     let mut stage = stage("float-jump", call, &s);
     let list = Rect::from_min_max(pos2(288.0, 52.0), pos2(1280.0, 648.0));
     assert_eq!(floating::beside(&stage.h.ctx, list), list);
-    stage.pick("Unten links");
+    stage.to(Corner::BottomLeft);
     let view = stage.view();
     let free = floating::beside(&stage.h.ctx, list);
     assert_eq!(free.left(), view.right());
     assert_eq!(free.right(), list.right());
-    stage.pick("Unten rechts");
+    stage.to(Corner::BottomRight);
     let view = stage.view();
     let free = floating::beside(&stage.h.ctx, list);
     assert_eq!((free.left(), free.right()), (list.left(), view.left()));
@@ -773,9 +792,8 @@ fn the_bar_drags_the_view_into_another_corner() {
     let (call, s) = jonas_live();
     let mut stage = stage("float-drag", call, &s);
     let start = stage.view();
-    // The bar's free space before the place button, where its grip is.
-    let moving = stage.h.get_by_label(PLACE).rect();
-    let grip = pos2(moving.left() - 12.0, moving.center().y);
+    // The bar's free space, where its grip is.
+    let grip = stage.h.get_by_label(PLACE).rect().center();
     stage.h.hover_at(grip);
     stage.h.run_steps(2);
     stage.h.drag_at(grip);
@@ -814,16 +832,16 @@ fn the_own_live_does_not_float() {
     let (mut both, mut s) = jonas_live();
     own_live(&mut both, &mut s);
     stage.set(|scene| scene.room = room(&both, &s));
-    stage.h.get_by_label("Jonas — Live");
-    // Pinned on the stage, the own Live still does not float.
+    stage.h.get_by_label("Live von Jonas");
+    // On the stage's wall, the own Live still does not float.
     stage.set(|scene| {
-        scene.pinned = Some(PicId {
+        scene.front = Some(PicId {
             user: LENA,
             kind: Kind::Live,
         });
     });
-    stage.h.get_by_label("Jonas — Live");
-    assert!(stage.h.query_by_label("Lena (du) — Live").is_none());
+    stage.h.get_by_label("Live von Jonas");
+    assert!(stage.h.query_by_label("Live von Lena (du)").is_none());
 }
 
 /// A Live in a window of its own is in view there: it does not float as
@@ -833,49 +851,39 @@ fn a_live_in_its_own_window_does_not_float() {
     let (mut call, mut s) = jonas_live();
     let mut stage = stage("float-window", call.clone(), &s);
     assert!(stage.shown());
-    window::toggle(&stage.h.ctx, VideoKey::live(JONAS), "Jonas — Live");
+    window::toggle(&stage.h.ctx, VideoKey::live(JONAS), "Live von Jonas");
     stage.set(|_| {});
     assert!(!stage.shown());
     call.participants[2].live = Some(VideoKey::live(MIRA));
     call.participants[2].watching = true;
     s.live.insert(SERVER, [(SOFA, vec![JONAS, MIRA])].into());
     stage.set(|scene| scene.room = room(&call, &s));
-    stage.h.get_by_label("Mira — Live");
+    stage.h.get_by_label("Live von Mira");
     // The window closed: the watched Live is back in the view.
-    window::toggle(&stage.h.ctx, VideoKey::live(JONAS), "Jonas — Live");
+    window::toggle(&stage.h.ctx, VideoKey::live(JONAS), "Live von Jonas");
     stage.set(|_| {});
-    stage.h.get_by_label("Jonas — Live");
+    stage.h.get_by_label("Live von Jonas");
 }
 
 /// GEL-513: the view is named by whose Live it shows, and its way back by
 /// the call; the Live tag and the name are the bar's, not the picture's,
-/// and the picture offers the web's actions: no pin, no large view, no
-/// "Weitere Aktionen".
+/// and the picture offers its sound and one menu: no full screen.
 #[test]
 fn the_bar_says_whose_live_and_which_call() {
     let (call, s) = jonas_live();
     let stage = stage("float-names", call, &s);
-    let view = stage
-        .h
-        .get_by_label("Live von Jonas in der schwebenden Ansicht")
-        .rect();
+    let view = stage.h.get_by_label("Schwebendes Live von Jonas").rect();
     let back = stage.h.get_by_label("Zurück zu Sofa");
     assert_eq!(back.accesskit_node().role(), egui::accesskit::Role::Button);
     assert!(view.contains_rect(back.rect()));
-    for gone in [
-        "Zurück zum Anruf",
-        "Anheften",
-        "Vollbild",
-        "Weitere Aktionen",
-    ] {
+    for gone in ["Zurück zum Anruf", "Vollbild"] {
         assert!(stage.h.query_by_label(gone).is_none(), "{gone}");
     }
-    stage.h.get_by_label("Nicht mehr zuschauen");
-    stage.h.get_by_label("Ton und Bild");
+    stage.h.get_by_label("Ton aus");
+    stage.h.get_by_label("Weitere Aktionen");
 }
 
-/// A screen reader hears where the view went: the menu's corner and size
-/// (a drop: `the_bar_drags_the_view_into_another_corner`).
+/// A screen reader hears where the arrow keys took the view (a drop: `the_bar_drags_the_view_into_another_corner`).
 #[test]
 fn the_view_says_where_it_went() {
     let (call, s) = jonas_live();
@@ -887,10 +895,8 @@ fn the_view_says_where_it_went() {
             .and_then(|n| n.accesskit_node().label())
     };
     assert_eq!(status(&stage), None, "nothing to say when it comes");
-    stage.pick("Unten links");
+    stage.to(Corner::BottomLeft);
     assert_eq!(status(&stage).as_deref(), Some("Verschoben: Unten links"));
-    stage.pick("Groß");
-    assert_eq!(status(&stage).as_deref(), Some("Größe: Groß"));
 }
 
 /// A Live that ends in the view says so in a toast; one the viewer hid or
@@ -989,8 +995,9 @@ fn the_view_comes_glides_and_leaves() {
     tick(&mut stage, 0.01);
     assert_eq!(stage.view(), target);
 
-    stage.click(PLACE);
-    stage.h.get_by_label("Unten links").click();
+    stage.h.get_by_label(PLACE).focus();
+    tick(&mut stage, 0.01);
+    stage.h.key_press(egui::Key::ArrowDown);
     tick(&mut stage, 0.01);
     tick(&mut stage, 0.06);
     tick(&mut stage, 0.01);
@@ -1023,20 +1030,4 @@ fn the_view_comes_glides_and_leaves() {
     tick(&mut stage, 0.01);
     tick(&mut stage, 0.01);
     assert!(!stage.shown());
-}
-
-/// The place menu takes the focus on its first item; it shows the ring
-/// only when the menu was opened from the keyboard, as the web's
-/// `:focus-visible` does, also after the keyboard was used before.
-#[test]
-fn the_place_menu_rings_its_first_item_only_from_the_keyboard() {
-    let (call, s) = jonas_live();
-    let mut stage = stage("float-menu-ring", call, &s);
-    // Tab once, somewhere earlier.
-    stage.h.key_press(egui::Key::Tab);
-    stage.h.run_steps(2);
-    // Then the pointer opens the menu.
-    stage.click(PLACE);
-    assert!(stage.h.get_by_label("Oben links").is_focused());
-    assert!(!crate::widgets::keyboard_focus(&stage.h.ctx), "no ring");
 }

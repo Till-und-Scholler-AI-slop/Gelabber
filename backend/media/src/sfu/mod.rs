@@ -25,7 +25,7 @@ use std::{
     future::Future,
     sync::{
         Arc, Mutex as StdMutex, Weak,
-        atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -36,11 +36,14 @@ use uuid::Uuid;
 mod attach;
 mod authority;
 mod codecs;
+mod dry;
 mod estimate;
 mod layers;
 mod recover;
+mod rest;
 mod rpc;
 mod sharp;
+mod spare;
 mod stats;
 mod stop;
 #[cfg(test)]
@@ -96,6 +99,8 @@ struct Peer {
     grant: Arc<Grant>,
     out: mpsc::Sender<ServerFrame>,
     rpc_gate: Mutex<()>,
+    /// What its receive transport is known to carry.
+    line: Arc<estimate::Line>,
     attach_scheduled: AtomicBool,
     attach_dirty: AtomicBool,
     retry_scheduled: AtomicBool,
@@ -131,6 +136,8 @@ struct Publication {
     packet_samples: StdMutex<HashMap<u32, u64>>,
     /// The sender keeps text sharp (GEL-32, `screenMode`); screens only.
     sharp: AtomicBool,
+    /// Whether a viewer takes its full layer (spare.rs); cameras only.
+    full_layer: spare::FullLayer,
 }
 impl Publication {
     fn id(&self) -> String {
@@ -155,6 +162,12 @@ struct Subscription {
     /// Rounds the SFU asked for, and the end of each wait.
     layer_nudges: AtomicU32,
     layer_wait_ended: Notify,
+    /// Its viewer cannot see it now and has it paused (rest.rs).
+    unseen: AtomicBool,
+    /// The layer its viewer asks for, and whether it waits for its turn to get
+    /// the full one (rest.rs).
+    layer: AtomicU8,
+    waits_for_turn: AtomicBool,
 }
 impl Subscription {
     fn valid(&self) -> bool {
@@ -434,7 +447,7 @@ impl Sfu {
         let bind: std::net::SocketAddr = config.ice_bind.parse().map_err(SfuError::negotiation)?;
         let manager = WorkerManager::new();
         let mut engines = Vec::with_capacity(config.workers);
-        for slot in 0..config.workers.max(1) {
+        for slot in 0..config.workers {
             engines.push(
                 Engine::start(
                     &manager,
@@ -458,6 +471,7 @@ impl Sfu {
         });
         Self::watch_stats(Arc::downgrade(&sfu));
         Self::keep_sharp(Arc::downgrade(&sfu));
+        Self::spare_full_layers(Arc::downgrade(&sfu));
         Self::recover_layers(
             Arc::downgrade(&sfu),
             config.layer_probe,
@@ -666,15 +680,11 @@ impl Sfu {
             .cloned()
             .ok_or(SfuError::NotInRoom)
     }
-    pub async fn join_authorized_version(
+    pub async fn join_authorized(
         self: &Arc<Self>,
         authority: AuthorizedTicketClaim,
-        version: u8,
         out: mpsc::Sender<ServerFrame>,
     ) -> Result<PeerId, SfuError> {
-        if version != MEDIA_PROTOCOL_VERSION {
-            return Err(SfuError::ProtocolVersion);
-        }
         // Like the check after the router: a draining pool is recoverable.
         if self.draining.load(Ordering::SeqCst) {
             return Err(SfuError::Gone);
@@ -735,6 +745,7 @@ impl Sfu {
             grant: Grant::new(),
             out,
             rpc_gate: Mutex::new(()),
+            line: Arc::default(),
             attach_scheduled: AtomicBool::new(false),
             attach_dirty: AtomicBool::new(false),
             retry_scheduled: AtomicBool::new(false),

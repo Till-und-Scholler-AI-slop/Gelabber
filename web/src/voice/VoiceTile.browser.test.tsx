@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { cdp, page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
@@ -12,72 +12,18 @@ import {
 } from "./liveVolume.ts";
 import { resetMediaSettingsForTests, useMediaSettings } from "./settings.ts";
 import { VoiceTile } from "./VoiceTile.tsx";
-
-class Sentinel extends EventTarget {
-  release = vi.fn(async () => {
-    this.dispatchEvent(new Event("release"));
-  });
-}
-
-const sentinels: Sentinel[] = [];
-const request = vi.fn(async (type: string) => {
-  void type;
-  const sentinel = new Sentinel();
-  sentinels.push(sentinel);
-  return sentinel;
-});
-
-let stopDrawing = () => {};
-
-/** A stream as a camera or a Live sends one. Its track is there at once;
- * its moving picture comes when `start` runs, as frames reach a tile some
- * time after its stream. */
-function canvasStream(): { stream: MediaStream; start: () => void } {
-  const canvas = document.createElement("canvas");
-  canvas.width = 64;
-  canvas.height = 36;
-  const context = canvas.getContext("2d")!;
-  // 0: a frame is sent only when asked for.
-  const stream = canvas.captureStream(0);
-  const [track] = stream.getVideoTracks() as CanvasCaptureMediaStreamTrack[];
-  let frame = 0;
-  let next = 0;
-  const draw = () => {
-    frame += 1;
-    context.fillStyle = frame % 2 ? "#246" : "#642";
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    track?.requestFrame();
-    next = requestAnimationFrame(draw);
-  };
-  stopDrawing = () => {
-    cancelAnimationFrame(next);
-    stream.getTracks().forEach((each) => each.stop());
-  };
-  return { stream, start: draw };
-}
-
-/** A stream whose picture plays already. */
-function pictureStream(): MediaStream {
-  const source = canvasStream();
-  source.start();
-  return source.stream;
-}
+import {
+  pictureStream,
+  stopPictures,
+  waitingStream,
+} from "./pictureStream.testing.ts";
+import { stubWakeLock } from "./wakeLock.testing.ts";
+import { finger } from "../components/touch.testing.ts";
 
 // GEL-152: a mouse-driven browser let the screen go dark during a Live.
 describe("screen wake lock of a video tile", () => {
-  beforeEach(() => {
-    // The page's own lock, whatever this Chromium grants a headless page.
-    Object.defineProperty(navigator, "wakeLock", {
-      configurable: true,
-      value: { request },
-    });
-  });
-  afterEach(() => {
-    stopDrawing();
-    delete (navigator as { wakeLock?: unknown }).wakeLock;
-    request.mockClear();
-    sentinels.length = 0;
-  });
+  const { request, sentinels } = stubWakeLock();
+  afterEach(stopPictures);
 
   it("keeps the screen on while a received picture plays, until it ends", async () => {
     const screen = await render(
@@ -93,7 +39,7 @@ describe("screen wake lock of a video tile", () => {
   });
 
   it("holds nothing while the stream waits for its first frame", async () => {
-    const source = canvasStream();
+    const source = waitingStream();
     const screen = await render(
       <VoiceTile stream={source.stream} label="Mia" />,
     );
@@ -138,12 +84,13 @@ describe("screen wake lock of a video tile", () => {
 
 describe("the sound of one watched Live (GEL-215)", () => {
   afterEach(() => {
+    stopPictures();
     resetLiveVolumesForTests();
     resetMediaSettingsForTests();
   });
-  const tile = (owner: string) => (
+  const tile = (owner: string, stream: MediaStream | null = null) => (
     <VoiceTile
-      stream={null}
+      stream={stream}
       label={owner}
       screen
       sourceWatch={{ watching: true, toggle: () => undefined, owner }}
@@ -183,29 +130,82 @@ describe("the sound of one watched Live (GEL-215)", () => {
     await expect.element(speaker).toHaveAttribute("aria-pressed", "true");
     await expect
       .element(speaker)
-      .toHaveAttribute("title", "Live-Ton für alle Lives wieder einschalten");
+      .toHaveAttribute("title", "Ton aller Lives einschalten");
     await speaker.click();
     await expect.element(speaker).toHaveAttribute("aria-pressed", "false");
     expect(useMediaSettings.getState().sourceAudioMuted).toBe(false);
   });
 
   it("has its volume and mute first in the picture's menu", async () => {
-    await render(tile("mia"));
-    await of("mia", "Ton und Bild").click();
-    const menu = page.getByRole("dialog", { name: "Ton und Bild: mia" });
-    const volume = menu.getByRole("slider", { name: "Lautstärke" });
+    await render(tile("mia", pictureStream()));
+    await of("mia", "Weitere Aktionen: mia").click();
+    const menu = page.getByRole("menu", { name: "Weitere Aktionen: mia" });
+    const volume = menu.getByRole("slider", {
+      name: "Lautstärke dieses Lives",
+    });
     await expect.element(volume).toHaveValue("100");
     volume.element().focus();
     await userEvent.keyboard("{End}");
     expect(liveVolumeOf("mia").volume).toBe(2);
-    await menu.getByRole("switch", { name: "Ton aus" }).click();
+    await menu.getByRole("button", { name: "Ton aus" }).click();
     await expect.element(volume).toBeDisabled();
     expect(liveVolumeOf("mia")).toEqual({ volume: 2, muted: true });
 
-    const quality = menu.getByRole("menu", { name: "Bildqualität" });
+    const quality = menu.getByRole("group", {
+      name: "Bei schwacher Verbindung",
+    });
     await expect
-      .element(quality.getByRole("menuitemradio", { name: /^Wie gesendet/ }))
+      .element(quality.getByRole("menuitemradio", { name: /^Automatisch/ }))
       .toBeChecked();
+  });
+});
+
+// GEL-1076: after a tap Safari keeps the tile hovered, so its buttons stay on
+// show long after the tap counts as over.
+describe('a finger on a camera\'s "…"', () => {
+  afterEach(stopPictures);
+  const more = () =>
+    page.getByRole("button", { name: "Weitere Aktionen: mia" });
+  const menu = () => page.getByRole("menu", { name: "Weitere Aktionen: mia" });
+  const shown = () =>
+    getComputedStyle(document.querySelector(".voice-video-actions")!).opacity;
+  const tap = () => {
+    const button = more().element() as HTMLElement;
+    const touch = finger(button);
+    touch.down();
+    touch.up();
+    button.click();
+  };
+  const show = async () => {
+    await render(
+      <>
+        <p>Neben der Kamera</p>
+        <VoiceTile
+          stream={pictureStream()}
+          label="mia"
+          onTogglePin={() => {}}
+        />
+      </>,
+    );
+    await userEvent.hover(page.getByText("Neben der Kamera"));
+    await expect.poll(shown).toBe("0");
+  };
+
+  it("opens the menu while the button is on show", async () => {
+    await show();
+    await userEvent.hover(page.getByRole("figure", { name: "mia" }));
+    await expect.poll(shown).toBe("1");
+    tap();
+    await expect.element(menu()).toBeVisible();
+  });
+
+  it("only shows the button that was out of sight, and the next tap opens it", async () => {
+    await show();
+    tap();
+    await expect.poll(shown).toBe("1");
+    await expect.element(menu()).not.toBeInTheDocument();
+    tap();
+    await expect.element(menu()).toBeVisible();
   });
 });
 
@@ -213,7 +213,7 @@ describe("the sound of one watched Live (GEL-215)", () => {
 describe("zooming into a watched Live", () => {
   afterEach(async () => {
     if (document.fullscreenElement) await document.exitFullscreen();
-    stopDrawing();
+    stopPictures();
   });
 
   type Props = Partial<Parameters<typeof VoiceTile>[0]>;
@@ -444,27 +444,5 @@ describe("zooming into a watched Live", () => {
       expect(await prevented).toBe(false);
       expect(scale()).toBe(1);
     }
-  });
-});
-
-describe("the own Live with a preview image (GEL-222)", () => {
-  afterEach(() => {
-    resetMediaSettingsForTests();
-    stopDrawing();
-  });
-
-  it("says that members see it, while they can", async () => {
-    const notice = () => page.getByText("Vorschau sichtbar für Mitglieder");
-    const stream = pictureStream();
-    useMediaSettings.getState().patch({ livePreview: true });
-    const screen = await render(
-      <VoiceTile stream={stream} label="Mia" own screen />,
-    );
-    await expect.element(notice()).toBeVisible();
-    useMediaSettings.getState().patch({ livePreview: false });
-    await expect.element(notice()).not.toBeInTheDocument();
-    useMediaSettings.getState().patch({ livePreview: true });
-    await screen.rerender(<VoiceTile stream={stream} label="Mia" screen />);
-    expect(notice().query()).toBeNull();
   });
 });

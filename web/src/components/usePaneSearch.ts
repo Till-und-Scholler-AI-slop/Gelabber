@@ -21,15 +21,20 @@ import {
   useSearchesWide,
 } from "../messages/searchScope.ts";
 import { searchKey } from "./shellShortcuts.ts";
-import { useDebouncedValue } from "./useDebouncedValue.ts";
 
 export function usePaneSearch({
   channelId,
   scope: searchScope,
   wide,
   members,
+  open,
+  onOpen,
 }: {
   channelId: string;
+  /** The look-up, which has the field, is open. */
+  open: boolean;
+  /** Opens it: a key or another place asked for the search. */
+  onOpen: () => void;
   /** The conversation and the account: a change of either starts anew. */
   scope: string;
   wide: WideSearch | undefined;
@@ -51,15 +56,16 @@ export function usePaneSearch({
   );
   const rememberedWide = useSearchesWide();
   const searchesWide = wide !== undefined && (askedWide ?? rememberedWide);
-  const typed = useDebouncedValue(search, 250);
+  const [typed, setTyped] = useState(search);
+  useEffect(() => {
+    const timer = setTimeout(() => setTyped(search), 250);
+    return () => clearTimeout(timer);
+  }, [search]);
   const searched = text.trim() && typed.scope === searchScope ? typed.text : "";
   // The same people in either scope: changing it keeps the filters.
   const people = wide?.members ?? members;
   const field = useRef<HTMLInputElement>(null);
-  const close = useCallback(() => {
-    setText("");
-    field.current?.focus({ preventScroll: true });
-  }, [setText]);
+  const [wanted, setWanted] = useState(0);
   const write = useCallback(
     (text: string) => {
       setText(text);
@@ -80,27 +86,34 @@ export function usePaneSearch({
             ? "wide"
             : "conversation",
     });
-    if (!asked || !input) return;
+    if (!asked) return;
     event.preventDefault();
-    input.focus();
-    input.select();
+    if (!open) onOpen();
     setAskedWide(asked === "wide");
+    setWanted((n) => n + 1);
   });
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => searchByKey(event);
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+  // The field takes the focus once the look-up shows it.
+  useEffect(() => {
+    if (wanted === 0 || !open) return;
+    field.current?.focus({ preventScroll: true });
+    field.current?.select();
+  }, [wanted, open]);
   // A search asked for elsewhere (GEL-144): the pane opened with it, or is
   // open already. The focus follows once the dialog or menu it was asked
-  // from has closed, and only once the pane holds the text: focusing the
-  // empty field drops the scope.
+  // from has closed.
   const [taken, setTaken] = useState(() =>
     peekSearchRequest(channelId) === null ? 0 : 1,
   );
+  const openForRequest = useEffectEvent(onOpen);
   useEffect(() => {
     if (taken === 0) return;
     clearSearchRequest(channelId);
+    openForRequest();
     const frame = requestAnimationFrame(() =>
       field.current?.focus({ preventScroll: true }),
     );
@@ -118,7 +131,9 @@ export function usePaneSearch({
     field,
     text,
     setText,
-    /** The text once typing paused. */
+    /** Searches for the text without waiting for a pause: Enter. */
+    searchNow: () => setTyped(search),
+    /** The text once typing paused, or Enter was pressed. */
     searched,
     searching: looksFor(readSearch(searched, people)),
     searchesWide,
@@ -130,7 +145,11 @@ export function usePaneSearch({
     onLeaveEmpty: () => {
       if (!text) setAskedWide(null);
     },
-    close,
+    /** Puts the caret into the field of a look-up opened anew. */
+    focus: () => {
+      setAskedWide(null);
+      setWanted((n) => n + 1);
+    },
     write,
   };
 }

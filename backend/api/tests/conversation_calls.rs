@@ -14,8 +14,9 @@ use gelabber_api::dms::calls::{self, Watch};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
+use common::api::ok;
 use common::ws::{Ws, connect, send, until};
-use common::{Client, Response, redis_url};
+use common::{Client, Response};
 
 async fn register(pool: &PgPool, name: &str) -> Client {
     let mut client = Client::with_redis(pool.clone());
@@ -25,12 +26,6 @@ async fn register(pool: &PgPool, name: &str) -> Client {
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     client
-}
-
-async fn ok(client: &mut Client, method: Method, path: String, body: Value) -> Value {
-    let res = client.send(method, &path, Some(body)).await;
-    assert!(res.status.is_success(), "{path}: {}", res.body);
-    res.body
 }
 
 fn id(value: &Value) -> String {
@@ -43,7 +38,7 @@ async fn friends(pool: &PgPool) -> (Client, Client, String) {
     let bob = register(pool, "Bob").await;
     ada.befriend(bob.user_id()).await;
     let peer = json!({"user_id": bob.user_id()});
-    let dm = id(&ok(&mut ada, Method::POST, "/api/dms".into(), peer).await);
+    let dm = id(&ok(&mut ada, Method::POST, "/api/dms", peer).await);
     (ada, bob, dm)
 }
 
@@ -163,11 +158,7 @@ async fn call_lines(pool: &PgPool, c: &str) -> i64 {
 
 /// What a media ticket of `user` in the conversation has to match.
 async fn media_generation(c: &str, user: &str) -> Option<String> {
-    let mut redis = redis::Client::open(redis_url())
-        .unwrap()
-        .get_multiplexed_async_connection()
-        .await
-        .unwrap();
+    let mut redis = common::redis().await;
     let (c, user) = (c.parse().unwrap(), user.parse().unwrap());
     redis::cmd("GET")
         .arg(gelabber_shared::ticket::member_authority_key(c, user))
@@ -176,7 +167,7 @@ async fn media_generation(c: &str, user: &str) -> Option<String> {
         .unwrap()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_call_rings_every_device_until_one_takes_it(pool: PgPool) {
     let (ada, mut bob, dm) = friends(&pool).await;
     let bob_id = bob.user_id().to_owned();
@@ -219,7 +210,7 @@ async fn a_call_rings_every_device_until_one_takes_it(pool: PgPool) {
     assert_eq!(unread(&mut bob, &dm).await, 0);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_missed_call_is_unread_and_a_declined_one_is_not(pool: PgPool) {
     let (mut ada, mut bob, mut cara, group) = group(&pool).await;
     let (bob_id, cara_id) = (bob.user_id().to_owned(), cara.user_id().to_owned());
@@ -289,7 +280,7 @@ async fn until_over(pool: &PgPool) {
         .expect("the call goes on");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn only_an_accepted_conversation_takes_a_call(pool: PgPool) {
     let (mut ada, mut bob, dm) = friends(&pool).await;
     let mut eve = register(&pool, "Eve").await;
@@ -336,7 +327,7 @@ async fn only_an_accepted_conversation_takes_a_call(pool: PgPool) {
     assert_eq!(shown["callable"], true, "nothing tells Bob before he calls");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_block_ends_the_call_of_the_two_at_once(pool: PgPool) {
     let (mut ada, mut bob, dm) = friends(&pool).await;
     let (addr, _state) = common::serve_ws(pool).await;
@@ -365,7 +356,7 @@ async fn a_block_ends_the_call_of_the_two_at_once(pool: PgPool) {
     line(&mut ada_ws).await;
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn leaving_a_group_ends_the_leavers_part_of_the_call(pool: PgPool) {
     let (ada, mut bob, _cara, group) = group(&pool).await;
     let (addr, _state) = common::serve_ws(pool).await;
@@ -396,7 +387,7 @@ async fn leaving_a_group_ends_the_leavers_part_of_the_call(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn in_a_group_a_block_rings_neither_of_the_two(pool: PgPool) {
     let (ada, mut bob, cara, group) = group(&pool).await;
     let (bob_id, cara_id) = (bob.user_id().to_owned(), cara.user_id().to_owned());
@@ -427,12 +418,11 @@ async fn in_a_group_a_block_rings_neither_of_the_two(pool: PgPool) {
 
 /// Without a connection the last person has a while to come back; then the
 /// call ends as of when they were last seen.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_lost_connection_ends_the_call_only_after_a_while(pool: PgPool) {
     let (ada, bob, dm) = friends(&pool).await;
     let mut state = common::ws_state(pool.clone());
     state.workers.calls = None;
-    state.gateway = state.gateway.with_voice_lease(Duration::from_millis(200));
     let addr = common::serve_ws_state(state.clone()).await;
     let mut bob_ws = follow(addr, &bob, &dm).await;
     let mut ada_ws = connect(addr, &ada).await;
@@ -444,6 +434,9 @@ async fn a_lost_connection_ends_the_call_only_after_a_while(pool: PgPool) {
         .unwrap();
     assert_eq!(running(&pool).await, 1, "someone sits in it");
 
+    // From here on a lost seat need not be waited for. Shorter before, it
+    // could run out under the check above on a busy machine.
+    state.gateway = state.gateway.with_voice_lease(Duration::from_millis(200));
     drop(ada_ws);
     unoccupied(&state, &dm).await;
     let patient = Duration::from_secs(3600);
@@ -496,11 +489,11 @@ async fn unoccupied(state: &AppState, c: &str) {
 /// One call at a time: a server's voice channel takes the seat from the
 /// conversation, whose call ends with it. Whoever opens the conversation
 /// while a call runs reads who is in it and since when.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_running_call_shows_until_its_last_person_goes_elsewhere(pool: PgPool) {
     let (mut ada, bob, dm) = friends(&pool).await;
     let team = json!({"name": "Team"});
-    let server = id(&ok(&mut ada, Method::POST, "/api/servers".into(), team).await);
+    let server = id(&ok(&mut ada, Method::POST, "/api/servers", team).await);
     let path = format!("/api/servers/{server}/channels");
     let lounge = json!({"name": "Lounge", "kind": "voice"});
     let lounge = id(&ok(&mut ada, Method::POST, path, lounge).await);

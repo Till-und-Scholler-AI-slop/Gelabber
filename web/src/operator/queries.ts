@@ -14,7 +14,8 @@ import { useEffect } from "react";
 
 import { scopeGeneration, useUserId, type ScopeStamp } from "../auth/scope.ts";
 import { useSession } from "../auth/store.ts";
-import { getGateway, type Gateway } from "../ws/client.ts";
+import { getGateway } from "../ws/client.ts";
+import { refreshOnFrame, type RefreshGateway } from "../ws/refreshOnFrame.ts";
 import * as remote from "./api.ts";
 import { ApiError } from "../api/client.ts";
 import { mailPendingRefetch } from "./feedbackMail.ts";
@@ -72,7 +73,7 @@ export const operatorKeys = {
 };
 
 /** The reports badge refreshes this often while the area is open. */
-export const OVERVIEW_REFETCH_MS = 60_000;
+const OVERVIEW_REFETCH_MS = 60_000;
 
 /** Only an operator asks: anyone else would get a 404 for nothing. */
 function useOperatorScope() {
@@ -104,22 +105,10 @@ export function useOperatorOverview() {
 export function attachOperatorRefresh(
   client: QueryClient,
   stamp: ScopeStamp,
-  gateway: Pick<Gateway, "onAccount" | "onReady" | "onResync">,
+  gateway: RefreshGateway,
 ): () => void {
-  const refresh = () =>
-    void client.invalidateQueries({
-      queryKey: operatorKeys.overview(stamp.userId, stamp.generation),
-    });
-  const offAccount = gateway.onAccount((frame) => {
-    if (frame.op === "oc") refresh();
-  });
-  const offReady = gateway.onReady(refresh);
-  const offResync = gateway.onResync(refresh);
-  return () => {
-    offAccount();
-    offReady();
-    offResync();
-  };
+  const queryKey = operatorKeys.overview(stamp.userId, stamp.generation);
+  return refreshOnFrame(client, queryKey, "oc", gateway);
 }
 
 /** Mounted once in the app shell; does nothing for anyone but operators. */

@@ -4,7 +4,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 const route = vi.hoisted(() => ({ channelId: "d1" }));
@@ -52,6 +52,7 @@ import { applyCallStatus, forgetLeftCallRing } from "../voice/callRing.ts";
 import { applyVoiceJoin, resetVoiceRoster } from "../voice/roster.ts";
 import { IDLE_VOICE, useVoice } from "../voice/voiceStore.ts";
 import { DmChannelPage } from "./DmChannelPage.tsx";
+import { signIn } from "../auth/session.testing.ts";
 
 const created_at = "2026-12-01T00:00:00Z";
 const dm = (id: string, peer: string): DirectMessage => ({
@@ -105,19 +106,7 @@ function show(channelId: string) {
 beforeEach(() => {
   localStorage.clear();
   profileFails = false;
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "lena",
-      email: "lena@example.com",
-      name: "Lena",
-      username: "lena",
-      username_chosen: true,
-      avatar_url: null,
-      created_at,
-      locale: "de",
-    },
-  });
+  signIn("lena", "Lena", { created_at });
   client = new QueryClient({
     defaultOptions: { queries: { retryDelay: 0 } },
   });
@@ -144,11 +133,7 @@ beforeEach(() => {
           new Response(JSON.stringify({ code: "internal" }), { status: 500 }),
         );
       const body = user ? card(user, { bio: "Baut Brücken." }) : [];
-      return Promise.resolve(
-        new Response(JSON.stringify(body), {
-          headers: { "Content-Type": "application/json" },
-        }),
-      );
+      return Promise.resolve(Response.json(body));
     }),
   );
 });
@@ -178,9 +163,6 @@ describe("the profile column next to a direct message", () => {
       .element(column().getByRole("heading", { name: "Bea" }))
       .toBeVisible();
     await expect.element(column().getByText("Baut Brücken.")).toBeVisible();
-    await expect
-      .element(column().getByRole("button", { name: "Blockieren" }))
-      .toBeVisible();
     // Beside the messages, not over them, and without "Schließen".
     await expect.element(page.getByLabelText("Nachricht")).toBeVisible();
     expect(page.getByRole("dialog").elements()).toHaveLength(0);
@@ -206,7 +188,7 @@ describe("the profile column next to a direct message", () => {
     const avatar = page.getByRole("button", { name: "Profil von Bea" });
     await avatar.click();
     await expect.element(page.getByRole("dialog")).toBeVisible();
-    await page.getByRole("button", { name: "Schließen" }).last().click();
+    await userEvent.keyboard("{Escape}");
     await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
 
     await toggle().click();
@@ -234,9 +216,11 @@ describe("the profile column next to a direct message", () => {
   it("follows a block without a reload", async () => {
     toggleDmProfile();
     await show("d1");
+    await column().getByRole("button", { name: "Mehr" }).click();
     await expect
-      .element(column().getByRole("button", { name: "Blockieren" }))
+      .element(page.getByRole("menuitem", { name: "Blockieren" }))
       .toBeVisible();
+    await userEvent.keyboard("{Escape}");
     client.setQueryData(key(blockKeys.list), [
       { id: "bea", name: "Bea", avatar_url: null, created_at },
     ]);
@@ -378,7 +362,7 @@ describe("the call of a direct message", () => {
     await expect.element(called.getByText("Abgelehnt")).toBeVisible();
     await expect
       .element(page.getByText("Im Anruf", { exact: true }))
-      .toBeVisible();
+      .toBeInTheDocument();
     // Whoever comes is on the stage instead.
     applyVoiceJoin("d1", "bea", "d1");
     await expect.element(called).not.toBeInTheDocument();

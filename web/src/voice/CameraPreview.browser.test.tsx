@@ -7,10 +7,16 @@ import { configureVoice, resetVoiceForTests, useVoice } from "./session.ts";
 import { resetMediaSettingsForTests, useMediaSettings } from "./settings.ts";
 import { MediaSettingsForm } from "./VoiceSettings.tsx";
 import { VoiceControls } from "../components/VoiceControls.tsx";
+import { silentGateway } from "./gateway.testing.ts";
 
 /** Every capture the page was given, with what it asked for. */
 let captures: { stream: MediaStream; asked: MediaTrackConstraints }[] = [];
 let refuse: Error | null = null;
+vi.mock(
+  "@tanstack/react-router",
+  () => import("../components/settingsLink.testing.tsx"),
+);
+
 const sent = vi.fn();
 
 const picture = () => page.getByLabelText("Vorschau deiner Kamera");
@@ -37,15 +43,7 @@ beforeEach(() => {
   );
   configureVoice({
     userId: () => "me",
-    gateway: {
-      send: sent,
-      onSig: () => () => {},
-      onErr: () => () => {},
-      onReady: () => () => {},
-      onAccount: () => () => {},
-      silent: () => false,
-      reconnect: () => {},
-    },
+    gateway: silentGateway(sent),
     getUserMedia: async ({ video }) => {
       if (refuse) throw refuse;
       const canvas = document.createElement("canvas");
@@ -63,16 +61,19 @@ afterEach(() => {
 });
 
 // GEL-170: nobody had seen their own camera before everyone else did.
-describe("the camera preview in the settings", () => {
-  it("follows the chosen device and quality, and releases the camera with the page", async () => {
-    const form = await render(<MediaSettingsForm section="video" />);
+describe("the camera test in the settings", () => {
+  const test = () => page.getByRole("button", { name: "Kamera testen" });
+
+  it("follows the chosen device and quality, and releases the camera once closed", async () => {
+    await render(<MediaSettingsForm />);
+    // Nothing films before it is asked for (GEL-919).
+    await expect.element(test()).toBeVisible();
+    expect(captures).toHaveLength(0);
+    await userEvent.click(test());
     await expect.element(picture()).toBeVisible();
     expect(shown()).toBe(captures[0]!.stream);
 
-    await userEvent.selectOptions(
-      page.getByRole("combobox", { name: "Gerät" }),
-      "Kamera desk",
-    );
+    useMediaSettings.getState().patch({ videoInputId: "desk" });
     await expect.poll(() => captures.length).toBe(2);
     expect(captures[1]!.asked.deviceId).toEqual({ ideal: "desk" });
     expect(released(0)).toBe(true);
@@ -83,7 +84,8 @@ describe("the camera preview in the settings", () => {
     expect(captures[2]!.asked.height).not.toEqual(captures[1]!.asked.height);
     await expect.poll(shown).toBe(captures[2]!.stream);
 
-    await form.unmount();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(picture()).not.toBeInTheDocument();
     expect([0, 1, 2].map(released)).toEqual([true, true, true]);
     expect(sent).not.toHaveBeenCalled();
   });
@@ -91,7 +93,8 @@ describe("the camera preview in the settings", () => {
   it("shows the camera that is on in the call instead of opening it twice", async () => {
     const onAir = document.createElement("canvas").captureStream();
     useVoice.setState({ localCamera: onAir });
-    const form = await render(<MediaSettingsForm section="video" />);
+    const form = await render(<MediaSettingsForm />);
+    await userEvent.click(test());
     await expect.poll(shown).toBe(onAir);
     expect(captures).toHaveLength(0);
     await form.unmount();

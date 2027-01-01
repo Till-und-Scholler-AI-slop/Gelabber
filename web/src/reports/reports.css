@@ -51,7 +51,7 @@
 }
 .flag-row__open {
   margin-right: auto;
-  color: var(--lr-accent);
+  color: var(--lr-text);
   text-decoration: underline;
 }
 .flag-row__gone {
@@ -73,4 +73,17 @@
   padding: 8px 12px;
   border: 1px solid var(--lr-border);
   border-radius: var(--lr-radius-md);
+}
+
+.report-form {
+  display: grid;
+  gap: 8px;
+}
+.report-form__quote {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--lr-muted);
+  overflow-wrap: anywhere;
 }

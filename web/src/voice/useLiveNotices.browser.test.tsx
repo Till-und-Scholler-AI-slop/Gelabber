@@ -102,85 +102,44 @@ import { useAuthenticatedSubscriptions } from "../ws/useGateway.ts";
 import { resetVoiceRoster } from "./roster.ts";
 import { useMediaSettings } from "./settings.ts";
 import { useLiveNotices } from "./useLiveNotices.ts";
+import {
+  fakeChannel,
+  fakeMember,
+  fakeServer,
+  fakeServerDetail,
+} from "../servers/fixtures.testing.ts";
 
 const created_at = "2026-11-23T00:00:00Z";
-const server = (id: string, name: string): Server => ({
-  default_notify_level: "all",
-  afk_channel_id: null,
-  afk_timeout_s: 900,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
-  id,
-  name,
-  owner_id: "ada",
-  created_at,
-  role: "member",
-  permissions: ["join_voice"],
-  member_permissions: ["join_voice"],
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
-});
-const detail = (
-  of: Server,
-  voice: [id: string, name: string],
-): ServerDetail => ({
-  ...of,
-  categories: [],
-  channels: [
-    {
-      id: voice[0],
-      server_id: of.id,
-      category_id: null,
-      name: voice[1],
-      kind: "voice",
-      created_at,
-      limited: false,
-      role_ids: [],
-      user_limit: null,
-      audio_quality: "standard",
-      topic: null,
-      content_warning: null,
-    },
-  ],
-  members: ["Ada", "Bo"].map((name) => ({
-    user_id: name.toLowerCase(),
+const server = (id: string, name: string): Server =>
+  fakeServer({
+    id,
     name,
-    username: name.toLowerCase(),
-    avatar_url: null,
-    nickname: null,
-    server_avatar_url: null,
-    joined_at: created_at,
-    deactivated: false,
-    bot: false,
+    owner_id: "ada",
+    created_at,
     role: "member",
-    role_ids: [],
-    status_text: null,
-    accent_color: null,
-    avatar_decoration: null,
-  })),
-  roles: [],
-  emoji: [],
-  welcome: null,
-  directory_join_mode: null,
-  channel_notices: [],
-  forums: true,
-  rules: null,
-});
+    permissions: ["join_voice"],
+    member_permissions: ["join_voice"],
+  });
+const detail = (of: Server, voice: [id: string, name: string]): ServerDetail =>
+  fakeServerDetail({
+    ...of,
+    channels: [
+      fakeChannel(voice[0], {
+        server_id: of.id,
+        name: voice[1],
+        kind: "voice",
+        created_at,
+      }),
+    ],
+    members: ["Ada", "Bo"].map((name) =>
+      fakeMember(name.toLowerCase(), name, {
+        joined_at: created_at,
+        status_text: null,
+        accent_color: null,
+        avatar_decoration: null,
+      }),
+    ),
+  });
 
 const wohnzimmer = server("s-wohn", "Wohnzimmer");
 const spieleabend = server("s-spiel", "Spieleabend");

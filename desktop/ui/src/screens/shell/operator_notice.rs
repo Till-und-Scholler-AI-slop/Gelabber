@@ -1,38 +1,30 @@
 //! The operator's notice for everyone signed in (GEL-308): a card under
 //! the top bar with a title, the operator's text in the interface's
 //! language and a close button. Maintenance is calm, an outage a warning.
-//! It stacks under the other top notices ([`super::top_notices`]), so the
-//! connection pill of an outage does not cover it.
+//! It stands in the column of the notices ([`crate::notices`]).
 //!
 //! Closing it keeps its id in this device's settings: the same notice
 //! stays away, a changed one (a new id) shows again. One whose end has
 //! passed is hidden too, before the server says so.
 
-use chrono::{DateTime, Datelike, TimeZone, Timelike, Utc};
-use egui::{Context, Id, Rangef, Rect, Sense, Stroke, StrokeKind, Vec2, pos2};
+use chrono::{DateTime, TimeZone, Utc};
+use egui::{Context, Id, Rect, Sense, Ui, Vec2, pos2};
 use gelabber_client::{NoticeKind, OperatorNotice};
 use gelabber_i18n::{intl, shell};
 
 use crate::icons::{self, Icon};
+use crate::notices::{self as column, PAD, Rank};
+use crate::screens::chat::time::fields;
 use crate::screens::settings::prefs;
 use crate::text::{Block, TextStyle};
-use crate::theme::{Theme, corner};
+use crate::theme::{Theme, control, space};
 use crate::widgets::IconButton;
 
-/// Its place in [`super::top_notices`] and its area.
 const KEY: &str = "gelabber-operator-notice";
-/// Below the shell's 52px header, as the other top notices.
-const TOP: f32 = 52.0 + 8.0;
-/// Under another top notice.
-const GAP: f32 = 8.0;
-const MAX_WIDTH: f32 = 640.0;
-const PAD_X: f32 = 14.0;
-const PAD_Y: f32 = 12.0;
 /// The kind's mark and the gap after it.
-const MARK: f32 = 16.0 + 10.0;
-const CLOSE: f32 = 28.0;
-const TITLE: TextStyle = TextStyle::new(14.0, 600.0, 1.4);
-const BODY: TextStyle = TextStyle::new(14.0, 400.0, 1.45);
+const MARK: f32 = icons::MD + space::S2;
+const TITLE: TextStyle = crate::text::BODY.weight(600.0);
+const BODY: TextStyle = crate::text::BODY;
 
 /// The notice's first line: a scheduled maintenance says when, in the
 /// time of `zone`; otherwise its kind.
@@ -61,15 +53,7 @@ pub fn title<Tz: TimeZone>(notice: &OperatorNotice, zone: &Tz) -> String {
 }
 
 fn local<Tz: TimeZone>(at: DateTime<Utc>, zone: &Tz) -> intl::DateTime {
-    let at = at.with_timezone(zone);
-    intl::DateTime {
-        year: at.year(),
-        month: at.month(),
-        day: at.day(),
-        weekday: at.weekday().num_days_from_monday(),
-        hour: at.hour(),
-        minute: at.minute(),
-    }
+    fields(at.with_timezone(zone))
 }
 
 /// Whether `notice` shows on this device at `now`: not closed here, and
@@ -79,7 +63,8 @@ fn shown(ctx: &Context, notice: &OperatorNotice, now: DateTime<Utc>) -> bool {
 }
 
 /// Paints `notice`, the one the server has up, if it shows here.
-pub fn show(ctx: &Context, notice: Option<&OperatorNotice>) {
+pub fn show(ui: &Ui, notice: Option<&OperatorNotice>) {
+    let ctx = ui.ctx();
     let Some(notice) = notice else { return };
     let now = Utc::now();
     if !shown(ctx, notice, now) {
@@ -89,80 +74,50 @@ pub fn show(ctx: &Context, notice: Option<&OperatorNotice>) {
     if let Some(left) = notice.ends_at.and_then(|end| (end - now).to_std().ok()) {
         ctx.request_repaint_after(left);
     }
-    let theme = Theme::of(ctx);
-    let c = theme.c;
-    let screen = ctx.content_rect();
-    let width = MAX_WIDTH.min(screen.width() - 32.0);
-    let left = screen.center().x - width / 2.0;
-    let x = Rangef::new(left, left + width);
-    let top = super::top_notices::bottom_over_others(ctx, x, KEY)
-        .map_or(TOP, |bottom| (bottom + GAP).max(TOP));
-    let (accent, border) = match notice.kind {
-        NoticeKind::Maintenance => (c.accent, c.border),
-        NoticeKind::Outage => (c.warning, c.warning),
-    };
+    let c = Theme::of(ctx).c;
     let heading = title(notice, &chrono::Local);
     let text = notice.text(gelabber_i18n::get());
-    let mut dismissed = false;
-    egui::Area::new(Id::unique(KEY))
-        .order(egui::Order::Foreground)
-        .fixed_pos(pos2(left, top))
-        .constrain(false)
-        .show(ctx, |ui| {
-            let room = width - 2.0 - 2.0 * PAD_X - MARK - CLOSE - 8.0;
-            let title = Block::wrapped(ui, &heading, TITLE, c.text, room);
-            // Plain text: line breaks stay, nothing in it is markup.
-            let body = Block::wrapped(ui, text, BODY, c.text, room);
-            let height = 2.0 + 2.0 * PAD_Y + title.height() + 4.0 + body.height();
-            let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
-            super::top_notices::report(ctx, KEY, rect);
-            let painter = ui.painter();
-            painter.add(theme.shadow_1.as_shape(rect, corner(theme.radius.lg)));
-            painter.rect(
-                rect,
-                corner(theme.radius.lg),
-                c.elevated,
-                Stroke::new(1.0, border),
-                StrokeKind::Inside,
-            );
-            let inner = rect.shrink2(Vec2::new(1.0 + PAD_X, 1.0 + PAD_Y));
-            let line = TITLE.line_px();
-            let mark = pos2(inner.left(), inner.top() + (line - 16.0) / 2.0);
-            match notice.kind {
-                NoticeKind::Maintenance => {
-                    painter.circle_filled(mark + Vec2::splat(8.0), 4.0, accent);
-                }
-                NoticeKind::Outage => icons::paint(painter, Icon::Warning, mark, 16.0, accent),
-            }
-            let at = pos2(inner.left() + MARK, inner.top());
-            title.paint(painter, at);
-            let body_at = pos2(at.x, at.y + title.height() + 4.0);
-            body.paint(painter, body_at);
-            // Read out as it comes; an outage as an alert.
-            let role = match notice.kind {
-                NoticeKind::Maintenance => egui::Role::Status,
-                NoticeKind::Outage => egui::Role::Alert,
-            };
-            let heading_rect = Rect::from_min_size(at, title.size());
-            let said = ui.interact(heading_rect, Id::unique((KEY, "title")), Sense::hover());
-            crate::widgets::announce(&said, role, &heading);
-            let body_rect = Rect::from_min_size(body_at, body.size());
-            let said = ui.interact(body_rect, Id::unique((KEY, "text")), Sense::hover());
-            crate::widgets::announce(&said, egui::Role::Label, text);
-            let close = Rect::from_min_size(
-                pos2(inner.right() - CLOSE, inner.top() + (line - CLOSE) / 2.0),
-                Vec2::splat(CLOSE),
-            );
-            dismissed = ui
-                .add(
-                    IconButton::new(Icon::Close, shell::operator_notice_close())
-                        .size(CLOSE)
-                        .icon_size(14.0)
-                        .at(close),
-                )
-                .clicked();
-        });
-    if dismissed {
+    let close = control::XS;
+    let room = column::width(ctx) - 2.0 * PAD - MARK - close;
+    let title = Block::wrapped(ui, &heading, TITLE, c.text, room);
+    let body = Block::wrapped(ui, text, BODY, c.text, room);
+    let height = 2.0 * PAD + title.height() + space::S1 + body.height();
+    let dismissed = column::card(ctx, KEY, Rank::Stays, height, |ui, rect| {
+        column::ground(ui, rect);
+        let inner = rect.shrink(PAD);
+        let line = TITLE.line_px();
+        let mark = pos2(inner.left(), inner.top() + (line - icons::MD) / 2.0);
+        let (icon, tint) = match notice.kind {
+            NoticeKind::Maintenance => (Icon::Clock, c.muted),
+            NoticeKind::Outage => (Icon::Warning, c.warning),
+        };
+        icons::paint(ui.painter(), icon, mark, icons::MD, tint);
+        let at = pos2(inner.left() + MARK, inner.top());
+        title.paint(ui.painter(), at);
+        let body_at = pos2(at.x, at.y + title.height() + space::S1);
+        body.paint(ui.painter(), body_at);
+        let role = match notice.kind {
+            NoticeKind::Maintenance => egui::Role::Status,
+            NoticeKind::Outage => egui::Role::Alert,
+        };
+        let heading_rect = Rect::from_min_size(at, title.size());
+        let said = ui.interact(heading_rect, Id::unique((KEY, "title")), Sense::hover());
+        crate::widgets::announce(&said, role, &heading);
+        let body_rect = Rect::from_min_size(body_at, body.size());
+        let said = ui.interact(body_rect, Id::unique((KEY, "text")), Sense::hover());
+        crate::widgets::announce(&said, egui::Role::Label, text);
+        let at = Rect::from_center_size(
+            pos2(
+                rect.right() - PAD - close / 2.0 + space::S1,
+                inner.top() + line / 2.0,
+            ),
+            Vec2::splat(close),
+        );
+        let look = IconButton::new(Icon::Close, shell::operator_notice_close());
+        ui.add(look.size(close).icon_size(icons::SM).at(at))
+            .clicked()
+    });
+    if dismissed == Some(true) {
         let id = notice.id;
         prefs::update(ctx, |p| p.notice_dismissed = Some(id));
     }
@@ -262,7 +217,10 @@ mod tests {
             egui_kittest::Harness::builder()
                 .with_size(egui::vec2(1280.0, 800.0))
                 .with_context_setup(crate::fonts::install)
-                .build_ui(move |ui| show(ui.ctx(), current.borrow().as_ref()))
+                .build_ui(move |ui| {
+                    show(ui, current.borrow().as_ref());
+                    column::finish(ui.ctx());
+                })
         };
         let mut harness = app(&shown);
         harness.run_steps(2);

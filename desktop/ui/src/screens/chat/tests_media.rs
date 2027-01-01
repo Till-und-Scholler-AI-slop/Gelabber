@@ -6,12 +6,12 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::{Value, json};
 
 use super::tests_forums::{
-    Board, HILFE, Harness, card, facts, first_message, page_of, post_id, wrote,
+    Board, HILFE, Harness, card, facts, first_message, open_menu, page_of, post_id, wrote,
 };
 use super::tests_new_post::{open, sent};
-use super::tests_uploads::Dropped;
 use crate::app::testkit::{
-    ALLGEMEIN, HOME, click, focused_label, wait_for, wait_for_label, wait_for_path, wait_until_idle,
+    ALLGEMEIN, Dropped, HOME, click, focused_label, pressable, wait_for, wait_for_label,
+    wait_for_path, wait_until_idle,
 };
 use crate::platform::paths::testing::TempConfig;
 use crate::screens::auth::tests::{painted, wait_for_painted};
@@ -162,7 +162,8 @@ fn a_new_post_needs_a_file_but_no_title() {
     let config = TempConfig::new("media-new");
     let (board, _api, mut harness) = open(mixed());
     harness.get_by_role_and_label(Role::TextInput, "Titel (optional)");
-    click(&mut harness, PUBLISH);
+    assert!(!pressable(&harness, PUBLISH), "a picture is needed");
+    harness.key_press(Key::Enter);
     wait_for_painted(&mut harness, FILE_MISSING);
     assert!(!painted(&harness, "Titel: "));
     assert!(sent(&board).is_none());
@@ -201,7 +202,7 @@ fn a_posts_title_can_be_taken_away() {
     let (board, _api, mut harness) = board.open(&page_of(1));
     wait_for_label(&mut harness, "1 / 3");
     wait_until_idle(&mut harness);
-    click(&mut harness, "Aktionen für den Beitrag");
+    open_menu(&mut harness);
     wait_for_label(&mut harness, "Titel ändern");
     click(&mut harness, "Titel ändern");
     wait_for_label(&mut harness, "Titel (optional)");
@@ -232,22 +233,22 @@ fn a_search_leaves_out_titles_behind_an_unconfirmed_notice() {
     board.forum["content_warning"] = json!("adult");
     board.unconfirmed = true;
     let (_board, api, mut harness) = board.open(&format!("/s/{HOME}/c/{ALLGEMEIN}"));
-    wait_for_label(&mut harness, "Suchen");
+    wait_for_label(&mut harness, "Suche");
     wait_until_idle(&mut harness);
-    harness
-        .get_by_role_and_label(Role::TextInput, "Suchen")
-        .focus();
-    harness.step();
+    click(&mut harness, "Suche");
+    wait_for(&mut harness, "the field with the keyboard", |h| {
+        focused_label(h).as_deref() == Some("Suchen")
+    });
     harness.event(egui::Event::Text("urlaub".into()));
     wait_for_painted(
         &mut harness,
         "Wird erst angezeigt, wenn du den Kanal öffnest.",
     );
-    for left_out in ["Beiträge", "Urlaub", "Wie viele Karten?"] {
+    for left_out in ["Urlaub", "Wie viele Karten?"] {
         assert!(!painted(&harness, left_out), "{left_out}");
     }
 
     api.gateway.push(json!({"op": "ca", "s": HOME, "c": HILFE}));
     wait_for_painted(&mut harness, "hilfe › Wie viele Karten?");
-    assert!(painted(&harness, "Beiträge") && painted(&harness, "Urlaub"));
+    assert!(painted(&harness, "Urlaub"));
 }

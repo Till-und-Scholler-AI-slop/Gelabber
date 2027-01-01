@@ -14,7 +14,7 @@ use crate::i18n::{Locale, TimeFormat};
 use crate::operator::measure::Measure;
 use crate::state::AppState;
 
-use super::{username, validate};
+use super::{session, username, validate};
 
 /// SQL: the status of user `u` has not ended (GEL-111). An ended status
 /// reads as unset everywhere at once; the presence worker's sweep
@@ -374,7 +374,7 @@ pub async fn whole_cards(
     Ok(whole.into_iter().collect())
 }
 
-/// Internal row used only by login and password changes.
+/// Internal row used only by login and resending a confirmation.
 #[derive(Debug, FromRow)]
 pub struct Credentials {
     pub id: Uuid,
@@ -667,12 +667,7 @@ pub async fn set_password_hash(
     .bind(id)
     .execute(&mut *tx)
     .await?;
-    let revoked =
-        sqlx::query_scalar("DELETE FROM sessions WHERE user_id = $1 RETURNING token_hash")
-            .bind(id)
-            .fetch_all(&mut *tx)
-            .await?;
-    Ok(revoked)
+    Ok(session::delete_all(tx, id).await?)
 }
 
 /// Moves the account to `email` (GEL-273), confirmed or not, and drops its

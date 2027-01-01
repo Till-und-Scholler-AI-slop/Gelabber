@@ -1,7 +1,9 @@
 //! Whether the reader writes in a server's channel, and what keeps them
 //! from it (web servers/useWriting.ts). A post goes by its forum.
 
-use gelabber_client::{Channel, ChannelKind, Permission, ServerDetail, State, Talk, Timestamp};
+use gelabber_client::{
+    Channel, ChannelKind, Hold, Permission, ServerDetail, State, Talk, Timestamp,
+};
 use uuid::Uuid;
 
 pub(super) struct Writing {
@@ -16,6 +18,8 @@ pub(super) struct Writing {
     pub on_hold: bool,
     /// What the composer says of that, where one would write otherwise.
     pub held: Option<String>,
+    /// It is the rules, which the composer leads to.
+    pub rules: bool,
     /// A preview of the server sends and changes nothing (GEL-110).
     pub preview: bool,
 }
@@ -37,13 +41,13 @@ impl Writing {
         let writes = sends && only_roles.is_none();
         let preview = s.previewing(detail.server.id);
         let hold = crate::timeout::hold(ctx, &detail.server, now);
+        let shown = hold.filter(|_| writes && !preview);
         Self {
             writes,
             only_roles,
             on_hold: hold.is_some(),
-            held: hold
-                .filter(|_| writes && !preview)
-                .map(|hold| crate::timeout::sentence(hold, now)),
+            held: shown.map(|hold| crate::timeout::sentence(hold, now)),
+            rules: shown == Some(Hold::Rules),
             preview,
         }
     }

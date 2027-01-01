@@ -3,41 +3,11 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* Existing chat and form utilities share the same warm neutral palette. */
-@theme {
-  --color-neutral-50: #f8f5f0;
-  --color-neutral-100: #f0ede7;
-  --color-neutral-200: #dfdcd5;
-  --color-neutral-300: #c7c9c8;
-  --color-neutral-400: #a5abb0;
-  --color-neutral-500: #858d94;
-  --color-neutral-600: #565e64;
-  --color-neutral-700: #3a3f42;
-  --color-neutral-800: #292d2f;
-  --color-neutral-900: #1d2021;
-  --color-neutral-950: #17191a;
-}
-/* The Living Room roles as Tailwind colours (text-lr-muted, bg-lr-panel,
-   border-lr-border-strong …), so utilities follow the account theme. */
+/* The Living Room text roles as Tailwind colours (text-lr-text,
+   text-lr-muted), so utilities follow the account theme. */
 @theme inline {
-  --color-lr-bg: var(--lr-bg);
-  --color-lr-panel: var(--lr-panel);
-  --color-lr-surface: var(--lr-surface);
-  --color-lr-elevated: var(--lr-elevated);
-  --color-lr-hover: var(--lr-hover);
-  --color-lr-selected: var(--lr-selected);
   --color-lr-text: var(--lr-text);
   --color-lr-muted: var(--lr-muted);
-  --color-lr-subtle: var(--lr-subtle);
-  --color-lr-border: var(--lr-border);
-  --color-lr-border-strong: var(--lr-border-strong);
-  --color-lr-accent: var(--lr-accent);
-  --color-lr-accent-ink: var(--lr-accent-ink);
-  --color-lr-accent-text: var(--lr-accent-text);
-  --color-lr-online-text: var(--lr-online-text);
-  --color-lr-warning: var(--lr-warning);
-  --color-lr-danger: var(--lr-danger);
-  --color-lr-danger-bg: var(--lr-danger-bg);
 }
 
 /* Inter 4.1, served by Gelabber itself (src/fonts/INTER-PROVENANCE.json,
@@ -134,7 +104,7 @@
   --lr-role-fuchsia: #d77fe0;
 
   /* Type scale: font shorthands, used as `font: var(--lr-type-ui)`. */
-  --lr-type-caps: 600 11px / 1.3 var(--lr-font);
+  --lr-type-caps: 500 12px / 1.3 var(--lr-font);
   --lr-type-meta: 400 12px / 1.4 var(--lr-font);
   --lr-type-ui: 500 13px / 1.35 var(--lr-font);
   --lr-type-body: 400 14px / 1.5 var(--lr-font);
@@ -177,6 +147,9 @@
   --lr-dur-large: 240ms;
   --lr-dur-exit: 130ms;
   --lr-dur-large-exit: 170ms;
+  /* What floats beside the pointer: menus, popovers, dialogs. */
+  --lr-dur-float: 120ms;
+  --lr-dur-float-exit: 80ms;
   --lr-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --lr-ease-standard: cubic-bezier(0.2, 0, 0, 1);
   --lr-ease-enter: var(--lr-ease);
@@ -232,6 +205,8 @@ html[data-reduced-motion="true"] {
   --lr-dur-large: 0ms;
   --lr-dur-exit: 0ms;
   --lr-dur-large-exit: 0ms;
+  --lr-dur-float: 0ms;
+  --lr-dur-float-exit: 0ms;
   --lr-press-scale: 1;
 }
 /* "Limit HDR brightness" (GEL-255). Inherited, so it reaches every picture and
@@ -330,6 +305,12 @@ summary {
     /* A page-coloured gap keeps the ring apart from an amber fill. */
     box-shadow: 0 0 0 2px var(--lr-bg);
   }
+  /* The program puts the focus on a title so that a screen reader says
+     where one is; nobody can tab to it, so it shows no ring. */
+  :where(h1, h2, h3, p)[tabindex="-1"]:focus-visible {
+    outline: none;
+    box-shadow: none;
+  }
 }
 :where(input, textarea, select) {
   accent-color: var(--lr-accent);
@@ -360,7 +341,7 @@ summary {
   .lr-reaction,
   .lr-header-icon,
   .lr-composer-icon,
-  .lr-search-hit,
+  .lr-small-row,
   .lr-jump-pill,
   .voice-menu-item
 ) {
@@ -640,11 +621,9 @@ summary {
   .workspace-main .lr-preview-banner,
   .workspace-main .lr-channel-header,
   .workspace-main .community-overview__bar,
+  .workspace-main .discover-head,
   .workspace-main .friends-page__header {
     padding-left: 52px;
-  }
-  html[data-kino] .channel-list-toggle {
-    display: none;
   }
   .sidebar-edge.is-channels {
     display: block;
@@ -741,7 +720,7 @@ summary {
 .server-home-link:hover,
 .server-home-link.is-active {
   background: var(--lr-hover);
-  color: var(--lr-accent-text);
+  color: var(--lr-text);
 }
 /* The inbox (GEL-221), under the direct messages: the same quiet button. */
 .server-inbox-tile {
@@ -761,7 +740,7 @@ summary {
 }
 .server-inbox-button:hover {
   background: var(--lr-hover);
-  color: var(--lr-accent-text);
+  color: var(--lr-text);
 }
 /* The marker at the rail's edge: a short accent pill for something unread,
    a tall pill in the text colour for where you are (the v0.8 design). Only
@@ -822,6 +801,17 @@ summary {
   flex-direction: column;
   min-height: 0;
   width: 100%;
+}
+/* A low window: the whole rail scrolls, so its servers keep their place
+   between the buttons over and under them. */
+@media (max-height: 480px) {
+  .server-rail {
+    overflow: hidden auto;
+    scrollbar-width: none;
+  }
+  .server-rail > * {
+    flex-shrink: 0;
+  }
 }
 /* A mention or a Live on a server that scrolled out of view (GEL-173): a
    band at that edge, under the DM line or over the rail's foot, so it lies
@@ -1116,25 +1106,6 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   background: var(--lr-live);
   color: var(--lr-on-live);
 }
-/* Join requests that wait for an answer (GEL-146): on the corner across
-   from the unread count, in the text colour and with its glyph, so the two
-   never read as one number. */
-.server-tile-requests {
-  position: absolute;
-  left: -5px;
-  top: -5px;
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  height: 18px;
-  padding: 0 4px;
-  border-radius: var(--lr-radius-small);
-  background: var(--lr-text);
-  color: var(--lr-rail);
-  font: 700 11px / 1 var(--lr-font);
-  letter-spacing: 0;
-  box-shadow: 0 0 0 2px var(--lr-rail);
-}
 /* Name and news beside a tile, on hover and keyboard focus. */
 .server-tile-tip {
   position: fixed;
@@ -1143,12 +1114,7 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   flex-direction: column;
   gap: 2px;
   max-width: 260px;
-  padding: 7px 10px;
-  border: 1px solid var(--lr-border);
-  border-radius: var(--lr-radius-sm);
-  background: var(--lr-elevated);
-  color: var(--lr-text);
-  box-shadow: var(--lr-shadow-1);
+  padding: 5px 10px;
   font: var(--lr-type-ui);
   translate: 12px -50%;
   pointer-events: none;
@@ -1227,13 +1193,13 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
 .server-discover-tile:hover {
   border-radius: var(--lr-radius-lg);
   background: var(--lr-hover);
-  color: var(--lr-accent-text);
+  color: var(--lr-text);
 }
 /* The directory open: selected like an open server, with its edge pill. */
 .server-discover-tile.is-active {
   border-radius: var(--lr-radius-lg);
   background: var(--lr-selected);
-  color: var(--lr-accent-text);
+  color: var(--lr-text);
 }
 
 .channel-sidebar {
@@ -1289,13 +1255,12 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
 .server-sidebar-heading[data-banner]
   :is(
     .server-sidebar-menu-button:hover,
-    .server-sidebar-menu[open] > .server-sidebar-menu-button,
+    .server-sidebar-menu-button[aria-expanded="true"],
     .shell-icon-button:hover
   ) {
   background: rgb(0 0 0 / 0.35);
 }
-/* The server's name is the button for everything about the server; only
-   inviting stays one tap away beside it. */
+/* The server's name is the button for everything about the server. */
 .server-sidebar-menu {
   position: relative;
   flex: 1;
@@ -1307,15 +1272,12 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   gap: 6px;
   height: 38px;
   padding: 0 8px;
+  width: 100%;
   border-radius: var(--lr-radius-sm);
-  list-style: none;
   cursor: pointer;
 }
-.server-sidebar-menu-button::-webkit-details-marker {
-  display: none;
-}
 .server-sidebar-menu-button:hover,
-.server-sidebar-menu[open] > .server-sidebar-menu-button {
+.server-sidebar-menu-button[aria-expanded="true"] {
   background: var(--lr-hover);
 }
 .server-sidebar-name {
@@ -1338,43 +1300,8 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   color: var(--lr-muted);
   transition: rotate var(--lr-dur-fast) var(--lr-ease);
 }
-.server-sidebar-menu[open] .server-sidebar-chevron {
+.server-sidebar-menu-button[aria-expanded="true"] .server-sidebar-chevron {
   rotate: 180deg;
-}
-.server-sidebar-menu > .shell-menu {
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
-  z-index: 35;
-  width: max(100%, 208px);
-  transform-origin: top left;
-}
-/* The server's <details> menu opens like a Popover: out of its button,
-   scaling up and fading in. Where ::details-content transitions, it also
-   closes that way; elsewhere it vanishes at once. */
-.server-sidebar-menu > .shell-menu {
-  transition:
-    opacity var(--lr-dur-exit) var(--lr-ease-exit),
-    scale var(--lr-dur-exit) var(--lr-ease-exit);
-}
-.server-sidebar-menu:not([open]) > .shell-menu {
-  opacity: 0;
-  scale: 0.96;
-  pointer-events: none;
-}
-.server-sidebar-menu[open] > .shell-menu {
-  transition:
-    opacity var(--lr-dur) var(--lr-ease-enter),
-    scale var(--lr-dur) var(--lr-ease-enter);
-}
-@starting-style {
-  .server-sidebar-menu[open] > .shell-menu {
-    opacity: 0;
-    scale: 0.96;
-  }
-}
-.server-sidebar-menu::details-content {
-  transition: content-visibility var(--lr-dur-exit) allow-discrete;
 }
 .sidebar-overview {
   display: flex;
@@ -1394,7 +1321,7 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   font-weight: 600;
 }
 .sidebar-overview.is-active svg {
-  color: var(--lr-accent-text);
+  color: var(--lr-text);
 }
 .sidebar-overview:hover {
   background: var(--lr-hover);
@@ -1519,8 +1446,6 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   text-overflow: ellipsis;
   white-space: nowrap;
   font: var(--lr-type-caps);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
 }
 .sidebar-section-heading {
   color: var(--lr-muted);
@@ -1681,14 +1606,14 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   color: var(--lr-muted);
 }
 .channel-row.is-active .channel-row-icon {
-  color: var(--lr-accent-text);
+  color: var(--lr-text);
 }
 /* The voice channel the own call runs in, Live or not. */
 .channel-row.is-in-voice {
   color: var(--lr-text);
 }
 .channel-row.is-in-voice .channel-row-icon {
-  color: var(--lr-online-text);
+  color: var(--lr-text);
 }
 .sidebar-empty {
   flex: 1;
@@ -1842,22 +1767,6 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   flex-direction: column;
   min-height: 0;
 }
-.dm-index-hint {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 14px;
-  max-width: 460px;
-  margin: auto;
-  padding: 32px;
-  color: var(--lr-muted);
-  text-align: center;
-  text-wrap: balance;
-}
-.dm-index-hint h1 {
-  color: var(--lr-text);
-  font: var(--lr-type-title);
-}
 /* Rendered only while the navigation is a drawer (DmIndexPage). */
 .dm-index-list {
   display: flex;
@@ -1871,13 +1780,7 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   flex-direction: column;
   gap: 2px;
 }
-.dm-index-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px;
-}
-/* "Freunde" and "Anfragen" above the empty state, as in the list. */
+/* "Leute" above the empty state, as in the list. */
 .dm-index > .dm-nav {
   padding: 20px 12px 8px;
 }
@@ -2016,82 +1919,27 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
 .user-panel .shell-icon-button {
   height: var(--lr-control-md);
 }
-/* Your account, from the avatar in the user panel: the status card, then
-   the account's entries. */
-.ui-popover.user-account-popover {
-  width: 320px;
-}
-.user-account {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.user-account-menu {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-/* Presence modes (#590): a dot per mode, durations indented below, under
-   a heading in the look of the sidebar's section headings (GEL-250). */
-.presence-mode__heading {
-  padding: 6px 10px 2px;
-  font: var(--lr-type-caps);
-  letter-spacing: 0.06em;
-  color: var(--lr-muted);
-  text-transform: uppercase;
-}
-.presence-mode__dot {
-  position: relative;
-  flex-shrink: 0;
-  width: 10px;
-  height: 10px;
-  margin-inline: 4px;
-  border-radius: 50%;
-  /* The cut-outs take the menu's surface. */
-  --lr-bg: var(--lr-elevated);
-}
-.presence-mode .shell-menu-label > small {
-  white-space: normal;
-}
-.presence-mode__durations > .shell-menu-item {
-  padding-inline-start: 36px;
-}
-.user-account-menu > .shell-menu-item > .unread-dot {
-  margin-left: auto;
-}
-.user-status-card {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 4px;
-}
-.user-status-card__who {
+/* Who you are, at the head of the account menu. */
+.user-account-head {
   display: flex;
   align-items: center;
   gap: 10px;
   min-width: 0;
 }
-.user-status-card__who > span {
+.user-account-head > span:last-child {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
 }
-.user-status-card__who strong {
-  display: block;
+.user-account-head strong {
   overflow: hidden;
+  color: var(--lr-text);
   font: var(--lr-type-title-sm);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.user-status-card__who small {
-  font: var(--lr-type-meta);
-  color: var(--lr-muted);
-}
-.user-status-card__form {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
 /* The status editor (GEL-111), here and in Settings › Profil: the emoji
-   button before the text, "Clear after" below with an action beside it. */
+   button before the text, "Status entfernen" below with an action beside it. */
 .status-editor {
   display: flex;
   flex-direction: column;
@@ -2149,35 +1997,9 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   user-select: none;
   transition: box-shadow 0.15s ease-out;
 }
-/* Speaking: a ring in the theme's green and a glow around it that
-   breathes while the voice lasts. Only the glow's opacity is animated, so
-   the compositor runs it without a repaint per frame. Reduced motion
-   (system or app setting) keeps it still. */
+/* Speaking: a ring in the theme's green. */
 .gel-avatar.is-speaking {
-  position: relative;
-  /* The glow sits outside the circle; the image keeps its own round edge. */
-  overflow: visible;
   box-shadow: 0 0 0 2px var(--lr-online);
-}
-.gel-avatar.is-speaking::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  box-shadow:
-    0 0 0 4px color-mix(in srgb, var(--lr-online) 30%, transparent),
-    0 0 8px 4px color-mix(in srgb, var(--lr-online) 45%, transparent);
-  opacity: 0.45;
-  animation: lr-speaking-glow 1.2s ease-in-out infinite;
-}
-@keyframes lr-speaking-glow {
-  50% {
-    opacity: 1;
-  }
-}
-html[data-reduced-motion="true"] .gel-avatar.is-speaking::after {
-  animation: none;
 }
 .gel-avatar-md {
   --avatar-size: 36px;
@@ -2187,8 +2009,7 @@ html[data-reduced-motion="true"] .gel-avatar.is-speaking::after {
   --avatar-size: 64px;
   font-size: 20px;
 }
-.gel-avatar-hero,
-.gel-avatar-room {
+.gel-avatar-hero {
   --avatar-size: 112px;
   font-size: 32px;
 }
@@ -2263,7 +2084,7 @@ html[data-reduced-motion="true"] .gel-avatar.is-speaking::after {
 .gel-deco:has(> .gel-avatar-lg) {
   --deco-avatar: 64px;
 }
-.gel-deco:has(> :is(.gel-avatar-hero, .gel-avatar-room)) {
+.gel-deco:has(> .gel-avatar-hero) {
   --deco-avatar: 112px;
 }
 .gel-deco-ring > .gel-avatar {
@@ -2352,6 +2173,11 @@ html[data-reduced-motion="true"] .gel-avatar.is-speaking::after {
   font-weight: 650;
   letter-spacing: -0.2px;
 }
+.member-panel-heading > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 .member-panel-heading p {
   font-size: 12px;
   color: var(--lr-muted);
@@ -2405,8 +2231,6 @@ html[data-reduced-motion="true"] .gel-avatar.is-speaking::after {
   line-height: 17px;
   font-weight: 650;
   color: var(--lr-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.6px;
 }
 .member-group-heading > span {
   opacity: 0.65;
@@ -2505,41 +2329,16 @@ html[data-reduced-motion="true"] .gel-avatar.is-speaking::after {
   flex-shrink: 0;
   color: var(--lr-muted);
 }
+/* Who speaks, the ring says: here the speaker only means "in the channel". */
+.member-media-state .voice-state-icons-speaker {
+  color: inherit;
+}
 .member-drawer-trigger {
   display: none;
 }
 
 /* Shared, optional primitives. Page/media owners keep their own layout CSS. */
-.living-room-page {
-  min-width: 0;
-  color: var(--lr-text);
-  background: var(--lr-page, var(--lr-bg));
-}
-.living-room-topbar {
-  min-height: 68px;
-  display: flex;
-  align-items: center;
-  padding: 0 24px;
-  color: var(--lr-muted);
-  font-size: 15px;
-}
-.living-room-title {
-  font-size: clamp(32px, 3.23vw, 48px);
-  line-height: 1.2;
-  letter-spacing: -1.5px;
-  font-weight: 730;
-}
-.living-room-subtitle {
-  color: var(--lr-muted);
-  font-size: clamp(18px, 1.85vw, 27px);
-  line-height: 1.45;
-}
-.living-room-section {
-  border-top: 1px solid var(--lr-border);
-  padding-top: 28px;
-}
-.living-room-primary,
-.living-room-secondary {
+.living-room-primary {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2557,14 +2356,6 @@ html[data-reduced-motion="true"] .gel-avatar.is-speaking::after {
 }
 .living-room-primary:hover:not(:disabled) {
   filter: brightness(1.05);
-}
-.living-room-secondary {
-  background: var(--lr-surface);
-  color: var(--lr-text);
-  border: 1px solid var(--lr-border);
-}
-.living-room-secondary:hover:not(:disabled) {
-  background: var(--lr-hover);
 }
 .living-room-link {
   color: var(--lr-muted);
@@ -2722,6 +2513,8 @@ html[data-reduced-motion="true"] .gel-avatar.is-speaking::after {
     place-items: center;
     width: var(--lr-rail-width);
     height: var(--lr-header-height);
+    border-right: 1px solid var(--lr-border);
+    background: var(--lr-rail);
   }
   .workspace-navigation .server-rail {
     padding-top: var(--lr-header-height);
@@ -2870,17 +2663,6 @@ html[data-reduced-motion="true"] .gel-avatar.is-speaking::after {
     gap: 7px;
     padding-block: 8px;
   }
-  .app-header nav {
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-  .living-room-topbar {
-    min-height: 52px;
-    padding-inline: 23px;
-  }
-  .living-room-title {
-    font-size: 34px;
-  }
 }
 @container app (max-width: 370px) {
   .workspace-navigation .server-rail {
@@ -3027,9 +2809,6 @@ html[data-reduced-motion="true"] *::backdrop {
   .server-sidebar-menu-button {
     height: 44px;
   }
-  .server-sidebar-menu > .shell-menu {
-    width: max(100%, 240px);
-  }
   /* ChannelSidebar lays its virtual rows out at the matching pitch. */
   .channel-row,
   .sidebar-category-row {
@@ -3060,9 +2839,7 @@ html[data-reduced-motion="true"] *::backdrop {
 
 /* Theme styles share the same component geometry and hit targets. Modal
    and sheets bring their own elevation (ui.css). */
-dialog:not(.gel-modal, .ui-sheet),
-.media-settings-form fieldset,
-.theme-card {
+dialog:not(.gel-modal, .ui-sheet) {
   box-shadow: var(--lr-shadow-card);
 }
 /* A column beside the page casts none: it would show on a page with a
@@ -3080,7 +2857,7 @@ dialog:not(.gel-modal, .ui-sheet),
   background: transparent;
   appearance: none;
   cursor: pointer;
-  --lr-range-fill: var(--lr-accent);
+  --lr-range-fill: var(--lr-text);
 }
 .lr-range:disabled {
   opacity: 0.45;
@@ -3177,46 +2954,6 @@ dialog:not(.gel-modal, .ui-sheet),
   flex-shrink: 0;
   color: var(--lr-danger);
 }
-.sidebar-participant-speaking {
-  display: inline-flex;
-  flex-shrink: 0;
-}
-/* Three level bars beside a speaking name. With less motion (the kill
-   switch above stops the animation) they rest at three heights. */
-.speaking-bars {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  height: 12px;
-}
-.speaking-bars > span {
-  width: 3px;
-  height: 100%;
-  border-radius: 1.5px;
-  background: var(--lr-online);
-  scale: 1 0.35;
-  animation: lr-speaking-bars 0.9s ease-in-out infinite alternate;
-}
-.speaking-bars > span:nth-child(2) {
-  animation-delay: -0.3s;
-}
-.speaking-bars > span:nth-child(3) {
-  animation-delay: -0.6s;
-}
-@keyframes lr-speaking-bars {
-  to {
-    scale: 1 1;
-  }
-}
-html[data-reduced-motion="true"] .speaking-bars > span {
-  scale: 1 0.5;
-}
-html[data-reduced-motion="true"] .speaking-bars > span:nth-child(2) {
-  scale: 1 1;
-}
-html[data-reduced-motion="true"] .speaking-bars > span:nth-child(3) {
-  scale: 1 0.7;
-}
 .sidebar-participant-live {
   display: inline-flex;
   flex-shrink: 0;
@@ -3274,48 +3011,32 @@ html[data-reduced-motion="true"] .speaking-bars > span:nth-child(3) {
   rotate: 180deg;
 }
 /* Per-participant volume in the profile dialog (#252). */
-.user-volume {
-  display: grid;
-  gap: 10px;
-}
-.user-volume .lr-range {
-  width: 100%;
-}
-.user-volume__row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  font-size: 14px;
-}
-.user-volume__row output {
-  color: var(--lr-muted);
-  font-variant-numeric: tabular-nums;
-}
-.user-volume__mute {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  cursor: pointer;
-}
-.user-volume__reset {
-  color: var(--lr-accent-text);
-  font-size: 13px;
-  background: none;
-  border: 0;
-  cursor: pointer;
-}
-.user-volume__reset:disabled {
-  color: var(--lr-muted);
-  cursor: default;
-}
-.user-volume__hint {
-  color: var(--lr-muted);
-  font-size: 12px;
-}
-/* A participant this client muted for itself (#252). */
 .user-volume-muted {
   display: inline-flex;
   flex-shrink: 0;
   color: var(--lr-muted);
+}
+/* The actions of a dialog whose form ends inside its body: they stay in
+   view at the bottom edge and look like a dialog's own foot. */
+.gel-modal__body .dialog-foot {
+  position: sticky;
+  z-index: 1;
+  bottom: calc(-1 * var(--lr-space-4));
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--lr-space-2);
+  margin-inline: calc(-1 * var(--lr-side));
+  margin-bottom: calc(-1 * var(--lr-space-4));
+  padding: var(--lr-space-3) var(--lr-side);
+  border-top: 1px solid var(--lr-border);
+  background: var(--lr-panel);
+}
+@container app (max-width: 640px) {
+  .gel-modal__body .dialog-foot {
+    bottom: calc(-1 * (var(--lr-space-4) + var(--lr-safe-bottom)));
+    margin-bottom: calc(-1 * (var(--lr-space-4) + var(--lr-safe-bottom)));
+    padding-bottom: calc(var(--lr-space-3) + var(--lr-safe-bottom));
+  }
 }

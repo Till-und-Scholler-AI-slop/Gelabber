@@ -101,7 +101,7 @@ async function openDialog() {
         getParentRoute: () => root,
         path: "/d/friends",
         validateSearch: validateFriendsSearch,
-        component: () => <p>Freunde</p>,
+        component: () => <p>Leute</p>,
       }),
       createRoute({
         getParentRoute: () => root,
@@ -126,11 +126,7 @@ describe("new message with nobody to write to", () => {
   it("says so in the live region and offers the next steps after it", async () => {
     await openDialog();
     const status = page.getByRole("status");
-    await expect
-      .element(status)
-      .toHaveTextContent(
-        "Keine Personen. Schreiben kannst du Freunden und Mitgliedern deiner Server.",
-      );
+    await expect.element(status).toHaveTextContent("Keine Personen.");
     // Read out is only the text, not the actions.
     expect(status.getByRole("link").query()).toBeNull();
     await expect
@@ -141,10 +137,10 @@ describe("new message with nobody to write to", () => {
       .toBeVisible();
   });
 
-  it("closes and opens Hinzufügen on the friends page for a friend code", async () => {
+  it("closes and opens Freund hinzufügen on the friends page for a friend code", async () => {
     const { router, onClose } = await openDialog();
     await page.getByRole("link", { name: "Freundescode eingeben" }).click();
-    await expect.element(page.getByText("Freunde")).toBeVisible();
+    await expect.element(page.getByText("Leute")).toBeVisible();
     expect(router.state.location.pathname).toBe("/d/friends");
     expect(router.state.location.search).toEqual({ tab: "add" });
     expect(onClose).toHaveBeenCalledOnce();
@@ -177,11 +173,11 @@ describe("new message to a server member", () => {
     const option = page.getByRole("option", { name: /Lena/ });
     await expect
       .element(
-        option.getByText("Nachrichtenanfrage · Spieleabend", { exact: true }),
+        option.getByText("Nachrichtenanfrage, Spieleabend", { exact: true }),
       )
       .toBeVisible();
     const rule = option.getByText(
-      "Bis zur Annahme 3 Nachrichten, nur Text ohne Links",
+      "Bis zur Annahme 3 Nachrichten, nur Text ohne Links.",
       { exact: true },
     );
     await expect.element(rule).toBeVisible();

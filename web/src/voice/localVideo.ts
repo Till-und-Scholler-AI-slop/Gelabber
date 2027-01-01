@@ -14,7 +14,7 @@ import {
 } from "./background.ts";
 import { playCallSound } from "./callSounds.ts";
 import { canLeaveOutOwnSound } from "./capabilities.ts";
-import type { MediaConnection } from "./mediasoupConnection.ts";
+import type { MediaConnection, MediaSender } from "./mediasoupConnection.ts";
 import { MediaError } from "./media.ts";
 import { noteDiagnosticEvent } from "./diagnostics.ts";
 import {
@@ -44,7 +44,6 @@ import {
   logVoice,
   publishingConnection,
   reportStreamOnce,
-  type RtpSender,
   sendPub,
   setPub,
   stopTracks,
@@ -64,35 +63,15 @@ function noteStream(kind: LocalVideo, started: boolean): void {
   });
 }
 
-function liveVideoTracks(kind: StreamKind): MediaStreamTrack[] {
+/** The running capture's track, unless it has ended. */
+function liveVideoTrack(kind: StreamKind): MediaStreamTrack | undefined {
   // The camera's own track, not what a background effect makes of it.
-  const streams =
+  const stream =
     kind === "camera"
-      ? [voice.cameraStream && cameraBehind(voice.cameraStream)]
-      : [voice.screenStream];
-  const tracks: MediaStreamTrack[] = [];
-  for (const stream of streams) {
-    const track = stream?.getVideoTracks()[0];
-    if (!track) continue;
-    const state = (track as MediaStreamTrack & { readyState?: string })
-      .readyState;
-    if (state === "ended") continue;
-    tracks.push(track);
-  }
-  return tracks;
-}
-
-function applyTrackConstraints(
-  track: MediaStreamTrack,
-  constraints: MediaTrackConstraints,
-): Promise<void> | null {
-  const apply = (
-    track as MediaStreamTrack & {
-      applyConstraints?: (next: MediaTrackConstraints) => Promise<void>;
-    }
-  ).applyConstraints;
-  if (!apply) return null;
-  return apply.call(track, constraints);
+      ? voice.cameraStream && cameraBehind(voice.cameraStream)
+      : voice.screenStream;
+  const track = stream?.getVideoTracks()[0];
+  return track?.readyState === "ended" ? undefined : track;
 }
 
 const screenIsSharp = (): boolean =>
@@ -139,8 +118,8 @@ export async function applyStreamProfile(kind: StreamKind): Promise<void> {
     }
   }
   if (!current()) return;
-  const tracks = liveVideoTracks(kind);
-  if (tracks.length === 0 || useVoice.getState().status !== "joined") {
+  const track = liveVideoTrack(kind);
+  if (!track || useVoice.getState().status !== "joined") {
     noteStreamProfileApply(kind, "idle");
     return;
   }
@@ -149,21 +128,14 @@ export async function applyStreamProfile(kind: StreamKind): Promise<void> {
       ? useMediaSettings.getState().cameraProfile
       : useMediaSettings.getState().screenProfile;
   const constraints = videoConstraintsFor(kind, selected);
-  let allApplied = true;
-  for (const track of tracks) {
-    const pending = applyTrackConstraints(track, constraints);
-    if (!pending) {
-      allApplied = false;
-      continue;
-    }
-    try {
-      await pending;
-    } catch {
-      allApplied = false;
-    }
-    if (!current()) return;
+  let applied = true;
+  try {
+    await track.applyConstraints(constraints);
+  } catch {
+    applied = false;
   }
-  noteStreamProfileApply(kind, allApplied ? "live" : "next");
+  if (!current()) return;
+  noteStreamProfileApply(kind, applied ? "live" : "next");
 }
 
 export const streamProfileFallback = () =>
@@ -430,7 +402,7 @@ export async function refreshCamera(): Promise<void> {
   });
 }
 
-function cameraSender(): RtpSender | undefined {
+function cameraSender(): MediaSender | undefined {
   const cam = voice.cameraStream?.getVideoTracks()[0];
   if (!cam) return undefined;
   return voice.seat.connection
@@ -542,10 +514,7 @@ export async function startLocalVideo(
       // The same for a Live: only a cancel needs no word.
       logVoice("warn", "capture", {
         track: kind,
-        detail:
-          error instanceof Error
-            ? `${error.name}: ${error.message}`
-            : String(error),
+        detail: String(error),
       });
       voice.deps?.onError?.(new Error(translate(texts, "video.screenFailed")));
     }
@@ -597,7 +566,7 @@ export async function startLocalVideo(
   noteStreamProfileApply(kind === "v" ? "camera" : "screen", "idle");
   if (self) setPub(self, kind, true);
   noteStream(kind, true);
-  // Yield so the local tile paints before publishing.
+  // Yield first: a stop pressed meanwhile publishes nothing.
   await Promise.resolve();
   if (!newest()) return;
   // Without a connection that publishes, the seat's next one takes it.
@@ -707,7 +676,6 @@ export async function publishLocal(
     .find((track) => track.readyState !== "ended");
   if (!video) return;
   try {
-    if (!current()) return;
     // The server learns the Live's mode right after its producer exists.
     if (kind === "s")
       void connection.setScreenMode(screenIsSharp()).catch(() => {});

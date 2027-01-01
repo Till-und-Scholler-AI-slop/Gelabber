@@ -1,8 +1,8 @@
 //! Starter layouts and template links (GEL-142): what a server made from one
 //! has, and what a link says to whom.
 
-use crate::common;
-use crate::roles::{create_role, field, join, refused, user};
+use crate::common::{self, join};
+use crate::roles::{create_role, field, refused, user};
 use crate::server_audit::entries;
 
 use axum::http::{Method, StatusCode};
@@ -148,7 +148,7 @@ async fn furnished(ada: &mut Client, bob: &mut Client) -> Value {
     detail
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_server_made_from_a_link_has_the_structure_and_nothing_else(pool: PgPool) {
     let mut ada = user(&pool, "ada@example.com", "Ada").await;
     let mut bob = user(&pool, "bob@example.com", "Bobby").await;
@@ -212,7 +212,7 @@ async fn a_server_made_from_a_link_has_the_structure_and_nothing_else(pool: PgPo
 }
 
 /// The link says what is in it, not whose it is or who is there.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_link_shows_the_structure_to_whoever_is_signed_in(pool: PgPool) {
     let mut ada = user(&pool, "ada@example.com", "Ada").await;
     let mut bob = user(&pool, "bob@example.com", "Bobby").await;
@@ -259,7 +259,7 @@ async fn a_link_shows_the_structure_to_whoever_is_signed_in(pool: PgPool) {
     assert_eq!(res.status, StatusCode::UNAUTHORIZED);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn only_a_sync_changes_what_the_link_holds(pool: PgPool) {
     let mut ada = user(&pool, "ada@example.com", "Ada").await;
     let server = id_of(&made(&mut ada, json!({ "name": "Team" })).await);
@@ -288,7 +288,7 @@ async fn only_a_sync_changes_what_the_link_holds(pool: PgPool) {
 }
 
 /// An administrator of the server holds every flag, and still not this.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn only_the_owner_has_the_link_and_the_log_does_not_name_it(pool: PgPool) {
     let mut ada = user(&pool, "ada@example.com", "Ada").await;
     let mut bob = user(&pool, "bob@example.com", "Bobby").await;
@@ -325,7 +325,7 @@ async fn only_the_owner_has_the_link_and_the_log_does_not_name_it(pool: PgPool) 
 }
 
 /// Nobody learns from the answer whether a code ever existed.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_code_that_does_not_work_says_no_more(pool: PgPool) {
     let mut ada = user(&pool, "ada@example.com", "Ada").await;
     let mut cleo = user(&pool, "cleo@example.com", "Cleo").await;
@@ -372,7 +372,7 @@ async fn a_code_that_does_not_work_says_no_more(pool: PgPool) {
     assert_eq!(res.body, json!([]), "none was made");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn looking_up_codes_is_limited_per_account(pool: PgPool) {
     let state = common::state(pool);
     let mut clients = Vec::new();
@@ -404,7 +404,7 @@ async fn looking_up_codes_is_limited_per_account(pool: PgPool) {
 }
 
 /// An old snapshot: a flag that is gone since is left out, the rest works.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_old_link_gives_no_flag_the_server_does_not_know(pool: PgPool) {
     let mut ada = user(&pool, "ada@example.com", "Ada").await;
     let server = id_of(&made(&mut ada, json!({ "name": "Team" })).await);
@@ -422,7 +422,7 @@ async fn an_old_link_gives_no_flag_the_server_does_not_know(pool: PgPool) {
 
 /// A server itself has no limit for channels; one request that makes them
 /// all has.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_server_with_too_many_channels_gets_no_link(pool: PgPool) {
     let mut ada = user(&pool, "ada@example.com", "Ada").await;
     let server = id_of(&made(&mut ada, json!({ "name": "Team" })).await);
@@ -449,7 +449,7 @@ async fn a_server_with_too_many_channels_gets_no_link(pool: PgPool) {
 
 /// The dialog shows each starter layout as the server makes it, in the
 /// creator's language, and starts on the one every server had before.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_starter_layout_makes_what_it_shows(pool: PgPool) {
     let mut ada = user(&pool, "ada@example.com", "Ada").await;
     for (locale, names) in [

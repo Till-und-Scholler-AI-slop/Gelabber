@@ -6,7 +6,6 @@ The fixture is a JUnit report that cargo-nextest 0.9.149 wrote with
 one fails both times.
 """
 import contextlib
-import importlib.util
 import io
 import json
 import os
@@ -20,19 +19,14 @@ from unittest import mock
 
 import yaml
 
+from script_module import load_script
+
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / '.github/workflows/scripts/flaky_tests.py'
 FIXTURE = Path(__file__).resolve().parent / 'fixtures/nextest-retry-junit.xml'
 
 
-def load():
-    spec = importlib.util.spec_from_file_location('flaky_tests', SCRIPT)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-flaky_tests = load()
+flaky_tests = load_script('flaky_tests', SCRIPT)
 RUN = {'url': 'https://github.com/o/r/actions/runs/1', 'branch': 'v0.14', 'sha': 'abc123'}
 
 
@@ -275,13 +269,15 @@ class Workflows(unittest.TestCase):
             jobs = {job_id: job for job_id, job in yaml.safe_load((ROOT / workflow).read_text())['jobs'].items()
                     if any('nextest run' in str(step.get('run', '')) for step in job.get('steps', []))}
             self.assertTrue(jobs, workflow)
+            all_used = set()
             for job_id, job in jobs.items():
                 steps = job['steps']
                 runs = '\n'.join(str(step.get('run', '')) for step in steps)
                 summary = re.search(r'flaky_tests\.py summary (.*)', runs).group(1).split()
                 upload = next(step['with']['path'] for step in steps if step.get('name') == 'Upload the test report')
                 used = sorted(set(re.findall(r'nextest run --profile (\S+) ', runs)))
-                self.assertIn('ci', used)
+                self.assertTrue(used, f'{job_id} names no profile')
+                all_used.update(used)
                 for name in used:
                     with self.subTest(job=job_id, profile=name):
                         profile = dict(profiles['ci'], **profiles[name])
@@ -290,6 +286,7 @@ class Workflows(unittest.TestCase):
                         report = f'{workspace}/target/nextest/{name}/{profile["junit"]["path"]}'
                         self.assertIn(report, summary)
                         self.assertIn(report, upload)
+            self.assertIn('ci', all_used)
 
     def test_push_runs_record_the_reports_of_both_workspaces(self):
         ci = (ROOT / '.github/workflows/ci.yml').read_text()
@@ -298,7 +295,8 @@ class Workflows(unittest.TestCase):
         self.assertIn('pattern: junit-*', job)
         self.assertIn('flaky_tests.py issues junit\n', job)
         self.assertIn("github.event_name == 'push'", job)
-        for name in ('junit-rust-${{ matrix.part }}', 'junit-desktop-linux', 'junit-desktop-windows'):
+        for name in ('junit-rust-${{ matrix.part }}', 'junit-desktop-linux', 'junit-desktop-linux-app',
+                     'junit-desktop-windows'):
             self.assertIn(f'name: {name}\n', ci + (ROOT / '.github/workflows/desktop-native.yml').read_text())
 
 

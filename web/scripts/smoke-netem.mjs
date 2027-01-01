@@ -2,16 +2,18 @@
 // Everything defaults to the unshaped band; only selected SFU UDP ports match.
 import assert from "node:assert/strict";
 
-export function udpFilters(ports, device = "eth0") {
+/** The disposable media container's interface. */
+const DEVICE = "eth0";
+
+export function udpFilters(ports) {
   assert.ok(ports.length > 0, "No selected SFU UDP ports");
-  assert.match(device, /^[a-z0-9]+$/);
   return [...new Set(ports)].map((port) => {
     assert.ok(Number.isInteger(port) && port > 0 && port <= 65535);
     return [
       "filter",
       "add",
       "dev",
-      device,
+      DEVICE,
       "parent",
       "7a11:",
       "protocol",
@@ -47,14 +49,14 @@ export function netemDrops(stdout) {
   return child[0].drops;
 }
 
-export async function withUdpLoss(tc, ports, exercise, device = "eth0") {
+export async function withUdpLoss(tc, ports, exercise) {
   // Validate before creating a root. add (never replace) refuses an existing root.
-  const filters = udpFilters(ports, device);
+  const filters = udpFilters(ports);
   await tc(
     "qdisc",
     "add",
     "dev",
-    device,
+    DEVICE,
     "root",
     "handle",
     "7a11:",
@@ -69,7 +71,7 @@ export async function withUdpLoss(tc, ports, exercise, device = "eth0") {
       "qdisc",
       "add",
       "dev",
-      device,
+      DEVICE,
       "parent",
       "7a11:3",
       "handle",
@@ -80,7 +82,7 @@ export async function withUdpLoss(tc, ports, exercise, device = "eth0") {
     );
     for (const args of filters) await tc(...args);
     const drops = async () =>
-      netemDrops((await tc("-j", "-s", "qdisc", "show", "dev", device)).stdout);
+      netemDrops((await tc("-j", "-s", "qdisc", "show", "dev", DEVICE)).stdout);
     const before = await drops();
     const result = await exercise();
     const dropped = (await drops()) - before;
@@ -88,6 +90,6 @@ export async function withUdpLoss(tc, ports, exercise, device = "eth0") {
     return { result, dropped };
   } finally {
     // Remove only the tree created above, including on setup/exercise failure.
-    await tc("qdisc", "del", "dev", device, "root", "handle", "7a11:");
+    await tc("qdisc", "del", "dev", DEVICE, "root", "handle", "7a11:");
   }
 }

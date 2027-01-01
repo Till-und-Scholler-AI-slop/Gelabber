@@ -44,10 +44,10 @@ pub mod request_id;
 pub mod servers;
 pub mod state;
 pub mod storage;
-pub mod telemetry;
 pub mod themes;
 pub mod token;
 pub mod typing_style;
+mod upstream;
 pub mod webhooks;
 
 use axum::Router;
@@ -56,6 +56,8 @@ use axum::http::header::STRICT_TRANSPORT_SECURITY;
 use axum::http::{HeaderValue, Request};
 use axum::middleware::{self, Next};
 use axum::response::Response;
+use axum::serve::{ListenerExt, TapIo};
+use tokio::net::{TcpListener, TcpStream};
 use tower_http::trace::{DefaultOnResponse, TraceLayer};
 use tracing::{Level, info_span};
 
@@ -82,6 +84,7 @@ pub fn app(state: AppState) -> Router {
     push::last_call::start(state.clone());
     feedback::public::start(state.clone());
     servers::audit::start(state.clone());
+    servers::ban_deletion::start(state.clone());
     servers::stats::start(state.clone());
     servers::afk::start(state.clone());
     dms::calls::start(state.clone());
@@ -205,4 +208,32 @@ async fn hsts(
             .or_insert(HSTS);
     }
     response
+}
+
+/// Accepts connections that send every answer at once. By default the kernel
+/// holds a small one back until the client has acknowledged the one before,
+/// which takes a client that only listens 40 ms (GEL-1032).
+pub fn without_delay(listener: TcpListener) -> TapIo<TcpListener, impl FnMut(&mut TcpStream)> {
+    listener.tap_io(|connection| {
+        if let Err(err) = connection.set_nodelay(true) {
+            tracing::debug!(error = %err, "TCP_NODELAY not set");
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::serve::Listener;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn accepted_connections_send_at_once() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let _client = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (connection, _) = without_delay(listener).accept().await;
+        assert!(connection.nodelay().unwrap());
+    }
 }

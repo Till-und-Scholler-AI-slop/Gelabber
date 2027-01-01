@@ -1,15 +1,12 @@
 // The setup page as the desktop app draws it (desktop/ui/src/setup.rs), in
-// the sign-in pages' frame: checks and stores the instance, then opens it.
-// Opened via "Instanz wechseln" (Ctrl+Shift+S or the user menu), it carries
-// the current instance in ?server= and offers the way back to it; ?error=
-// says why the last check failed in words and ?detail= what the system
-// said. Where the app installs updates itself, it shows
-// their state and installs one that is there.
-const form = document.getElementById("server-form");
+// the sign-in pages' frame, only to be looked at: nothing on it acts. Opened
+// via "Instanz wechseln" (Ctrl+Shift+S or the user menu), it carries the
+// current instance in ?server= and offers the way back to it; ?error= says
+// why the last check failed in words and ?detail= what the system said.
+// Where the app installs updates itself, it shows their state.
 const input = document.getElementById("server");
 const note = document.getElementById("server-note");
 const detail = document.getElementById("detail");
-const submit = form.querySelector('button[type="submit"]');
 const back = document.getElementById("back");
 const GUIDANCE = note.textContent.trim();
 
@@ -22,20 +19,6 @@ function showError(message, why) {
   detail.hidden = !why;
 }
 
-async function connect(server) {
-  showError(null);
-  submit.disabled = back.disabled = true;
-  submit.textContent = "Verbinde…";
-  try {
-    await window.__TAURI_INTERNALS__.invoke("set_server", { server });
-  } catch (failure) {
-    showError("Die Instanz ist nicht erreichbar.", String(failure));
-  } finally {
-    submit.disabled = back.disabled = false;
-    submit.textContent = "Verbinden";
-  }
-}
-
 const params = new URLSearchParams(location.search);
 const current = params.get("server");
 const failure = params.get("error");
@@ -43,25 +26,17 @@ if (current) {
   input.value = current;
   back.querySelector("span").textContent = new URL(current).host;
   back.hidden = false;
-  back.addEventListener("click", () => connect(current));
   if (!failure) document.getElementById("title").textContent = "Instanz wechseln";
 }
 if (failure) {
   showError(failure, params.get("detail"));
   back.firstChild.textContent = "Erneut verbinden mit ";
 }
-input.addEventListener("input", () => showError(null));
-
-form.addEventListener("submit", (event) => {
-  event.preventDefault();
-  connect(input.value);
-});
 
 const updates = document.getElementById("updates");
 const action = document.getElementById("update-action");
 const updateStatus = document.getElementById("update-status");
 const progress = document.getElementById("update-progress");
-let installable = false;
 
 // An install at work: its line (the notice's) and how far the download is.
 function installing(state) {
@@ -82,7 +57,7 @@ function showUpdates(state) {
   updateStatus.textContent = work ? work[0] : line;
   progress.hidden = work?.[1] == null;
   progress.firstElementChild.style.width = `${100 * Math.min(1, work?.[1] ?? 0)}%`;
-  installable = Boolean(state.available);
+  const installable = Boolean(state.available);
   action.textContent = work
     ? "Wird installiert…"
     : installable
@@ -92,23 +67,9 @@ function showUpdates(state) {
   action.disabled = Boolean(work);
 }
 
-async function updateCommand(command) {
-  action.disabled = true;
-  try {
-    showUpdates(await window.__TAURI_INTERNALS__.invoke(command));
-  } catch (failure) {
-    updateStatus.textContent = String(failure);
-  } finally {
-    action.disabled = false;
-  }
-}
-
 window.__TAURI_INTERNALS__.invoke("update_state").then((state) => {
   // Linux and the tarball: a package manager or the user updates the app.
   if (!state.supported) return;
   showUpdates(state);
   updates.hidden = false;
 }, () => {});
-action.addEventListener("click", () =>
-  updateCommand(installable ? "update_install" : "update_check"),
-);

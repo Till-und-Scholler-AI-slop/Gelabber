@@ -37,7 +37,6 @@ vi.mock("./notificationActions.ts", async (original) => ({
     unread: actions.unread,
     mutedAbove: null,
     inherited: { level: "all", from: "server" },
-    isLevel: (level: string | null) => level === "all",
     voice: actions.voice,
     setVoice: vi.fn(),
     live: actions.live,
@@ -113,8 +112,7 @@ describe("the voice push in the notification dialog (#616)", () => {
 
   it("is a switch of the server, off unless asked for", () => {
     const html = render(server);
-    expect(html).toContain("Sprachkanäle");
-    expect(html).toContain("Push, wenn ein Anruf beginnt");
+    expect(html).toContain("Melden, wenn ein Anruf beginnt");
     expect(html).toMatch(/<input[^>]*role="switch"/);
     expect(html).not.toMatch(/<input[^>]*role="switch"[^>]*checked=""/);
 
@@ -130,15 +128,14 @@ describe("the voice push in the notification dialog (#616)", () => {
       const html = render(target);
       expect(html).toContain("Stummschalten");
       expect(html).not.toContain('role="switch"');
-      expect(html).not.toContain("Kanäle mit eigener Einstellung");
+      expect(html).not.toContain("Ausnahmen");
     }
   });
 
   it("speaks English", () => {
     setLocale("en", { persist: false });
     const html = render(server);
-    expect(html).toContain("Voice channels");
-    expect(html).toContain("Push when a call begins");
+    expect(html).toContain("Notify when a call begins");
   });
 });
 
@@ -156,9 +153,6 @@ describe("Live notices in the notification dialog", () => {
   it("is a switch of the server that shows what holds", () => {
     const html = render(server);
     expect(html).toContain("Live-Hinweise");
-    expect(html).toContain(
-      "Wenn hier jemand live geht, unabhängig von der Benachrichtigungsstufe.",
-    );
     expect(live(html)).toMatch(/role="switch"/);
     expect(live(html)).not.toContain('checked=""');
     actions.live = true;
@@ -177,9 +171,6 @@ describe("Live notices in the notification dialog", () => {
     setLocale("en", { persist: false });
     const html = render(server);
     expect(html).toContain("Live notices");
-    expect(html).toContain(
-      "When someone goes live here, whatever the message level.",
-    );
   });
 });
 
@@ -193,32 +184,21 @@ describe("mark as read in the notification dialog", () => {
   const button = (html: string) =>
     html.match(/<button[^>]*>Als gelesen markieren<\/button>/)?.[0];
 
-  it("waits for something unread, like the row menu", () => {
-    expect(button(render(channel))).toMatch(/disabled=""/);
+  it("is there for something unread", () => {
+    expect(button(render(channel))).toBeUndefined();
     actions.unread = true;
     expect(button(render(channel))).toBeDefined();
-    expect(button(render(channel))).not.toMatch(/disabled=""/);
   });
 });
 
 describe("the level choices in the notification dialog (GEL-203)", () => {
-  it("open a server's with its default, a channel's with the server's level", () => {
-    const server = render({ scope: "server", id: "s1", name: "Wohnzimmer" });
-    expect(server).toContain("Server-Standard: Alle Nachrichten");
-    expect(server).not.toContain("Wie der Server");
-
-    const channel = render({
-      scope: "channel",
-      id: "c1",
-      name: "#allgemein",
-      serverId: "s1",
-    });
-    expect(channel).toContain("Wie der Server (Alle Nachrichten)");
-    expect(channel).not.toContain("Server-Standard");
-
+  it("mark the one that holds without a choice", () => {
+    const html = render({ scope: "server", id: "s1", name: "Wohnzimmer" });
+    expect(html).toContain("Alle Nachrichten (Standard)");
+    expect(html.match(/type="radio"/g)).toHaveLength(3);
     setLocale("en", { persist: false });
     expect(render({ scope: "server", id: "s1", name: "Wohnzimmer" })).toContain(
-      "Server default: All messages",
+      "All messages (Default)",
     );
   });
 });
@@ -238,10 +218,6 @@ describe("the mentions switch in the notification dialog", () => {
 
   it("shows the server's choice, off unless asked for", () => {
     const html = render(server);
-    expect(html).toContain("Erwähnungen");
-    expect(html).toContain(
-      "Mit @Name oder über eine deiner Rollen erreicht man dich weiter.",
-    );
     expect(suppressSwitch(html)).toBeDefined();
     expect(suppressSwitch(html)).not.toMatch(/checked=""/);
 
@@ -260,7 +236,7 @@ describe("the mentions switch in the notification dialog", () => {
       allDms: true,
     });
     expect(html).not.toContain("@everyone und @here ignorieren");
-    expect(html).not.toContain("Kanäle mit eigener Einstellung");
+    expect(html).not.toContain("Ausnahmen");
   });
 });
 
@@ -369,16 +345,8 @@ describe("the channels with their own setting in a server's dialog", () => {
     ]);
   });
 
-  it("says that all follow the server when none has its own", () => {
+  it("says nothing while all follow the server", () => {
     cache.servers = { s1: detail("s1", [channel("c1", "allgemein")]) };
-    const html = render(server);
-    expect(html).toContain("Kategorien und Kanäle mit eigener Einstellung");
-    expect(html).toContain("Alle Kategorien und Kanäle folgen dem Server.");
-    expect(rows(html)).toEqual([]);
-
-    setLocale("en", { persist: false });
-    expect(render(server)).toContain(
-      "Every category and channel follows the server.",
-    );
+    expect(render(server)).not.toContain("Ausnahmen");
   });
 });

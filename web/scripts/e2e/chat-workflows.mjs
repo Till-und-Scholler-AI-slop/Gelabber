@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { chromium } from "playwright";
+import { channelState, joinSecondChannel, signIn } from "./chat-fixture.mjs";
 import { api, until, safeTarget } from "./harness.mjs";
 const base = safeTarget(
   process.env.GELABBER_SMOKE_URL ?? "http://127.0.0.1:5174",
@@ -41,28 +42,9 @@ async function actor(label, credentials) {
     password,
   };
   await page.goto(`${base}/${credentials ? "login" : "register"}`);
-  if (!credentials) {
-    await page.getByLabel("Name", { exact: true }).fill(`Chat ${label}`);
-    await page
-      .getByLabel("Benutzername")
-      .fill(`chat.${randomBytes(6).toString("hex")}`);
-  }
-  await page.getByLabel("E-Mail-Adresse").fill(who.email);
-  await page.getByLabel("Passwort", { exact: true }).fill(password);
-  await page
-    .getByRole("button", {
-      name: credentials ? "Anmelden" : "Registrieren",
-      exact: true,
-    })
-    .click();
-  await page.waitForURL((url) => !/(login|register)$/.test(url.pathname));
-  who.id = (await api(who, "/auth/session")).body.user.id;
+  await signIn(who, label, credentials);
   return who;
 }
-const channelState = async (who, id) =>
-  (await api(who, "/messages/unread")).body.find(
-    (row) => row.channel_id === id,
-  );
 // A sidebar row whose accessible name says it is unread, dot or count.
 const unreadRow = (who, path) =>
   who.page
@@ -108,18 +90,7 @@ try {
   assert.equal(created.status, 201);
   server = created.body.id;
   const channel = created.body.channels.find((c) => c.kind === "text").id;
-  const second = (
-    await api(owner, `/servers/${server}/channels`, "POST", {
-      name: "draft-room",
-      kind: "text",
-    })
-  ).body.id;
-  const invite = (await api(owner, `/servers/${server}/invites`, "POST", {}))
-    .body.code;
-  assert.equal(
-    (await api(member, `/invites/${invite}/join`, "POST")).status,
-    200,
-  );
+  const second = await joinSecondChannel(owner, member, server);
   const path = `/s/${server}/c/${channel}`,
     other = `/s/${server}/c/${second}`;
   await member.page.goto(`${base}${other}`);
@@ -265,6 +236,12 @@ try {
   await check(
     "search shows scoped results and stays outside read tracking",
     async () => {
+      // In a narrow window the search stands in the chat's place.
+      const size = member.page.viewportSize();
+      await member.page.setViewportSize({ width: 600, height: 720 });
+      await member.page
+        .getByRole("button", { name: "Suche", exact: true })
+        .click();
       await member.page
         .getByRole("searchbox", { name: "Auf diesem Server suchen" })
         .fill("searchneedle");
@@ -292,8 +269,10 @@ try {
       assert.equal((await channelState(member, channel)).unread_count, 1);
       await member.page.screenshot({ path: `${output}/search-desktop.png` });
       await member.page
-        .getByRole("button", { name: "Zurück zum Chat" })
+        .getByRole("complementary", { name: "Suche" })
+        .getByRole("button", { name: "Zurück", exact: true })
         .click();
+      await member.page.setViewportSize(size);
       await until(
         () => channelState(member, channel),
         (row) => row.unread_count === 0,
@@ -473,8 +452,9 @@ try {
       await member.page.locator("form textarea").last().inputValue(),
       "dm draft",
     );
-    // On a phone the field is an icon until it is tapped (#561).
-    await member.page.locator(".lr-header-search").click();
+    await member.page
+      .getByRole("button", { name: "Suche", exact: true })
+      .click();
     await member.page
       .getByRole("searchbox", { name: "In allen Direktnachrichten suchen" })
       .fill("searchneedle");

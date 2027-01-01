@@ -7,6 +7,8 @@ use egui::accesskit::Role;
 use egui_kittest::kittest::Queryable;
 use serde_json::{Value, json};
 
+use super::page_tests::{copied, record_copies};
+use super::tests_menu::open_group;
 use crate::app::testkit::{
     ALLGEMEIN, FakeApi, HOME, Reply, click, click_role, launcher, press_at, wait_for,
     wait_for_label, wait_for_path, wait_until_idle, workspace,
@@ -68,18 +70,6 @@ fn api_with(
     });
     *origin.lock() = api.origin.clone();
     api
-}
-
-/// Keeps what was copied instead of the system clipboard.
-fn record_copies(ctx: &egui::Context) {
-    super::clipboard::set_copier(ctx, |ctx, text| {
-        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("copied"), text.to_owned()));
-        true
-    });
-}
-
-fn copied(ctx: &egui::Context) -> Option<String> {
-    ctx.data(|d| d.get_temp(egui::Id::unique("copied")))
 }
 
 /// A link to a message of this instance opens that message in its
@@ -230,7 +220,7 @@ fn a_message_link_to_a_channel_out_of_reach_says_no_access() {
     let api = FakeApi::start(true, |method, path, _| workspace(method, path));
     let mut harness = launcher(&api, &format!("/s/{HOME}/c/{HIDDEN}?m={HIT}"));
     wait_for_label(&mut harness, "Kein Zugriff");
-    harness.get_by_label("Du hast keinen Zugriff auf diesen Kanal oder diese Unterhaltung.");
+    harness.get_by_label("Du hast hier keinen Zugriff.");
     wait_until_idle(&mut harness);
     harness.get_by_label("Kein Zugriff");
     wait_for_path(&mut harness, &format!("/s/{HOME}/c/{HIDDEN}"));
@@ -251,8 +241,8 @@ fn the_message_menu_copies_the_messages_link() {
     wait_until_idle(&mut harness);
     record_copies(&harness.ctx);
     harness.get_by_label("Kommt ihr heute?").click_secondary();
-    wait_for_label(&mut harness, "Link kopieren");
-    click(&mut harness, "Link kopieren");
+    open_group(&mut harness, "Kopieren", "Link");
+    click(&mut harness, "Link");
     wait_for_label(&mut harness, "Link kopiert.");
     assert_eq!(
         copied(&harness.ctx),
@@ -328,7 +318,7 @@ fn invite_links_show_a_card_to_join() {
     wait_for_label(&mut harness, "Einladung ungültig");
     wait_for_label(&mut harness, "Kein Zutritt");
     harness.get_by_label("Grund: Spam");
-    harness.get_by_label("Nur die Moderatoren dieses Servers können die Sperre aufheben.");
+    harness.get_by_label("Nur Moderatoren können dich entsperren.");
     harness.get_by_label("12 Mitglieder");
     // The link stays in the text.
     harness.get_by_role_and_label(Role::Link, &format!("{}/invite/abc", api.origin));
@@ -336,6 +326,33 @@ fn invite_links_show_a_card_to_join() {
     click_role(&mut harness, Role::Button, "Beitreten");
     wait_for_path(&mut harness, &format!("/s/{HOME}"));
     assert!(api.saw("POST /invites/abc/join"));
+}
+
+/// A server that did not answer for the card (restarting, offline) is asked
+/// again, and the card comes.
+#[test]
+fn a_card_that_failed_to_load_is_asked_for_again() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let _config = TempConfig::new("links-invite-retry");
+    let down = AtomicBool::new(true);
+    let api = api_with(
+        |origin| format!("{origin}/invite/abc"),
+        move |method, path| match (method, path) {
+            ("GET", "/invites/abc") if down.swap(false, Ordering::SeqCst) => {
+                Some(Reply::error(503, "unavailable"))
+            }
+            ("GET", "/invites/abc") => Some(Reply::json(json!({
+                "code": "abc",
+                "server": {"id": HOME, "name": "Spieleabend", "icon_url": null, "member_count": 12},
+                "expires_at": null,
+                "member": false
+            }))),
+            _ => None,
+        },
+    );
+    let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+    wait_for_label(&mut harness, gelabber_i18n::auth::invite_load_failed());
+    wait_for_label(&mut harness, "Spieleabend");
 }
 
 /// GEL-153: where new members need approval the card leads to the link's

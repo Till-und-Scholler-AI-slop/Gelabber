@@ -7,6 +7,7 @@
 //! whether this caller may Go Live. The SFU refuses an `l` announce
 //! without that bit.
 
+use std::collections::HashSet;
 use std::time::Duration;
 
 use axum::Json;
@@ -19,19 +20,19 @@ use gelabber_shared::ticket::{
     session_authority_key, session_owner_key,
 };
 use serde::Serialize;
+use sqlx::PgConnection;
+use tokio::time::Instant;
 use uuid::Uuid;
 
-use crate::auth::session::CurrentSession;
+use crate::auth::session::{CurrentSession, fingerprint};
 use crate::error::ApiError;
 use crate::path::Id;
-use crate::servers::channel::{Channel, ChannelKind};
+use crate::servers::channel::{self, ChannelKind};
 use crate::servers::membership;
 use crate::servers::permissions::Permission;
 use crate::servers::rules;
 use crate::servers::voice_moderation;
 use crate::state::AppState;
-
-pub use gelabber_shared::ice::parse_ice_servers;
 
 pub fn router() -> Router<AppState> {
     Router::new().route("/api/channels/{id}/media-ticket", post(issue_ticket))
@@ -51,7 +52,9 @@ async fn issue_ticket(
     Id(channel_id): Id,
 ) -> Result<Json<MediaTicket>, ApiError> {
     let user = &session.user;
-    let channel = load_channel(&state.db, channel_id).await?;
+    let channel = channel::get(&state.db, channel_id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
     let Some(server_id) = channel.server_id else {
         return conversation_ticket(&state, &session, channel_id).await;
     };
@@ -61,7 +64,9 @@ async fn issue_ticket(
         .ok_or(ApiError::Unauthenticated)?;
     membership::lock_server_conn(&mut session_guard, server_id, false).await?;
     // Re-read after acquiring the server lock: a delete may have won the race.
-    let channel = load_channel(&mut *session_guard, channel_id).await?;
+    let channel = channel::get(&mut *session_guard, channel_id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
     let member = membership::load(&mut *session_guard, server_id, user.id).await?;
     // A running call asks for a ticket again while it goes on.
     let member = rules::in_call(&state, member, channel.id).await?;
@@ -151,21 +156,6 @@ async fn hand_out(
     }))
 }
 
-async fn load_channel<'e, E: sqlx::Executor<'e, Database = sqlx::Postgres>>(
-    db: E,
-    channel_id: Uuid,
-) -> Result<Channel, ApiError> {
-    sqlx::query_as::<_, Channel>(concat!(
-        "SELECT ",
-        crate::servers::channel::channel_columns!(),
-        " FROM channels c WHERE c.id = $1"
-    ))
-    .bind(channel_id)
-    .fetch_optional(db)
-    .await?
-    .ok_or(ApiError::NotFound)
-}
-
 /// The end of a ticket's authority envelope (`auth.expires_at`, Unix
 /// seconds): none. The session's row decides how long media may go on,
 /// through the lease [`maintain_session`] renews only while the row is
@@ -234,10 +224,10 @@ async fn mint(
     ))
 }
 
-// 03b must enforce this envelope at ticket consume, peer attach and throughout
-// peer lifetime, fail closed on missing keys/Redis errors, and reject legacy
-// tickets. A missing epoch creates a fresh nonce, so a Redis reset cannot revive
-// a ticket from an earlier Redis lifetime. These generations alone enforce
+// The media SFU (`gelabber_media::ticket`) enforces this envelope at ticket
+// consume, peer attach and throughout peer lifetime, and fails closed on
+// missing keys/Redis errors. A missing epoch creates a fresh nonce, so a
+// Redis reset cannot revive a ticket from an earlier Redis lifetime. These generations alone enforce
 // kick/ban/leave, so a fresh membership can rejoin immediately.
 const MINT_LUA: &str = r#"
 if redis.call('EXISTS', KEYS[1]) == 1 then return nil end
@@ -293,6 +283,116 @@ pub async fn revoke_members(
     }
     pipe.query_async::<()>(conn).await
 }
+
+/// Those of `members` who may hold an unused ticket or a media connection of
+/// `server_id`. Both need the member's authority, a live lease of the session
+/// they came from and, for the lease to be renewed, its demand. The authority
+/// of the others (`seated` ones aside) is deleted, which voids whatever was
+/// ever given out under it: the next ticket starts a new one. It has no TTL,
+/// so without this everyone who was ever in voice would count. Run it inside
+/// the exclusive server lock, so that no ticket is minted meanwhile, and give
+/// up at `until`: Redis deletes nothing after it ([`DELETE_IDLE_LUA`]).
+pub async fn end_idle(
+    state: &AppState,
+    db: &mut PgConnection,
+    server_id: Uuid,
+    members: &[Uuid],
+    seated: &HashSet<Uuid>,
+    until: Instant,
+) -> Result<HashSet<Uuid>, ApiError> {
+    let key = |user: &Uuid| member_authority_key(server_id, *user);
+    let (held, redis_now) = present(state, members.iter().map(key).collect()).await?;
+    let left = until.saturating_duration_since(Instant::now());
+    let holders: Vec<Uuid> = std::iter::zip(members, held)
+        .filter_map(|(user, held)| held.then_some(*user))
+        .collect();
+    if holders.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let sessions: Vec<(Uuid, Vec<u8>)> = sqlx::query_as(
+        "SELECT user_id, token_hash FROM sessions WHERE user_id = ANY($1) \
+         UNION ALL SELECT bot_id, token_hash FROM bot_tokens WHERE bot_id = ANY($1)",
+    )
+    .bind(&holders)
+    .fetch_all(db)
+    .await?;
+    let keys = sessions.iter().flat_map(|(_, hash)| {
+        let session = fingerprint(hash);
+        [session_authority_key(&session), media_demand_key(&session)]
+    });
+    let (found, _) = present(state, keys.collect()).await?;
+    let live: HashSet<Uuid> = std::iter::zip(&sessions, found.chunks(2))
+        .filter_map(|((user, _), found)| found.contains(&true).then_some(*user))
+        .collect();
+    let idle: Vec<String> = holders
+        .iter()
+        .filter(|user| !live.contains(user) && !seated.contains(user))
+        .map(key)
+        .collect();
+    delete_idle(state, idle, redis_now + left.as_millis() as u64).await?;
+    Ok(live)
+}
+
+/// Deletes KEYS unless Redis' clock has reached ARGV[1] (ms). A command can
+/// reach a slow Redis after its sender gave up and let go of the server's
+/// lock. Someone may have a new ticket by then, under the old authority that
+/// mint found and kept, and the delete would void it.
+const DELETE_IDLE_LUA: &str = r#"
+local now = redis.call('TIME')
+if tonumber(now[1]) * 1000 + tonumber(now[2]) / 1000 >= tonumber(ARGV[1]) then return 0 end
+for _, key in ipairs(KEYS) do redis.call('DEL', key) end
+return 1
+"#;
+
+async fn delete_idle(state: &AppState, keys: Vec<String>, until_ms: u64) -> Result<(), ApiError> {
+    if keys.is_empty() {
+        return Ok(());
+    }
+    let deleted: bool = state
+        .gateway
+        .with_redis(|mut conn| {
+            let keys = keys.clone();
+            async move {
+                redis::Script::new(DELETE_IDLE_LUA)
+                    .key(keys)
+                    .arg(until_ms)
+                    .invoke_async(&mut conn)
+                    .await
+            }
+        })
+        .await
+        .map_err(|err| ApiError::Internal(format!("redis: {err}")))?;
+    if !deleted {
+        return Err(ApiError::Internal("idle media authority not ended".into()));
+    }
+    Ok(())
+}
+
+/// Which of `keys` Redis has, in their order, and its clock (Unix ms) just
+/// before it looked.
+async fn present(state: &AppState, keys: Vec<String>) -> Result<(Vec<bool>, u64), ApiError> {
+    if keys.is_empty() {
+        return Ok((Vec::new(), 0));
+    }
+    let ((secs, micros), values): ((u64, u64), Vec<Option<String>>) = state
+        .gateway
+        .with_redis(|mut conn| {
+            let keys = keys.clone();
+            async move {
+                redis::pipe()
+                    .cmd("TIME")
+                    .cmd("MGET")
+                    .arg(keys)
+                    .query_async(&mut conn)
+                    .await
+            }
+        })
+        .await
+        .map_err(|err| ApiError::Internal(format!("redis: {err}")))?;
+    let found = values.iter().map(Option::is_some).collect();
+    Ok((found, secs * 1000 + micros / 1000))
+}
+
 pub async fn revoke_channel(redis: &redis::Client, channel_id: Uuid) -> Result<(), ApiError> {
     rotate(redis, channel_authority_key(channel_id)).await
 }
@@ -311,7 +411,7 @@ pub async fn revoke_session(redis: &redis::Client, hash: &str) -> Result<(), Api
 /// A DB-backed session lease bounds missed logout notifications to 3 seconds.
 /// Refresh holds the same session row lock as ticket mint, so logout cannot race
 /// a successful check followed by a lease resurrection. Redis/DB errors are
-/// retried until the lease has run out; 03b must fail closed when it disappears.
+/// retried until the lease has run out; the SFU fails closed when it disappears.
 const REFRESH_SESSION_LUA: &str = r#"
 if redis.call('GET', KEYS[3]) ~= ARGV[3] then return 'lost' end
 if redis.call('EXISTS', KEYS[2]) == 0 then return 'idle' end
@@ -370,11 +470,11 @@ async fn maintain_session(state: &AppState, session: &CurrentSession) -> Result<
     let session = session.clone();
     tokio::spawn(async move {
         // Mint set the lease just before this worker started.
-        let mut renewed_at = tokio::time::Instant::now();
+        let mut renewed_at = Instant::now();
         let mut pause = Duration::from_secs(1);
         loop {
             tokio::time::sleep(pause).await;
-            let attempt = tokio::time::Instant::now();
+            let attempt = Instant::now();
             let refreshed = tokio::time::timeout(Duration::from_secs(1), async {
                 let Some(_guard) = session.lock_live(&state.db).await? else {
                     return Ok::<String, ApiError>("expired".into());
@@ -494,46 +594,13 @@ mod tests {
         })
         .unwrap();
         let state = AppState::with_pool(&config, pool.clone()).unwrap();
-        let user = crate::auth::user::insert(
-            pool,
-            "media@example.test",
-            "media",
-            "unused",
-            Default::default(),
-        )
-        .await
-        .unwrap();
-        let raw = crate::auth::session::create(
-            pool,
-            user.id,
-            Duration::from_secs(3600),
-            crate::auth::device::Device::UNKNOWN,
-        )
-        .await
-        .unwrap();
-        let hash = crate::token::hash(&raw);
-        let (created_at, expires_at) =
-            sqlx::query_as::<_, (chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>)>(
-                "SELECT created_at, expires_at FROM sessions WHERE token_hash = $1",
-            )
-            .bind(&hash)
-            .fetch_one(pool)
-            .await
-            .unwrap();
+        let session =
+            crate::auth::session::signed_in(pool, "media", Duration::from_secs(3600)).await;
         let conn = state
             .redis
             .get_multiplexed_async_connection()
             .await
             .unwrap();
-        let session = CurrentSession {
-            user,
-            hash,
-            created_at,
-            expires_at,
-            id: uuid::Uuid::nil(),
-            use_unrecorded: false,
-            bot: None,
-        };
         (state, session, conn)
     }
 
@@ -575,7 +642,7 @@ mod tests {
         .expect("the worker renews the lease");
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::migrations::MIGRATOR")]
     async fn one_slow_refresh_keeps_the_lease_and_a_lasting_fault_ends_it(pool: sqlx::PgPool) {
         let (state, session, mut conn) = test_session(&pool, "2").await;
         let key = session.key();
@@ -628,7 +695,29 @@ mod tests {
         held.commit().await.unwrap();
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::migrations::MIGRATOR")]
+    async fn idle_authority_is_deleted_only_before_the_deadline(pool: sqlx::PgPool) {
+        let (state, _, mut conn) = test_session(&pool, "2").await;
+        let key = member_authority_key(Uuid::new_v4(), Uuid::new_v4());
+        redis::cmd("SET")
+            .arg(&key)
+            .arg("old")
+            .query_async::<()>(&mut conn)
+            .await
+            .unwrap();
+        let (found, now) = present(&state, vec![key.clone()]).await.unwrap();
+        assert_eq!(found, [true]);
+        assert!(delete_idle(&state, vec![key.clone()], now).await.is_err());
+        let (found, _) = present(&state, vec![key.clone()]).await.unwrap();
+        assert_eq!(found, [true], "a late delete leaves it");
+        delete_idle(&state, vec![key.clone()], now + 60_000)
+            .await
+            .unwrap();
+        let (found, _) = present(&state, vec![key]).await.unwrap();
+        assert_eq!(found, [false]);
+    }
+
+    #[sqlx::test(migrator = "crate::migrations::MIGRATOR")]
     async fn ticket_and_lease_end_with_the_session_not_its_expiry_at_mint(pool: sqlx::PgPool) {
         let (state, mut session, mut conn) = test_session(&pool, "2").await;
         let key = session.key();
@@ -673,10 +762,10 @@ mod tests {
         maintain_session(&state, &session).await.unwrap();
         // Renewals go on past the copy's expiry: the worker goes by the row,
         // not by what it was handed at mint.
-        let copy_expired = tokio::time::Instant::now() + Duration::from_millis(500);
+        let copy_expired = Instant::now() + Duration::from_millis(500);
         loop {
             renewed(&mut conn, &key).await;
-            if tokio::time::Instant::now() > copy_expired {
+            if Instant::now() > copy_expired {
                 break;
             }
         }

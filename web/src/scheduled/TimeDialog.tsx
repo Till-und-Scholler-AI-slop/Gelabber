@@ -5,8 +5,8 @@ import { useId, useState, type FormEvent } from "react";
 
 import { fieldMessage } from "../auth/rules.ts";
 import { Field } from "../components/Field.tsx";
-import { GhostButton, Modal } from "../components/Modal.tsx";
-import { Button } from "../components/ui/Button.tsx";
+import { Modal } from "../components/Modal.tsx";
+import { Button, GhostButton } from "../components/ui/Button.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { common } from "../i18n/catalogs/common.ts";
@@ -29,16 +29,25 @@ export function TimeDialog({
   onClose,
   onConfirm,
   title,
-  ...form
+  confirmLabel,
+  current,
 }: TimeDialogProps) {
+  const formId = useId();
   return (
-    <Modal open={open} onClose={onClose} title={title}>
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={title}
+      footer={
+        <TimeActions form={formId} onClose={onClose} label={confirmLabel} />
+      }
+    >
       {open ? (
         <TimeForm
-          {...form}
+          id={formId}
+          current={current}
           field="send_at"
           autoFocus
-          onClose={onClose}
           onConfirm={(sendAt) => {
             onClose();
             onConfirm(sendAt);
@@ -49,30 +58,49 @@ export function TimeDialog({
   );
 }
 
+/** The foot of a dialog that asks for a time. */
+export function TimeActions({
+  form,
+  label,
+  pending,
+  onClose,
+}: {
+  form: string;
+  label: string;
+  pending?: boolean;
+  onClose: () => void;
+}) {
+  const tc = useT(common);
+  return (
+    <>
+      <GhostButton onClick={onClose}>{tc("cancel")}</GhostButton>
+      <Button type="submit" form={form} variant="primary" pending={pending}>
+        {label}
+      </Button>
+    </>
+  );
+}
+
 export function TimeForm({
   field,
   latest = LATEST_MS,
   autoFocus,
-  pending,
-  onClose,
-  confirmLabel,
+  id: formId,
   current,
   onConfirm,
 }: {
+  /** The form's, for the buttons in the dialog's foot. */
+  id: string;
   /** As the server names it, for what is wrong with the time. */
   field: "send_at" | "remind_at";
   /** How far ahead the time may be, in ms. */
   latest?: number;
   autoFocus?: boolean;
-  pending?: boolean;
-  onClose: () => void;
-  confirmLabel: string;
   /** Where it starts, if that is still ahead. */
-  current?: string;
+  current?: string | undefined;
   onConfirm: (at: Date) => void;
 }) {
   const t = useT(chat);
-  const tc = useT(common);
   const id = useId();
   const [opened] = useState(() => new Date());
   const [value, setValue] = useState(() => {
@@ -92,7 +120,7 @@ export function TimeForm({
     onConfirm(at);
   };
   return (
-    <form onSubmit={onSubmit} noValidate className="flex flex-col gap-5">
+    <form id={formId} onSubmit={onSubmit} noValidate>
       <Field
         id={id}
         label={t("schedule.when")}
@@ -107,12 +135,6 @@ export function TimeForm({
         }}
         error={error}
       />
-      <div className="flex justify-end gap-2">
-        <GhostButton onClick={onClose}>{tc("cancel")}</GhostButton>
-        <Button type="submit" variant="primary" pending={pending}>
-          {confirmLabel}
-        </Button>
-      </div>
     </form>
   );
 }

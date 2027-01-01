@@ -86,14 +86,12 @@
   overflow-wrap: anywhere;
 }
 .operator-warnings a {
-  color: var(--lr-accent-text);
+  color: var(--lr-text);
+  text-decoration: underline;
   font: var(--lr-type-meta);
 }
-.operator-warnings a:hover {
-  text-decoration: underline;
-}
 
-/* Meldungen: the report mail of this operator. */
+/* A switch for one of the operator's own preferences (Konten, Meldungen). */
 .operator-preference {
   margin-top: var(--lr-space-5);
   max-width: 640px;
@@ -138,8 +136,6 @@
   border-bottom: 1px solid var(--lr-border);
   color: var(--lr-muted);
   font: var(--lr-type-caps);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
   text-align: left;
   white-space: nowrap;
 }
@@ -223,7 +219,10 @@
   max-width: 320px;
 }
 /* An expanded report grows tall: its other cells stay on the first line. */
-.operator-table--reports tbody tr:has(.is-details [aria-expanded="true"]) > * {
+.operator-table--reports
+  tbody
+  tr:has(.is-details [aria-expanded="true"])
+  > :where(th, td) {
   vertical-align: top;
 }
 .operator-server {
@@ -267,7 +266,8 @@
 }
 .operator-more {
   margin-top: 2px;
-  color: var(--lr-accent-text);
+  color: var(--lr-text);
+  text-decoration: underline;
   font: var(--lr-type-meta);
   cursor: pointer;
 }
@@ -445,13 +445,11 @@
 }
 /* Feedback: the place an entry came from, then its path. */
 .operator-place {
-  color: var(--lr-accent-text);
-}
-.operator-place:hover {
+  color: var(--lr-text);
   text-decoration: underline;
 }
 
-/* One line above the content: the registration mode. */
+/* A boxed line of information, such as the registration mode. */
 .operator-notice {
   margin-top: var(--lr-space-5);
   padding: var(--lr-space-3) var(--lr-space-4);
@@ -822,8 +820,6 @@
   margin-bottom: var(--lr-space-2);
   color: var(--lr-muted);
   font: var(--lr-type-caps);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
 }
 
 @container app (max-width: 640px) {

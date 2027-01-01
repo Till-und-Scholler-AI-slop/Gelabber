@@ -16,6 +16,8 @@
 //!    reactions are written to their entry page by page, so memory does not
 //!    grow with the account. The file is deleted whatever happens.
 //! 3. **Upload** it to `exports/{user}/{uuid}.zip`, streamed from the file.
+//!    A `storage_cleanup` row written first deletes the object again if this
+//!    attempt never gets to step 4 (GEL-811).
 //! 4. **Finish:** mark it `ready` until now + `API_EXPORT_RETENTION_HOURS`,
 //!    but only while the claim is still this one; otherwise the object is
 //!    deleted at once. With account mail on, [`Mail::ExportReady`] goes to
@@ -98,6 +100,9 @@ const PAGE: i64 = 500;
 pub const ATTEMPTS: i32 = 3;
 /// How long the upload of one archive may take.
 const UPLOAD_DEADLINE: Duration = Duration::from_secs(20 * 60);
+/// When the cleanup worker takes an uploaded archive for abandoned: well
+/// after the upload's deadline.
+const PENDING: Duration = Duration::from_secs(30 * 60);
 /// Bytes read from the archive file per chunk of the upload.
 const CHUNK: usize = 64 * 1024;
 
@@ -367,6 +372,16 @@ async fn publish(
             Err(err) => Some((Err(err), file)),
         }
     }));
+    // Durable intent first, as in `avatars::put_pending`: whatever ends this
+    // attempt after the upload began, the archive does not stay behind.
+    sqlx::query(
+        "INSERT INTO storage_cleanup (object_key, next_attempt, retain_until) \
+         VALUES ($1, now() + make_interval(secs => $2), now() + make_interval(secs => $2))",
+    )
+    .bind(&key)
+    .bind(PENDING.as_secs_f64())
+    .execute(&state.db)
+    .await?;
     state
         .store
         .upload(&key, "application/zip", size, body, UPLOAD_DEADLINE)
@@ -374,6 +389,7 @@ async fn publish(
         .map_err(|err| internal("upload archive", err))?;
 
     let retention = state.export_retention.as_secs_f64();
+    let mut tx = state.db.begin().await?;
     let finished: Option<(DateTime<Utc>, String, Locale)> = sqlx::query_as(
         "UPDATE account_exports e SET state = 'ready', object_key = $3, size_bytes = $4, \
                 finished_at = now(), expires_at = now() + make_interval(secs => $5), \
@@ -387,15 +403,16 @@ async fn publish(
     .bind(&key)
     .bind(size as i64)
     .bind(retention)
-    .fetch_optional(&state.db)
+    .fetch_optional(&mut *tx)
     .await?;
     let Some((expires_at, email, locale)) = finished else {
-        if let Err(err) = state.store.delete(&key).await {
-            warn!(error = %err, %user_id, "orphaned export archive not deleted");
-        }
-        info!(%user_id, "data export no longer wanted, archive deleted");
+        tx.rollback().await?;
+        info!(%user_id, "data export no longer wanted, deleting its archive");
+        avatars::discard(state, &key).await;
         return Ok(());
     };
+    avatars::withdraw_pending(&mut tx, std::slice::from_ref(&key)).await?;
+    tx.commit().await?;
     info!(%user_id, size, "data export ready");
 
     if let Some(mailer) = state.mail.clone() {

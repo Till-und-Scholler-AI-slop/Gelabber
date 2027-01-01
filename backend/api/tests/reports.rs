@@ -1,7 +1,7 @@
 //! Reporting a message or a person to the operator (GEL-131): who may, what
 //! the report keeps, and how the operator sees it.
 
-use crate::common;
+use crate::common::{self, create_server, join_by_code as join, post_message as post};
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -39,18 +39,15 @@ struct Server {
 }
 
 async fn server_of(owner: &mut Client, name: &str) -> Server {
-    let res = owner
-        .send(Method::POST, "/api/servers", Some(json!({ "name": name })))
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let text = res.body["channels"]
+    let res = create_server(owner, name).await;
+    let text = res["channels"]
         .as_array()
         .unwrap()
         .iter()
         .find(|c| c["kind"] == "text")
         .unwrap()
         .clone();
-    let id = res.body["id"].as_str().unwrap().to_owned();
+    let id = res["id"].as_str().unwrap().to_owned();
     let invite = owner
         .send(
             Method::POST,
@@ -65,26 +62,6 @@ async fn server_of(owner: &mut Client, name: &str) -> Server {
         text_name: text["name"].as_str().unwrap().to_owned(),
         code: invite.body["code"].as_str().unwrap().to_owned(),
     }
-}
-
-async fn join(client: &mut Client, code: &str) {
-    let res = client
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-}
-
-/// Posts `content` and returns the created message.
-async fn post(client: &mut Client, channel: &str, content: &str) -> Value {
-    let res = client
-        .send(
-            Method::POST,
-            &format!("/api/channels/{channel}/messages"),
-            Some(json!({ "content": content })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    res.body
 }
 
 async fn report(client: &mut Client, path: &str, body: Value) -> common::Response {
@@ -112,7 +89,7 @@ async fn listed(op: &mut Client, id: &str) -> Value {
         .clone()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_message_report_keeps_the_message_through_edit_and_deletion(pool: PgPool) {
     let state = operator_state(pool.clone());
     let mut lena = registered(&state, LENA, "Lena").await;
@@ -237,7 +214,7 @@ async fn a_message_report_keeps_the_message_through_edit_and_deletion(pool: PgPo
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_dm_message_report_has_no_server(pool: PgPool) {
     let state = operator_state(pool.clone());
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
@@ -284,7 +261,7 @@ async fn a_dm_message_report_has_no_server(pool: PgPool) {
     assert_eq!(details, "immer wieder");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn people_who_see_a_profile_report_the_person(pool: PgPool) {
     let state = operator_state(pool.clone());
     let mut lena = registered(&state, LENA, "Lena").await;
@@ -371,7 +348,7 @@ async fn people_who_see_a_profile_report_the_person(pool: PgPool) {
 
 /// GEL-94: a report from a server's card also keeps what the person showed
 /// there, as the reporter read it.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_report_from_a_server_keeps_the_server_profile(pool: PgPool) {
     let state = operator_state(pool.clone());
     let mut tom = registered(&state, "tom@example.test", "Tom").await;
@@ -412,7 +389,7 @@ async fn a_report_from_a_server_keeps_the_server_profile(pool: PgPool) {
     assert!(kept.get("server_profile").is_none(), "{kept}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn every_kind_counts_against_the_report_limit(pool: PgPool) {
     let state = operator_state(pool);
     let mut tom = registered(&state, "tom@example.test", "Tom").await;
@@ -449,7 +426,7 @@ async fn heard_before_now(client: &mut Client, ws: &mut common::ws::Ws) -> Vec<V
     common::ws::until_skipping(ws, |f| f["op"] == "ns").await.1
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn reporters_hear_that_the_operator_handled_their_report(pool: PgPool) {
     let mut state = common::ws_state(pool.clone());
     state.operators = Arc::new(HashSet::from([LENA.to_owned()]));

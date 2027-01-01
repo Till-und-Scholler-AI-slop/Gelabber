@@ -201,21 +201,10 @@ async fn answer(state: &AppState, message_id: Uuid, first_unread: bool) -> Resul
     let Some(user_id) = row.user_id else {
         return Ok(());
     };
-    let account: Option<(String, Locale)> = sqlx::query_as(
-        "SELECT email, locale FROM users \
-         WHERE id = $1 AND email_verified_at IS NOT NULL \
-           AND disabled_at IS NULL AND deactivated_at IS NULL AND deleted_at IS NULL",
-    )
-    .bind(user_id)
-    .fetch_optional(&state.db)
-    .await?;
-    let Some((email, locale)) = account else {
-        return Ok(());
-    };
-    if limits::mail_allowed(state, MailBudget::Notice, &email) {
-        let mail = Mail::FeedbackAnswered;
-        info!(%feedback_id, %user_id, kind = mail.kind(), "feedback mail");
-        auth::send_mail_to(state, &email, locale, mail, MailBudget::Notice);
+    let mail = Mail::FeedbackAnswered;
+    let kind = mail.kind();
+    if auth::send_notice(state, user_id, mail).await? {
+        info!(%feedback_id, %user_id, kind, "feedback mail");
     }
     Ok(())
 }

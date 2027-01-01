@@ -18,7 +18,7 @@ import { useDms } from "../dms/queries.ts";
 import type { Conversation } from "../dms/types.ts";
 import { isDmTopic } from "../messages/notify.ts";
 import { useReadState, type ReadState } from "../messages/readState.ts";
-import { useRawServer, useServers } from "../servers/queries.ts";
+import { useOpenServer, useServers } from "../servers/queries.ts";
 import type { Server, ServerDetail } from "../servers/types.ts";
 import { setLiveNoticeServers } from "../voice/liveNoticeServers.ts";
 import { resumeCall, useVoice } from "../voice/session.ts";
@@ -38,14 +38,13 @@ export function followSession(gateway: Gateway): () => void {
     noteSessionEnd(isSessionEndReason(reason) ? reason : "expired");
     void checkSession();
   });
-  const offReady = gateway.onReady(() => {
-    forgetSessionEnd();
-    void rereadAccount();
-  });
+  const offReady = gateway.onReady(forgetSessionEnd);
+  const offCaughtUp = gateway.onCaughtUp(() => void rereadAccount());
   return () => {
     offRefused();
     offEnded();
     offReady();
+    offCaughtUp();
   };
 }
 
@@ -89,16 +88,15 @@ export function mergeTopics(...groups: Topic[][]): Topic[] {
 export function workspaceTopics(
   serverId: string | undefined,
   channelId: string | undefined,
-  extras: Topic[] = [],
 ): Topic[] {
-  const base: Topic[] = [];
+  const topics: Topic[] = [];
   if (serverId) {
-    base.push({ s: serverId });
-    if (channelId) base.push({ s: serverId, c: channelId });
+    topics.push({ s: serverId });
+    if (channelId) topics.push({ s: serverId, c: channelId });
   } else if (channelId) {
-    base.push({ s: channelId, c: channelId });
+    topics.push({ s: channelId, c: channelId });
   }
-  return mergeTopics(base, extras);
+  return topics;
 }
 
 /** The channels of the remembered server + every known DM. A voice channel
@@ -157,7 +155,7 @@ export function mediaContextTopics(input: {
       topics.push({ s: input.serverId });
     topics.push({ s: input.serverId, c: input.channelId });
   }
-  return mergeTopics(topics);
+  return topics;
 }
 
 type SessionInput = {
@@ -228,7 +226,11 @@ export function useAuthenticatedSubscriptions(): void {
   const { data: dms } = useDms();
   const { data: servers } = useServers();
   const { data: reads } = useReadState();
-  const { data: server, error: serverError } = useRawServer(effectiveServerId);
+  const { data: server, error: serverError } = useOpenServer(
+    effectiveServerId,
+    routeChannelId,
+    { raw: true },
+  );
 
   const serverGone =
     serverError instanceof ApiError &&

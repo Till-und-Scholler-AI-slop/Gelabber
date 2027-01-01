@@ -22,14 +22,17 @@ import "./ui/ui.css";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 
-export { GhostButton } from "./ui/Button.tsx";
-
 type ModalProps = {
   open: boolean;
   onClose: () => void;
   title: string;
+  /** What it is about, muted beside the title: a channel, a person. */
+  about?: string;
   children: ReactNode;
   wide?: boolean;
+  /** A search over a list (Picker): its field is the top row, and the title
+   * is only read out. */
+  search?: boolean;
   /** Wider still, for tables and forms with a label column. */
   large?: boolean;
   /** As large as the window lets it, for reading a whole file. */
@@ -61,6 +64,8 @@ export function Modal({
   open,
   onClose,
   title,
+  about,
+  search = false,
   children,
   wide,
   large,
@@ -83,11 +88,10 @@ export function Modal({
   const drag = useSheetDrag(ref, open, close);
   const [backdrop] = useState(backdropClicks);
   const { mounted, state } = usePresence(open, ref);
-  const [shownTitle, shownChildren, shownFooter] = useLastOpen(open, [
-    title,
-    children,
-    footer,
-  ] as const);
+  const [shownTitle, shownAbout, shownChildren, shownFooter] = useLastOpen(
+    open,
+    [title, about, children, footer] as const,
+  );
 
   useEffect(() => {
     const dialog = ref.current;
@@ -123,7 +127,7 @@ export function Modal({
     <dialog
       ref={ref}
       role={role === "alertdialog" ? role : undefined}
-      aria-labelledby={titleId}
+      aria-labelledby={about ? `${titleId} ${titleId}-about` : titleId}
       aria-describedby={describedBy}
       data-state={state}
       inert={!open && mounted}
@@ -160,6 +164,7 @@ export function Modal({
       className={[
         "gel-modal",
         wide ? "gel-modal--wide" : null,
+        search ? "gel-modal--search" : null,
         large ? "gel-modal--large" : null,
         reader ? "gel-modal--reader" : null,
       ]
@@ -169,8 +174,16 @@ export function Modal({
       {mounted ? (
         <>
           <div className="ui-sheet__grip" aria-hidden="true" {...drag} />
-          <header className="gel-modal__header" {...drag}>
+          <header
+            className={search ? "sr-only" : "gel-modal__header"}
+            {...drag}
+          >
             <h2 id={titleId}>{shownTitle}</h2>
+            {shownAbout ? (
+              <span id={`${titleId}-about`} className="gel-modal__about">
+                {shownAbout}
+              </span>
+            ) : null}
           </header>
           <div className="gel-modal__body">{shownChildren}</div>
           {shownFooter ? (
@@ -181,7 +194,7 @@ export function Modal({
           <IconButton
             className="gel-modal__close"
             label={t("close")}
-            icon={<CloseIcon size={18} />}
+            icon={<CloseIcon size={16} />}
             onClick={close}
           />
         </>

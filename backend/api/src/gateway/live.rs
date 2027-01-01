@@ -4,10 +4,11 @@
 //! never enter the chat replay log and never bump a topic seq.
 
 use std::collections::HashSet;
+use std::time::Duration;
 
 use uuid::Uuid;
 
-use super::hub::{ConnId, Gateway};
+use super::hub::{ConnId, Gateway, LeaveWait};
 use super::protocol::{
     LiveTopic, PresenceEntry, PresenceMode, PresenceStatus, REDIS_PREFIX, ServerFrame,
 };
@@ -22,24 +23,41 @@ pub struct Present {
     pub invisible: bool,
 }
 
-/// Set one connection's status, recompute the user aggregate.
+/// Set one connection's status, or drop the connection (empty status), and
+/// recompute the user aggregate. Status `w`: the socket is gone and only
+/// waits to go offline (GEL-1080). Its letter turns into a capital, and so
+/// does the aggregate's while every connection waits: shown as before, but
+/// `@here` passes over it (GEL-1082).
 /// KEYS: conn, user, conn-index, mode. ARGV: status, ttl_ms, conn-key.
 /// Returns the previous and new aggregate and the manual mode (#590), read
 /// in the same step, so what others are shown follows from one state.
 const SET_PRESENCE_LUA: &str = r#"
-redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2])
-redis.call('SADD', KEYS[3], ARGV[3])
-redis.call('PEXPIRE', KEYS[3], ARGV[2])
+if ARGV[1] == '' then
+  redis.call('DEL', KEYS[1])
+  redis.call('SREM', KEYS[3], ARGV[3])
+elseif ARGV[1] == 'w' then
+  local st = redis.call('GET', KEYS[1])
+  if st then
+    redis.call('SET', KEYS[1], string.upper(st), 'PX', ARGV[2])
+    redis.call('PEXPIRE', KEYS[3], ARGV[2])
+  end
+else
+  redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2])
+  redis.call('SADD', KEYS[3], ARGV[3])
+  redis.call('PEXPIRE', KEYS[3], ARGV[2])
+end
 local prev = redis.call('GET', KEYS[2])
 if not prev then prev = 'x' end
 local members = redis.call('SMEMBERS', KEYS[3])
 local online = false
 local any = false
+local live = false
 for _, k in ipairs(members) do
   local st = redis.call('GET', k)
   if st then
     any = true
-    if st == 'o' then online = true end
+    if string.lower(st) == 'o' then online = true end
+    if st == string.lower(st) then live = true end
   else
     redis.call('SREM', KEYS[3], k)
   end
@@ -48,45 +66,10 @@ local agg
 if not any then
   redis.call('DEL', KEYS[2])
   agg = 'x'
-elseif online then
-  redis.call('SET', KEYS[2], 'o', 'PX', ARGV[2])
-  agg = 'o'
 else
-  redis.call('SET', KEYS[2], 'i', 'PX', ARGV[2])
-  agg = 'i'
-end
-return {prev, agg, redis.call('GET', KEYS[4]) or ''}
-"#;
-
-/// Drop one connection, recompute the user aggregate. KEYS as
-/// [`SET_PRESENCE_LUA`]; ARGV: ttl_ms, conn-key.
-const DROP_PRESENCE_LUA: &str = r#"
-redis.call('DEL', KEYS[1])
-redis.call('SREM', KEYS[3], ARGV[2])
-local prev = redis.call('GET', KEYS[2])
-if not prev then prev = 'x' end
-local members = redis.call('SMEMBERS', KEYS[3])
-local online = false
-local any = false
-for _, k in ipairs(members) do
-  local st = redis.call('GET', k)
-  if st then
-    any = true
-    if st == 'o' then online = true end
-  else
-    redis.call('SREM', KEYS[3], k)
-  end
-end
-local agg
-if not any then
-  redis.call('DEL', KEYS[2])
-  agg = 'x'
-elseif online then
-  redis.call('SET', KEYS[2], 'o', 'PX', ARGV[1])
-  agg = 'o'
-else
-  redis.call('SET', KEYS[2], 'i', 'PX', ARGV[1])
-  agg = 'i'
+  agg = online and 'o' or 'i'
+  if not live then agg = string.upper(agg) end
+  redis.call('SET', KEYS[2], agg, 'PX', ARGV[2])
 end
 return {prev, agg, redis.call('GET', KEYS[4]) or ''}
 "#;
@@ -349,7 +332,7 @@ impl Gateway {
         let now = chrono::Utc::now().timestamp_millis();
         let until = now + ttl_ms(ttl);
         let px = ttl_ms(ttl);
-        self.with_conn(|mut conn| {
+        self.with_redis(|mut conn| {
             let key = key.clone();
             let member = member.clone();
             async move {
@@ -388,7 +371,7 @@ impl Gateway {
         let member = id.redis_id().to_string();
         let until = chrono::Utc::now().timestamp_millis() + ttl_ms(ttl);
         let px = ttl_ms(ttl);
-        self.with_conn(|mut conn| {
+        self.with_redis(|mut conn| {
             let key = key.clone();
             let member = member.clone();
             async move {
@@ -414,7 +397,7 @@ impl Gateway {
     pub async fn notifiers(&self, user_id: Uuid) -> Result<Notifiers, ApiError> {
         let key = notifier_key(user_id);
         let claims: Vec<String> = self
-            .with_conn(|mut conn| {
+            .with_redis(|mut conn| {
                 let key = key.clone();
                 async move { redis::cmd("HVALS").arg(&key).query_async(&mut conn).await }
             })
@@ -451,7 +434,7 @@ impl Gateway {
         }
         let now = chrono::Utc::now().timestamp_millis();
         let counts: Vec<i64> = self
-            .with_conn(|mut conn| {
+            .with_redis(|mut conn| {
                 let mut pipe = redis::pipe();
                 for user in users {
                     pipe.cmd("ZCOUNT")
@@ -499,7 +482,7 @@ impl Gateway {
         }
         let now = chrono::Utc::now().timestamp_millis();
         let scores: Vec<Option<f64>> = self
-            .with_conn(|mut conn| {
+            .with_redis(|mut conn| {
                 let mut pipe = redis::pipe();
                 for (user, member) in &candidates {
                     pipe.cmd("ZSCORE").arg(focus_key(*user)).arg(member);
@@ -530,7 +513,7 @@ impl Gateway {
             return Ok(HashSet::new());
         }
         let claims: Vec<Vec<String>> = self
-            .with_conn(|mut conn| {
+            .with_redis(|mut conn| {
                 let mut pipe = redis::pipe();
                 for user in users {
                     pipe.cmd("HVALS").arg(notifier_key(*user));
@@ -564,7 +547,7 @@ impl Gateway {
         if matches!(status, PresenceStatus::Offline) {
             return self.drop_conn_presence(id, user_id, &local).await;
         }
-        let agg = self.write_presence(user_id, id, status).await?;
+        let agg = self.write_presence(user_id, id, status.as_str()).await?;
         if agg.prev != agg.now {
             let servers = self.presence_targets(user_id, &local).await?;
             self.broadcast_presence(user_id, agg.now, &servers).await?;
@@ -593,7 +576,7 @@ impl Gateway {
             mode
         };
         let (old, agg): (String, String) = self
-            .with_conn(|mut conn| async move {
+            .with_redis(|mut conn| async move {
                 redis::Script::new(SET_MODE_LUA)
                     .key(mode_key(user_id))
                     .key(user_key(user_id))
@@ -622,7 +605,7 @@ impl Gateway {
         old: PresenceMode,
     ) -> Result<(), ApiError> {
         let (_, agg): (String, String) = self
-            .with_conn(|mut conn| async move {
+            .with_redis(|mut conn| async move {
                 redis::Script::new(SET_MODE_LUA)
                     .key(mode_key(user_id))
                     .key(user_key(user_id))
@@ -647,7 +630,7 @@ impl Gateway {
     /// as the marker goes with the copy when Redis restarts.
     pub async fn claim_mode_check(&self, user_id: Uuid) -> Result<ModeCheck, ApiError> {
         let state: String = self
-            .with_conn(|mut conn| async move {
+            .with_redis(|mut conn| async move {
                 redis::Script::new(CLAIM_MODE_CHECK_LUA)
                     .key(mode_check_key(user_id))
                     .arg(MODE_CHECK_PENDING_MS)
@@ -665,7 +648,7 @@ impl Gateway {
 
     /// The copy matches the record: later sockets skip the check.
     pub async fn finish_mode_check(&self, user_id: Uuid) -> Result<(), ApiError> {
-        self.with_conn(|mut conn| async move {
+        self.with_redis(|mut conn| async move {
             redis::cmd("SET")
                 .arg(mode_check_key(user_id))
                 .arg("done")
@@ -680,7 +663,7 @@ impl Gateway {
     }
 
     pub async fn drop_mode_check(&self, user_id: Uuid) -> Result<(), ApiError> {
-        self.with_conn(|mut conn| async move {
+        self.with_redis(|mut conn| async move {
             redis::cmd("DEL")
                 .arg(mode_check_key(user_id))
                 .query_async::<i64>(&mut conn)
@@ -694,7 +677,7 @@ impl Gateway {
     /// The manual mode the presence scripts see now; automatic without Redis.
     pub async fn presence_mode(&self, user_id: Uuid) -> Result<PresenceMode, ApiError> {
         let raw: Option<String> = self
-            .with_conn(|mut conn| async move {
+            .with_redis(|mut conn| async move {
                 redis::cmd("GET")
                     .arg(mode_key(user_id))
                     .query_async(&mut conn)
@@ -715,7 +698,7 @@ impl Gateway {
         let nk = conn_index_key(user_id);
         let px = ttl_ms(self.presence_ttl());
         let st: String = self
-            .with_conn(|mut conn| {
+            .with_redis(|mut conn| {
                 let ck = ck.clone();
                 let uk = uk.clone();
                 let nk = nk.clone();
@@ -739,12 +722,6 @@ impl Gateway {
         Ok(())
     }
 
-    /// [`Self::announce_servers`] for one server: a subscribe (a DM's
-    /// presence set is keyed by the DM and only filled here).
-    pub async fn announce_server(&self, id: ConnId, server_id: Uuid) -> Result<(), ApiError> {
-        self.announce_servers(id, &[server_id]).await
-    }
-
     /// Mark this connection online and add the user to each server's
     /// presence set, in one round trip whatever their number (GEL-164: a
     /// socket is announced on every server of its account when it starts).
@@ -766,7 +743,7 @@ impl Gateway {
         };
         // Also for no server: the account's status exists from connect on.
         let agg = self
-            .write_presence(user_id, id, PresenceStatus::Online)
+            .write_presence(user_id, id, PresenceStatus::Online.as_str())
             .await?;
         let added: Vec<i64> = if server_ids.is_empty() {
             Vec::new()
@@ -775,7 +752,7 @@ impl Gateway {
             let uid = user_id.to_string();
             let usk = user_servers_key(user_id);
             let sids: Vec<String> = server_ids.iter().map(Uuid::to_string).collect();
-            self.with_conn(|mut conn| {
+            self.with_redis(|mut conn| {
                 let mut pipe = redis::pipe();
                 for server_id in server_ids {
                     let sk = server_set_key(*server_id);
@@ -813,7 +790,7 @@ impl Gateway {
     pub async fn announce_member(&self, user_id: Uuid, server_id: Uuid) -> Result<(), ApiError> {
         let px = ttl_ms(self.presence_ttl());
         let (status, mode, added): (String, String, i64) = self
-            .with_conn(|mut conn| async move {
+            .with_redis(|mut conn| async move {
                 redis::Script::new(ANNOUNCE_MEMBER_LUA)
                     .key(user_key(user_id))
                     .key(server_set_key(server_id))
@@ -847,7 +824,7 @@ impl Gateway {
             return Ok(Default::default());
         }
         let mut statuses: Vec<Option<String>> = self
-            .with_conn(|mut conn| {
+            .with_redis(|mut conn| {
                 let mut cmd = redis::cmd("MGET");
                 for user_id in users {
                     cmd.arg(user_key(*user_id));
@@ -869,7 +846,7 @@ impl Gateway {
                     .get(index)
                     .and_then(Option::as_deref)
                     .map_or(PresenceMode::Auto, PresenceMode::from_redis);
-                let shown = raw.as_deref().and_then(PresenceStatus::parse)?.shown(mode);
+                let shown = raw.as_deref().map(parse_st)?.shown(mode);
                 (shown != PresenceStatus::Offline).then_some((*user, shown))
             })
             .collect())
@@ -902,7 +879,8 @@ impl Gateway {
     }
 
     /// Who is really connected on a server, whatever they show (`@here`:
-    /// an invisible member is there all the same, and says so).
+    /// an invisible member is there all the same, and says so). Not whoever
+    /// only waits to go offline (GEL-1082).
     pub async fn present_members(&self, server_id: Uuid) -> Result<Vec<Present>, ApiError> {
         Ok(self
             .snapshot(server_id, false)
@@ -922,7 +900,7 @@ impl Gateway {
         shown: bool,
     ) -> Result<Vec<(PresenceEntry, PresenceMode)>, ApiError> {
         let users: Vec<String> = self
-            .with_conn(|mut conn| {
+            .with_redis(|mut conn| {
                 let key = server_set_key(server_id);
                 async move { redis::cmd("SMEMBERS").arg(key).query_async(&mut conn).await }
             })
@@ -942,7 +920,7 @@ impl Gateway {
         let mut values: Vec<Option<String>> = if ids.is_empty() {
             Vec::new()
         } else {
-            self.with_conn(|mut conn| {
+            self.with_redis(|mut conn| {
                 let mut cmd = redis::cmd("MGET");
                 for user_id in &ids {
                     cmd.arg(user_key(*user_id));
@@ -963,7 +941,9 @@ impl Gateway {
                 .get(index)
                 .and_then(Option::as_deref)
                 .map_or(PresenceMode::Auto, PresenceMode::from_redis);
-            match raw.as_deref().and_then(PresenceStatus::parse) {
+            match raw.as_deref().map(parse_st) {
+                // Everyone it had is gone and only waits to go offline.
+                Some(_) if !shown && raw.as_deref().is_some_and(only_waits) => {}
                 Some(st) if !shown => snap.push((PresenceEntry { u: user_id, st }, mode)),
                 Some(st) => match st.shown(mode) {
                     // Invisible, and still connected: not stale.
@@ -975,7 +955,7 @@ impl Gateway {
         }
         if !malformed.is_empty() {
             let _ = self
-                .with_conn(|mut conn| {
+                .with_redis(|mut conn| {
                     let key = server_set_key(server_id);
                     let malformed = malformed.clone();
                     async move {
@@ -987,14 +967,17 @@ impl Gateway {
                         cmd.query_async::<i64>(&mut conn).await
                     }
                 })
-                .await;
+                .await
+                .inspect_err(|err| {
+                    tracing::debug!(error = err.code(), "malformed presence members not removed");
+                });
         }
         // The status may have been written since it was read above (an
         // announce for a member already in the set), so the removal re-checks
         // it atomically instead of trusting this read.
         if !stale.is_empty() {
             let pruned = self
-                .with_conn(|mut conn| {
+                .with_redis(|mut conn| {
                     let stale: Vec<Uuid> = stale.iter().map(|(user_id, _)| *user_id).collect();
                     async move {
                         let prune = redis::Script::new(PRUNE_STALE_LUA);
@@ -1009,11 +992,15 @@ impl Gateway {
                         call.invoke_async::<Vec<String>>(&mut conn).await
                     }
                 })
-                .await;
+                .await
+                .unwrap_or_else(|err| {
+                    tracing::debug!(error = err.code(), "stale presence members not removed");
+                    Vec::new()
+                });
             // A status that ran out never said offline: whoever saw the
             // member online hears it now, from the first snapshot to notice.
             // An invisible one (#590) was never seen, so it stays quiet.
-            for user_id in pruned.unwrap_or_default() {
+            for user_id in pruned {
                 if let Ok(user_id) = user_id.parse::<Uuid>()
                     && !stale
                         .iter()
@@ -1030,23 +1017,54 @@ impl Gateway {
         Ok(snap)
     }
 
-    /// Drop this socket: stop its typing immediately, then recompute presence.
+    /// Lets the socket `id` go: its voice seats, cursors and typing end now.
+    /// Its presence goes too, or once `wait` is over: someone back by then
+    /// was never away for the others (GEL-1080). It goes connection by
+    /// connection, so another device or a new socket, on any API process,
+    /// keeps the account connected.
     /// Offline / idle fan-out uses `gb:p:u:{user}:s`, not only this socket.
-    pub async fn clear_conn(
+    pub(super) async fn leave(&self, id: ConnId, wait: Option<(LeaveWait, Duration)>) {
+        let Some((user_id, servers, typing)) = self.detach(id).await else {
+            return;
+        };
+        for (server_id, channel_id) in &typing {
+            if let Err(err) = self.stop_typing(*server_id, *channel_id, user_id).await {
+                tracing::debug!(error = err.code(), "typing stop on detach failed");
+            }
+        }
+        let Some((place, wait)) = wait else {
+            return self.forget_conn(id, user_id, &servers).await;
+        };
+        if let Err(err) = self.wait_offline(id, user_id, &servers).await {
+            tracing::debug!(error = err.code(), "presence not kept for the wait");
+        }
+        let gateway = self.clone();
+        tokio::spawn(async move {
+            place.over(wait).await;
+            gateway.forget_conn(id, user_id, &servers).await;
+            drop(place);
+        });
+    }
+
+    /// The socket `id` is gone and waits to go offline. It keeps its keys
+    /// through the wait like a heartbeat: the last one may be long ago, and
+    /// without them nobody would know whom to tell.
+    async fn wait_offline(
         &self,
         id: ConnId,
         user_id: Uuid,
         servers: &HashSet<Uuid>,
-        typing: &HashSet<(Uuid, Uuid)>,
-    ) {
-        for (server_id, channel_id) in typing {
-            if let Err(err) = self
-                .publish_typing_stop(*server_id, *channel_id, user_id)
-                .await
-            {
-                tracing::debug!(error = err.code(), "typing stop on detach failed");
-            }
+    ) -> Result<(), ApiError> {
+        let agg = self.write_presence(user_id, id, "w").await?;
+        let targets = self.presence_targets(user_id, servers).await?;
+        // A connection that died without a word ran out meanwhile.
+        if agg.connected && agg.prev != agg.now {
+            self.broadcast_presence(user_id, agg.now, &targets).await?;
         }
+        self.expire_server_sets(user_id, &targets).await
+    }
+
+    async fn forget_conn(&self, id: ConnId, user_id: Uuid, servers: &HashSet<Uuid>) {
         if let Err(err) = self.drop_conn_presence(id, user_id, servers).await {
             tracing::debug!(error = err.code(), "presence cleanup failed");
         }
@@ -1118,16 +1136,6 @@ impl Gateway {
         Ok(())
     }
 
-    pub async fn stop_typing(
-        &self,
-        server_id: Uuid,
-        channel_id: Uuid,
-        user_id: Uuid,
-    ) -> Result<(), ApiError> {
-        self.publish_typing_stop(server_id, channel_id, user_id)
-            .await
-    }
-
     /// Kick/ban/leave or server delete: drop these users from one server's
     /// presence set and tell remaining members they went offline there.
     /// Other servers stay. One pipeline for all users; a retry repeats only
@@ -1149,7 +1157,7 @@ impl Gateway {
                     .map_err(|err| ApiError::Internal(format!("serialize live frame: {err}")))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        self.with_conn(|mut conn| {
+        self.with_redis(|mut conn| {
             let mut pipe = redis::pipe();
             pipe.cmd("SREM")
                 .arg(server_set_key(server_id))
@@ -1170,7 +1178,7 @@ impl Gateway {
         .map_err(super::hub::redis_err)
     }
 
-    async fn publish_typing_stop(
+    pub async fn stop_typing(
         &self,
         server_id: Uuid,
         channel_id: Uuid,
@@ -1189,7 +1197,7 @@ impl Gateway {
         user_id: Uuid,
         local: &HashSet<Uuid>,
     ) -> Result<PresenceStatus, ApiError> {
-        let agg = self.delete_presence(user_id, id).await?;
+        let agg = self.write_presence(user_id, id, "").await?;
         let servers = self.presence_targets(user_id, local).await?;
         if !agg.connected {
             self.forget_user_servers(user_id, &servers).await?;
@@ -1219,7 +1227,7 @@ impl Gateway {
 
     async fn load_user_servers(&self, user_id: Uuid) -> Result<HashSet<Uuid>, ApiError> {
         let raw: Vec<String> = self
-            .with_conn(|mut conn| {
+            .with_redis(|mut conn| {
                 let key = user_servers_key(user_id);
                 async move { redis::cmd("SMEMBERS").arg(key).query_async(&mut conn).await }
             })
@@ -1231,18 +1239,19 @@ impl Gateway {
             .collect())
     }
 
+    /// Runs [`SET_PRESENCE_LUA`] with `status`.
     async fn write_presence(
         &self,
         user_id: Uuid,
         id: ConnId,
-        status: PresenceStatus,
+        status: &'static str,
     ) -> Result<Aggregate, ApiError> {
         let ck = conn_key(user_id, id);
         let uk = user_key(user_id);
         let nk = conn_index_key(user_id);
         let px = ttl_ms(self.presence_ttl());
         let result: (String, String, String) = self
-            .with_conn(|mut conn| {
+            .with_redis(|mut conn| {
                 let ck = ck.clone();
                 let uk = uk.clone();
                 let nk = nk.clone();
@@ -1253,35 +1262,7 @@ impl Gateway {
                         .key(uk)
                         .key(nk)
                         .key(mode_key(user_id))
-                        .arg(status.as_str())
-                        .arg(px)
-                        .arg(member)
-                        .invoke_async(&mut conn)
-                        .await
-                }
-            })
-            .await
-            .map_err(super::hub::redis_err)?;
-        Ok(Aggregate::from_script(result))
-    }
-
-    async fn delete_presence(&self, user_id: Uuid, id: ConnId) -> Result<Aggregate, ApiError> {
-        let ck = conn_key(user_id, id);
-        let uk = user_key(user_id);
-        let nk = conn_index_key(user_id);
-        let px = ttl_ms(self.presence_ttl());
-        let result: (String, String, String) = self
-            .with_conn(|mut conn| {
-                let ck = ck.clone();
-                let uk = uk.clone();
-                let nk = nk.clone();
-                let member = ck.clone();
-                async move {
-                    redis::Script::new(DROP_PRESENCE_LUA)
-                        .key(ck)
-                        .key(uk)
-                        .key(nk)
-                        .key(mode_key(user_id))
+                        .arg(status)
                         .arg(px)
                         .arg(member)
                         .invoke_async(&mut conn)
@@ -1322,7 +1303,7 @@ impl Gateway {
                     .map_err(|err| ApiError::Internal(format!("serialize live frame: {err}")))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        self.with_conn(|mut conn| {
+        self.with_redis(|mut conn| {
             let mut pipe = redis::pipe();
             for (channel, raw) in &frames {
                 pipe.cmd("PUBLISH").arg(channel).arg(raw).ignore();
@@ -1350,21 +1331,10 @@ impl Gateway {
         let raw = frame
             .to_json()
             .map_err(|err| ApiError::Internal(format!("serialize live frame: {err}")))?;
-        let channel = topic.redis_channel();
-        self.with_conn(|mut conn| {
-            let channel = channel.clone();
-            let raw = raw.clone();
-            async move {
-                redis::cmd("PUBLISH")
-                    .arg(channel)
-                    .arg(raw)
-                    .query_async::<i64>(&mut conn)
-                    .await
-            }
-        })
-        .await
-        .map_err(super::hub::redis_err)?;
-        Ok(())
+        self.connections
+            .publish(&topic.redis_channel(), &raw)
+            .await
+            .map_err(super::hub::redis_err)
     }
 
     async fn expire_server_sets(
@@ -1373,7 +1343,7 @@ impl Gateway {
         servers: &HashSet<Uuid>,
     ) -> Result<(), ApiError> {
         let px = ttl_ms(self.presence_ttl());
-        self.with_conn(|mut conn| {
+        self.with_redis(|mut conn| {
             let mut pipe = redis::pipe();
             pipe.cmd("PEXPIRE")
                 .arg(user_servers_key(user_id))
@@ -1397,7 +1367,7 @@ impl Gateway {
         servers: &HashSet<Uuid>,
     ) -> Result<(), ApiError> {
         let uid = user_id.to_string();
-        self.with_conn(|mut conn| {
+        self.with_redis(|mut conn| {
             let mut pipe = redis::pipe();
             for server_id in servers {
                 pipe.cmd("SREM")
@@ -1413,14 +1383,19 @@ impl Gateway {
     }
 }
 
+/// What a stored status shows, whether or not it [`only_waits`].
 fn parse_st(raw: &str) -> PresenceStatus {
-    PresenceStatus::parse(raw).unwrap_or(PresenceStatus::Offline)
+    PresenceStatus::parse(&raw.to_ascii_lowercase()).unwrap_or(PresenceStatus::Offline)
+}
+
+/// Whether nobody is behind a stored status any more ([`SET_PRESENCE_LUA`]).
+fn only_waits(raw: &str) -> bool {
+    raw.starts_with(|c: char| c.is_ascii_uppercase())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
     use tokio::sync::mpsc;
 
     /// The account's view takes the claims that still hold: the channels
@@ -1468,7 +1443,6 @@ mod tests {
             redis::Client::open(std::env::var("REDIS_URL").unwrap()).unwrap(),
             8,
             Duration::from_secs(10),
-            Duration::from_secs(2),
         );
         g.wait_ready(Duration::from_secs(2)).await.unwrap();
         let (server, gone) = (Uuid::new_v4(), Uuid::new_v4());
@@ -1505,5 +1479,184 @@ mod tests {
             ServerFrame::presence(server, gone, PresenceStatus::Offline)
         );
         g.detach(watcher).await;
+    }
+
+    /// A socket that was silent for long leaves with its keys almost run out:
+    /// the servers it never opened still hear that it went, after the wait.
+    #[tokio::test]
+    async fn the_wait_outlives_keys_about_to_run_out() {
+        let redis = redis::Client::open(std::env::var("REDIS_URL").unwrap()).unwrap();
+        let g = Gateway::new(redis.clone(), 8, Duration::from_secs(10));
+        g.wait_ready(Duration::from_secs(2)).await.unwrap();
+        let (server, user) = (Uuid::new_v4(), Uuid::new_v4());
+        let (tx, mut rx) = mpsc::channel(128);
+        let (watcher, _) = g.attach_session(Uuid::new_v4(), "watcher".into(), tx).await;
+        g.watch_server(watcher, server).await;
+        let (tx, _rx) = mpsc::channel(128);
+        let (conn, _) = g.attach_session(user, "leaving".into(), tx).await;
+        g.announce_servers(conn, &[server]).await.unwrap();
+        let mut raw = redis.get_multiplexed_async_connection().await.unwrap();
+        let mut pipe = redis::pipe();
+        for key in [conn_key(user, conn), user_key(user), user_servers_key(user)] {
+            pipe.cmd("PEXPIRE").arg(key).arg(200).ignore();
+        }
+        pipe.query_async::<()>(&mut raw).await.unwrap();
+
+        let place = g.wait_to_leave(conn, user, "leaving".into()).unwrap();
+        g.leave(conn, Some((place, Duration::from_millis(400))))
+            .await;
+        let offline = ServerFrame::presence(server, user, PresenceStatus::Offline);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while rx.recv().await.expect("watcher's frames") != offline {}
+        })
+        .await
+        .expect("offline frame");
+        g.detach(watcher).await;
+    }
+
+    /// A process that dies during a wait never says "offline": the keys run
+    /// out as for any socket it had, and the next look tells the others.
+    #[tokio::test]
+    async fn a_wait_cut_short_by_a_crash_still_ends() {
+        let redis = redis::Client::open(std::env::var("REDIS_URL").unwrap()).unwrap();
+        let ttl = Duration::from_millis(300);
+        let crashed = Gateway::new(redis.clone(), 8, ttl);
+        let other = Gateway::new(redis, 8, Duration::from_secs(10));
+        other.wait_ready(Duration::from_secs(2)).await.unwrap();
+        let (server, user) = (Uuid::new_v4(), Uuid::new_v4());
+        let (tx, mut rx) = mpsc::channel(128);
+        let (watcher, _) = other
+            .attach_session(Uuid::new_v4(), "watcher".into(), tx)
+            .await;
+        other.watch_server(watcher, server).await;
+        other.announce_servers(watcher, &[server]).await.unwrap();
+        let (tx, _rx) = mpsc::channel(128);
+        let (conn, _) = crashed.attach_session(user, "leaving".into(), tx).await;
+        crashed.announce_servers(conn, &[server]).await.unwrap();
+        let place = crashed.wait_to_leave(conn, user, "leaving".into()).unwrap();
+        // Longer than the test: this end never comes.
+        crashed
+            .leave(conn, Some((place, Duration::from_secs(600))))
+            .await;
+        other.announce_servers(watcher, &[server]).await.unwrap();
+        let offline = ServerFrame::presence(server, user, PresenceStatus::Offline);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let shown = other.presence_snapshot(server).await.unwrap();
+                if !shown.iter().any(|entry| entry.u == user) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            while rx.recv().await.expect("watcher's frames") != offline {}
+        })
+        .await
+        .expect("offline after the keys ran out");
+        other.detach(watcher).await;
+    }
+
+    /// A proxy restarts: everyone's socket closes at once. Who is back within
+    /// the wait was never away; who is not goes once, and comes once.
+    #[tokio::test]
+    async fn everyone_reconnecting_at_once_tells_nobody() {
+        const PEOPLE: usize = 200;
+        let redis = redis::Client::open(std::env::var("REDIS_URL").unwrap()).unwrap();
+        let g = Gateway::new(redis, 8, Duration::from_secs(60));
+        g.wait_ready(Duration::from_secs(2)).await.unwrap();
+        let server = Uuid::new_v4();
+        let (tx, mut rx) = mpsc::channel(4 * PEOPLE);
+        let watching = Uuid::new_v4();
+        let (watcher, _) = g.attach_session(watching, "watcher".into(), tx).await;
+        g.watch_server(watcher, server).await;
+        let people: Vec<Uuid> = (0..PEOPLE).map(|_| Uuid::new_v4()).collect();
+        let connect = |user: Uuid| {
+            let g = g.clone();
+            async move {
+                let (tx, _) = mpsc::channel(1);
+                let (conn, _) = g.attach_session(user, user.to_string(), tx).await;
+                g.announce_servers(conn, &[server]).await.unwrap();
+                conn
+            }
+        };
+        let drop_all = |conns: Vec<ConnId>, wait: Duration| {
+            let (g, people) = (g.clone(), people.clone());
+            async move {
+                let leaves = conns.into_iter().zip(people).map(|(conn, user)| {
+                    let place = g.wait_to_leave(conn, user, user.to_string()).unwrap();
+                    let g = g.clone();
+                    async move { g.leave(conn, Some((place, wait))).await }
+                });
+                futures_util::future::join_all(leaves).await;
+            }
+        };
+        // The presence frames until a last one about the watcher.
+        let mut told = async || {
+            g.broadcast_presence(watching, PresenceStatus::Idle, &HashSet::from([server]))
+                .await
+                .unwrap();
+            let last = ServerFrame::presence(server, watching, PresenceStatus::Idle);
+            let mut frames = Vec::new();
+            loop {
+                let frame = tokio::time::timeout(Duration::from_secs(5), rx.recv());
+                match frame.await.expect("a frame").expect("open") {
+                    frame if frame == last => return frames,
+                    frame @ ServerFrame::Presence { .. } => frames.push(frame),
+                    // Such as the voice rosters every few seconds.
+                    _ => {}
+                }
+            }
+        };
+        let conns = futures_util::future::join_all(people.iter().map(|u| connect(*u))).await;
+        assert_eq!(told().await.len(), PEOPLE);
+
+        drop_all(conns, Duration::from_secs(600)).await;
+        assert!(g.present_members(server).await.unwrap().is_empty());
+        assert_eq!(g.presence_snapshot(server).await.unwrap().len(), PEOPLE);
+        let conns = futures_util::future::join_all(people.iter().map(|u| connect(*u))).await;
+        assert_eq!(told().await, Vec::new());
+        assert_eq!(g.present_members(server).await.unwrap().len(), PEOPLE);
+
+        // Too late: the waits are over first. Those of the first round still
+        // run and must not take anyone with them.
+        drop_all(conns, Duration::ZERO).await;
+        for user in &people {
+            g.connections
+                .end_waits(&super::super::hub::Recheck::User(*user));
+        }
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while !g.connections.inner.leaving().is_empty() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("every wait over");
+        let gone = told().await;
+        let offline = |user: &Uuid| ServerFrame::presence(server, *user, PresenceStatus::Offline);
+        for frame in &gone {
+            assert!(
+                people.iter().any(|user| *frame == offline(user)),
+                "{frame:?}"
+            );
+        }
+        assert_eq!(gone.len(), PEOPLE, "once each");
+    }
+
+    /// Beyond the limit a socket gets no place, and one that is over gives
+    /// its place back.
+    #[tokio::test]
+    async fn only_so_many_sockets_wait() {
+        let redis = redis::Client::open(std::env::var("REDIS_URL").unwrap()).unwrap();
+        let g = Gateway::new(redis, 8, Duration::from_secs(10));
+        let (tx, _rx) = mpsc::channel(1);
+        let user = Uuid::new_v4();
+        let mut places = Vec::new();
+        for _ in 0..crate::gateway::hub::MAX_LEAVING {
+            let conn = g.attach(user, tx.clone()).await;
+            places.push(g.wait_to_leave(conn, user, "a".into()).expect("a place"));
+        }
+        let conn = g.attach(user, tx).await;
+        assert!(g.wait_to_leave(conn, user, "a".into()).is_none());
+        places.pop();
+        assert!(g.wait_to_leave(conn, user, "a".into()).is_some());
     }
 }

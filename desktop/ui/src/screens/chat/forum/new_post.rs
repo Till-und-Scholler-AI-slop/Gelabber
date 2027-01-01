@@ -1,15 +1,15 @@
-//! "Neuer Beitrag" (web forums/NewPostDialog.tsx): title, text, files and
-//! tags of a new post. It stays until the post is there, which then opens.
+//! "Neuer Beitrag": the title and the text, written where they will stand,
+//! with files and tags. It stays until the post is there, which then opens.
 
 use std::collections::{HashMap, HashSet};
 
-use egui::{Id, Ui, Vec2, vec2};
+use egui::{Id, Rect, Ui, Vec2, pos2, vec2};
 use gelabber_client::store::rejected_uploads;
 use gelabber_client::{
     ApiError, AttachmentLimits, Channel, ChannelKind, NewPost, OpState, OutgoingFile,
     POST_TITLE_MAX, Permission, Publication, ServerDetail, State, new_post_op,
 };
-use gelabber_i18n::{chat, common, forums as texts};
+use gelabber_i18n::{chat, common, forums as texts, server_settings};
 use uuid::Uuid;
 
 use super::{chips, edit};
@@ -30,14 +30,21 @@ use crate::screens::chat::topic::{self, Topic};
 use crate::screens::chat::{alt_text, attachment_limits, emoji_usage, files};
 use crate::screens::settings::prefs;
 use crate::screens::shell::welcome;
-use crate::text;
-use crate::theme::Theme;
+use crate::text::{self, Block};
+use crate::theme::{Theme, control, space};
+use crate::widgets::field::FieldOutput;
 use crate::widgets::modal::ModalWidth;
-use crate::widgets::{Button, Modal, TextField, announce};
+use crate::widgets::{Button, IconButton, Modal, TextField, announce, filled};
 
 const FIELDS: [&str; 3] = ["title", "content", "tag_ids"];
 const TEXT_HEIGHT: f32 = 116.0;
-const GUIDELINE_MAX: f32 = 160.0;
+/// In a window too low for the whole dialog: the files stay in sight.
+const TEXT_HEIGHT_LOW: f32 = 28.0;
+const LOW: f32 = 480.0;
+/// A few lines; more of it scrolls.
+const GUIDELINE_MAX: f32 = 92.0;
+/// The length shows from here on.
+const COUNT_FROM: usize = 1800;
 
 /// The post as it is written.
 pub struct Draft {
@@ -259,6 +266,15 @@ impl Draft {
         answer == Some(Answer::Send)
     }
 
+    /// Whether nothing is missing that a post in `forum` needs.
+    fn complete(&self, forum: &Channel, text: &Shown) -> bool {
+        let gallery = is_gallery(forum);
+        let content = !self.files.attached.is_empty() || !gallery && !text.wire.is_empty();
+        content
+            && (gallery || filled(&[&self.title]))
+            && (!needs_tag(forum) || !self.tags.is_empty())
+    }
+
     /// Checks what is written and sends it; `confirmed` once the author
     /// said that it may notify so many people.
     fn submit(&mut self, app: &AppCtx, forum: &Channel, text: &Shown, confirmed: bool) {
@@ -403,23 +419,17 @@ pub fn dialog(ui: &mut Ui, app: &mut AppCtx, draft: &mut Draft) -> bool {
         .show(
             &ctx,
             |ui| {
-                ui.spacing_mut().item_spacing.y = 16.0;
+                ui.spacing_mut().item_spacing.y = space::S3;
                 guideline(ui, app, &detail, &forum, &named, &mut draft.revealed);
-                let field = TextField::new("new-post-title", &mut draft.title)
-                    .label(if gallery {
-                        texts::new_title_optional()
-                    } else {
-                        texts::new_title_label()
+                let (field, text) = ui
+                    .vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        let field = titled(ui, draft, gallery);
+                        (field, written(ui, app, draft, &named, me, gallery))
                     })
-                    .autofocus(true)
-                    .char_limit(POST_TITLE_MAX)
-                    .error(draft.errors.field("title"))
-                    .show(ui);
-                if field.response.changed() {
-                    draft.errors.clear_field("title");
-                }
-                let text = written(ui, app, draft, &named, me, (gallery, attaches));
-                tools(ui, &ctx, draft, attaches);
+                    .inner;
+                let needs_file = gallery && draft.files.attached.is_empty();
+                tools(ui, &ctx, draft, attaches, needs_file, text.length);
                 draft.files.show(ui);
                 if !forum.tags.is_empty() {
                     tags(ui, draft, &forum);
@@ -427,27 +437,25 @@ pub fn dialog(ui: &mut Ui, app: &mut AppCtx, draft: &mut Draft) -> bool {
                 form_error(ui, &draft.errors);
                 let confirmed = draft.ask(ui, text.id);
                 let mut submit = field.submitted || confirmed;
-                ui.allocate_ui_with_layout(
-                    vec2(ui.available_width(), 36.0),
-                    egui::Layout::right_to_left(egui::Align::Center),
-                    |ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        let pending = if draft.sending.is_some() {
-                            Some(texts::new_submitting())
-                        } else {
-                            // The post would go out without them.
-                            (!draft.files.loading.is_empty()).then_some(common::loading())
-                        };
-                        let button = Button::new(texts::new_submit()).primary().pending(pending);
-                        let pressed = ui.add(button).clicked();
-                        if field.submitted && !pressed {
-                            // Enter asks: "Senden" shows that Enter answers.
-                            crate::widgets::set_keyboard_focus(ui.ctx(), true);
-                        }
-                        submit |= pressed;
-                        done = ui.add(Button::new(common::cancel()).ghost()).clicked();
-                    },
-                );
+                crate::widgets::modal::footer(ui, |ui| {
+                    let pending = if draft.sending.is_some() {
+                        Some(texts::new_submitting())
+                    } else {
+                        // The post would go out without them.
+                        (!draft.files.loading.is_empty()).then_some(common::loading())
+                    };
+                    let button = Button::new(texts::new_submit())
+                        .primary()
+                        .needs(draft.complete(&forum, &text))
+                        .pending(pending);
+                    let pressed = ui.add(button).clicked();
+                    if field.submitted && !pressed {
+                        // Enter asks: "Senden" shows that Enter answers.
+                        crate::widgets::set_keyboard_focus(ui.ctx(), true);
+                    }
+                    submit |= pressed;
+                    done = ui.add(Button::new(common::cancel()).ghost()).clicked();
+                });
                 let ready = draft.sending.is_none() && draft.files.loading.is_empty();
                 if submit && ready && draft.errors.cooldown() == 0 {
                     draft.submit(app, &forum, &text, confirmed);
@@ -505,9 +513,28 @@ fn guideline(
         revealed,
         copied: None,
     };
-    if let Some(action) = topic::framed(ui, &topic, GUIDELINE_MAX) {
+    if let Some(action) = topic::plain(ui, &topic, GUIDELINE_MAX) {
         welcome::act(ui, app, action, revealed);
     }
+}
+
+fn titled(ui: &mut Ui, draft: &mut Draft, gallery: bool) -> FieldOutput {
+    let placeholder = if gallery {
+        texts::new_title_optional()
+    } else {
+        texts::new_title_label()
+    };
+    let field = TextField::new("new-post-title", &mut draft.title)
+        .bare(text::TITLE_SM)
+        .placeholder(placeholder)
+        .autofocus(true)
+        .char_limit(POST_TITLE_MAX)
+        .error(draft.errors.field("title"))
+        .show(ui);
+    if field.response.changed() {
+        draft.errors.clear_field("title");
+    }
+    field
 }
 
 fn written(
@@ -516,21 +543,25 @@ fn written(
     draft: &mut Draft,
     named: &Named,
     me: Uuid,
-    (gallery, attaches): (bool, bool),
+    gallery: bool,
 ) -> Shown {
-    let (label, hint) = match (gallery, attaches) {
-        (true, _) => (texts::new_text_optional(), texts::new_file_hint()),
-        (false, true) => (texts::new_text_label(), texts::new_text_hint()),
-        (false, false) => (texts::new_text_label(), ""),
-    };
     let look = Look {
         id: Id::unique("new-post-text"),
         field: "content",
-        label,
-        hint,
+        label: if gallery {
+            texts::new_text_optional()
+        } else {
+            texts::new_text_label()
+        },
+        hint: "",
+        bare: true,
         max: CONTENT_MAX,
-        gap: 10.0,
-        min_height: TEXT_HEIGHT,
+        gap: 0.0,
+        min_height: if ui.ctx().content_rect().height() < LOW {
+            TEXT_HEIGHT_LOW
+        } else {
+            TEXT_HEIGHT
+        },
         list_below: true,
     };
     let shown = ui
@@ -548,34 +579,69 @@ fn written(
     shown
 }
 
-/// "Emoji einfügen" and "Datei anhängen".
-fn tools(ui: &mut Ui, ctx: &egui::Context, draft: &mut Draft, attaches: bool) {
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = Vec2::splat(8.0);
-        let label = chat::composer_insert_emoji();
-        if ui
-            .add(Button::new(label).small().icon(Icon::Smile))
-            .clicked()
-        {
-            draft.picker = Some(PickerState::default());
-        }
+/// "Emoji einfügen" and "Datei anhängen", and at the end how long the text
+/// is, once it nears its limit.
+fn tools(
+    ui: &mut Ui,
+    ctx: &egui::Context,
+    draft: &mut Draft,
+    attaches: bool,
+    needs_file: bool,
+    length: usize,
+) {
+    let c = Theme::of(ui.ctx()).c;
+    let size = vec2(ui.available_width(), control::SM);
+    let (row, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    // The signs line up with the text.
+    let place = |n: usize| {
+        let left = row.left() - 8.0 + n as f32 * (control::SM + space::S1);
+        Rect::from_min_size(pos2(left, row.top()), Vec2::splat(control::SM))
+    };
+    let label = chat::composer_insert_emoji();
+    let button = IconButton::new(Icon::Smile, label).at(place(0));
+    if ui.add(button).clicked() {
+        draft.picker = Some(PickerState::default());
+    }
+    if attaches {
         let label = chat::composer_attach_file();
-        if attaches
-            && ui
-                .add(Button::new(label).small().icon(Icon::Paperclip))
-                .clicked()
-            && draft.files.chosen.is_none()
-        {
+        let button = IconButton::new(Icon::Paperclip, label).at(place(1));
+        if ui.add(button).clicked() && draft.files.chosen.is_none() {
             draft.files.chosen = Some(pick_many(ctx, label));
         }
-    });
+    }
+    if needs_file && draft.errors.field("content").is_none() {
+        let left = place(2).left() + space::S1;
+        let words = texts::new_file_hint();
+        let block = text::line(ui, words, text::META, c.muted, row.right() - left);
+        let at = Rect::from_min_size(
+            pos2(left, row.center().y - block.height() / 2.0),
+            block.size(),
+        );
+        block.paint(ui.painter(), at.min);
+        let id = Id::unique("new-post-file-hint");
+        announce(
+            &ui.interact(at, id, egui::Sense::hover()),
+            egui::Role::Label,
+            words,
+        );
+    }
+    if length >= COUNT_FROM {
+        let max = CONTENT_MAX as usize;
+        let count = server_settings::directory_description_count(length, max);
+        let color = if length > max { c.danger } else { c.muted };
+        let block = Block::single(ui, &count, text::META, color);
+        let at = pos2(
+            row.right() - block.width(),
+            row.center().y - block.height() / 2.0,
+        );
+        block.paint(ui.painter(), at);
+    }
 }
 
 fn tags(ui: &mut Ui, draft: &mut Draft, forum: &Channel) {
     let c = Theme::of(ui.ctx()).c;
     ui.vertical(|ui| {
-        ui.spacing_mut().item_spacing.y = 6.0;
-        text::label(ui, texts::tags_label(), text::UI, c.text);
+        ui.spacing_mut().item_spacing.y = space::S1_5;
         let chosen = chips::toggles(ui, texts::tags_label(), &forum.tags, &draft.tags);
         if let Some(tags) = chosen {
             draft.tags = tags;

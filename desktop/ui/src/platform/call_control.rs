@@ -207,16 +207,16 @@ pub fn run(ctx: &Context, call: &Call, action: CallAction, origin: Origin, down:
             Origin::Outside => call.set_camera(!state.camera),
         },
         CallAction::Camera => {}
-        // The own Live ends at once; else the Live menu opens, not under a
-        // dialog, and never starts sharing by itself.
+        // The own Live ends at once; else the system asks what to show, not
+        // over a dialog: nothing is shared by itself.
         CallAction::Live if state.live => call.stop_live(),
         CallAction::Live if origin == Origin::Window => {
             if !crate::screens::voice::page::dialog_over(ctx) {
-                call_bar::open_live_menu(ctx);
+                call_bar::ask_live(ctx);
             }
         }
         CallAction::Live => {
-            call_bar::open_live_menu(ctx);
+            call_bar::ask_live(ctx);
             return After::ShowWindow;
         }
         CallAction::Leave => call.leave(),
@@ -256,11 +256,6 @@ mod tests {
 
     fn mic(state: CallState) -> Control {
         InCall::of(&state, None).unwrap().mic
-    }
-
-    #[test]
-    fn outside_a_call_there_is_nothing_to_control() {
-        assert_eq!(InCall::of(&CallState::default(), Some("x".into())), None);
     }
 
     #[test]
@@ -342,7 +337,7 @@ mod tests {
 
     /// GEL-256: from outside the window the camera switches without the
     /// question about the picture, the Live key ends a running Live or
-    /// opens the menu (never sharing by itself), and the voice input
+    /// presses the bar's button (never sharing by itself), and the voice input
     /// switches, but not where the server allows push-to-talk only.
     #[test]
     fn camera_live_and_voice_input_do_what_their_buttons_do() {
@@ -359,7 +354,7 @@ mod tests {
         assert_eq!(run(CallAction::Camera, Origin::Outside), After::Done);
         assert_eq!(call.camera_presses(), [true]);
         assert_eq!(run(CallAction::Live, Origin::Outside), After::ShowWindow);
-        assert!(call_bar::live_menu_open(&ctx));
+        assert!(call_bar::live_asked(&ctx));
         assert_eq!((call.live_starts(), call.live_stops()), (0, 0));
         call.set_state(CallState {
             live: true,

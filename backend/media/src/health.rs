@@ -133,10 +133,10 @@ async fn probe_redis(state: &AppState) -> CheckResult {
             info!(check = "redis", latency_ms, "ready check passed");
             CheckResult::Ok { latency_ms }
         }
-        Ok(Err(detail)) => {
-            warn!(check = "redis", latency_ms, error = %detail, "ready check failed");
+        Ok(Err(err)) => {
+            warn!(check = "redis", latency_ms, error = %err, "ready check failed");
             CheckResult::Error {
-                error: class_of(&detail),
+                error: class_of(&err),
                 latency_ms,
             }
         }
@@ -153,27 +153,25 @@ async fn probe_redis(state: &AppState) -> CheckResult {
 /// Probes over a fresh connection on purpose, not the engine's cached one:
 /// ConnectionManager retries its initial connect, which would turn a refused
 /// connection into `timed_out` and hide `connection_refused`.
-async fn ping_redis(state: &AppState) -> Result<(), String> {
-    let mut conn = state
-        .redis
-        .get_multiplexed_async_connection()
-        .await
-        .map_err(|err| err.to_string())?;
-    let reply: String = redis::cmd("PING")
-        .query_async(&mut conn)
-        .await
-        .map_err(|err| err.to_string())?;
+async fn ping_redis(state: &AppState) -> redis::RedisResult<()> {
+    let mut conn = state.redis.get_multiplexed_async_connection().await?;
+    let reply: String = redis::cmd("PING").query_async(&mut conn).await?;
     if reply != "PONG" {
-        return Err(format!("unexpected PING reply: {reply}"));
+        return Err((
+            redis::ErrorKind::UnexpectedReturnType,
+            "unexpected PING reply",
+            reply,
+        )
+            .into());
     }
     Ok(())
 }
 
-fn class_of(detail: &str) -> &'static str {
-    let lower = detail.to_ascii_lowercase();
-    if lower.contains("connection refused") || lower.contains("os error 111") {
+fn class_of(err: &redis::RedisError) -> &'static str {
+    if err.is_connection_refusal() {
         "connection_refused"
-    } else if lower.contains("auth") || lower.contains("wrong pass") {
+    // `NOAUTH`: Redis wants a password and none is configured.
+    } else if err.kind() == redis::ErrorKind::AuthenticationFailed || err.code() == Some("NOAUTH") {
         "auth_failed"
     } else {
         "unavailable"

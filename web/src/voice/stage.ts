@@ -1,26 +1,12 @@
-// How a room's pictures are laid out. The channel's page gives every
-// picture a tile of its own, sized to fill the stage (Raster, fitGrid), or
-// one picture the stage over a row of the others and the people (Fokus,
-// focusRects). Without pictures the people may sit on seats around a table
-// (Raum, roomRects).
+// What the stage of a room is made of: which picture is in front, where the
+// seats of the room are, and how its pictures and people answer to keys and
+// fingers. Where everything goes is stageLayout.ts.
 
 import type { CSSProperties } from "react";
 
 import { pushToTalkTakes } from "./shortcuts.ts";
 
 export type StageKind = "live" | "camera";
-
-/** The stage's pictures in their order: a pinned one first, then the
- * Lives, then the cameras. */
-export function rasterOrder<T extends { id: string }>(
-  shares: readonly T[],
-  cameras: readonly T[],
-  pinned: string | null,
-): T[] {
-  const all = [...shares, ...cameras];
-  const first = all.find((tile) => tile.id === pinned);
-  return first ? [first, ...all.filter((tile) => tile !== first)] : all;
-}
 
 /** Tiles in rows and columns, each `width` × `height` pixels. */
 export type GridFit = {
@@ -90,36 +76,6 @@ export function placeStyle(
 type StagePlace = CSSProperties &
   Record<`--stage-${"x" | "y" | "w" | "h"}`, string>;
 
-/** The space between tiles on the stage. */
-export const STAGE_GAP = 12;
-
-/** Every picture as a tile of fitGrid's size, the grid centred on the
- * stage and a short last row centred under the others. In the order of
- * the pictures; empty while the stage has no size. */
-export function rasterRects(
-  count: number,
-  width: number,
-  height: number,
-  gap = STAGE_GAP,
-): Rect[] {
-  const fit = fitGrid(count, width, height, gap);
-  if (!fit) return [];
-  const span = (n: number, size: number) => n * size + (n - 1) * gap;
-  const top = Math.round((height - span(fit.rows, fit.height)) / 2);
-  return Array.from({ length: count }, (_, index) => {
-    const row = Math.floor(index / fit.columns);
-    const column = index - row * fit.columns;
-    const inRow = Math.min(fit.columns, count - row * fit.columns);
-    const left = Math.round((width - span(inRow, fit.width)) / 2);
-    return {
-      x: left + column * (fit.width + gap),
-      y: top + row * (fit.height + gap),
-      width: fit.width,
-      height: fit.height,
-    };
-  });
-}
-
 /** How far from the centre a voice plays at the stage's edge (GEL-194):
  * mild, so that it stays in both ears. */
 const PAN_MAX = 0.6;
@@ -135,44 +91,6 @@ export function panFor(
   const pan = Math.min(1, Math.max(-1, middle)) * PAN_MAX;
   // Whole hundredths; `+ 0` turns -0 into 0.
   return Math.round(pan * 100) / 100 + 0;
-}
-
-/** A call without pictures puts its people on the stage, each in a tile of
- * rasterRects' size: the avatar a third of the tile's height, between 36
- * and 96 pixels; below 180 pixels high a smaller name and no status line.
- * A phone gives way to the cards when a tile would come out smaller than
- * 72 pixels either way. */
-export const PERSON_TILE = {
-  avatarMin: 36,
-  avatarMax: 96,
-  avatarShare: 0.34,
-  smallBelow: 180,
-  phoneFloor: 72,
-} as const;
-
-/** How a person's tile on the people stage looks at this height. */
-export function personTile(height: number): { avatar: number; small: boolean } {
-  return {
-    avatar: Math.max(
-      PERSON_TILE.avatarMin,
-      Math.min(
-        PERSON_TILE.avatarMax,
-        Math.round(height * PERSON_TILE.avatarShare),
-      ),
-    ),
-    small: height < PERSON_TILE.smallBelow,
-  };
-}
-
-/** Whether a phone keeps the people stage for these tiles, or shows the
- * cards instead. True while nothing is measured yet. */
-export function peopleStageFits(rects: readonly Rect[]): boolean {
-  const first = rects[0];
-  return (
-    !first ||
-    (first.width >= PERSON_TILE.phoneFloor &&
-      first.height >= PERSON_TILE.phoneFloor)
-  );
 }
 
 /** Raum (GEL-205): twelve seats around the table, and behind them a second
@@ -202,7 +120,7 @@ export function roomSeats(
 
 /** A seat of the room is at most `max` pixels either way. Smaller than
  * `min` the names do not fit any more, and the seats become a list. */
-export const ROOM_SEAT = { min: 84, max: 148, gap: 8 } as const;
+export const ROOM_SEAT = { min: 60, max: 148, gap: 8 } as const;
 /** How much the ends of a row come forward around the table, of a seat. */
 const ROOM_BOW = 0.16;
 
@@ -262,125 +180,26 @@ export function seatAvatar(height: number): number {
   return Math.max(36, Math.min(64, Math.round(height * 0.42)));
 }
 
-/** The picture that fills the stage in Fokus: the pinned one, else the
- * first Live of someone else, else the own Live, else someone else's
- * camera, else the own. */
-export function focusOf<
-  T extends { id: string; kind: StageKind; userId: string },
->(
+/** The picture in front, larger than the others: the pinned one, else the
+ * first Live of someone else. Null while all are the same size. */
+export function frontOf<T extends { id: string; userId: string }>(
   shares: readonly T[],
   cameras: readonly T[],
-  pinned: string | null,
-  me: string | undefined,
+  { pinned, even, me }: { pinned: string | null; even: boolean; me?: string },
 ): T | null {
+  if (even) return null;
   return (
     [...shares, ...cameras].find((tile) => tile.id === pinned) ??
     shares.find((tile) => tile.userId !== me) ??
-    shares[0] ??
-    cameras.find((tile) => tile.userId !== me) ??
-    cameras[0] ??
     null
   );
 }
 
-/** Fokus's row under the picture: 96 pixels high, its tiles 16:9. */
-export const STRIP_HEIGHT = 96;
-export const STRIP_TILE = 171;
-export const STRIP_GAP = 10;
-
-/** Fokus: the largest 16:9 picture the stage holds above a row of
- * `stripCount` small tiles, both centred. The row's tiles narrow when
- * there are more than fit. Null while the stage has no size. */
-export function focusRects(
-  stripCount: number,
-  width: number,
-  height: number,
-  gap = STAGE_GAP,
-): { focus: Rect; strip: Rect[] } | null {
-  const strip = stripCount > 0 ? STRIP_HEIGHT + gap : 0;
-  const fit = fitGrid(1, width, height - strip, 0, {
-    min: 16 / 9,
-    max: 16 / 9,
-  });
-  if (!fit) return null;
-  const tile = Math.max(
-    0,
-    Math.min(
-      STRIP_TILE,
-      Math.floor((width - STRIP_GAP * (stripCount - 1)) / stripCount),
-    ),
-  );
-  const row = stripCount * tile + (stripCount - 1) * STRIP_GAP;
-  const left = Math.round((width - row) / 2);
-  return {
-    focus: {
-      x: Math.round((width - fit.width) / 2),
-      y: Math.round((height - strip - fit.height) / 2),
-      width: fit.width,
-      height: fit.height,
-    },
-    strip: Array.from({ length: stripCount }, (_, index) => ({
-      x: left + index * (tile + STRIP_GAP),
-      y: height - STRIP_HEIGHT,
-      width: tile,
-      height: STRIP_HEIGHT,
-    })),
-  };
-}
-
-/** Kino's small pictures: a camera or Live 160x90, a person 90x90, in a
- * row in the bottom right corner over the picture. */
-export const KINO_THUMB = {
-  picture: 160,
-  person: 90,
-  height: 90,
-  gap: 8,
-  right: 16,
-  bottom: 24,
-} as const;
-
-/** Kino: the largest 16:9 picture the stage holds, and the others as
- * small pictures over its bottom right corner, smaller when they would
- * not fit in a row. Null while the stage has no size. */
-export function kinoRects(
-  thumbs: readonly ("picture" | "person")[],
-  width: number,
-  height: number,
-): { focus: Rect; strip: Rect[] } | null {
-  const fit = fitGrid(1, width, height, 0, { min: 16 / 9, max: 16 / 9 });
-  if (!fit) return null;
-  const widths = thumbs.map((kind) => KINO_THUMB[kind]);
-  const row =
-    widths.reduce((sum, size) => sum + size, 0) +
-    KINO_THUMB.gap * (widths.length - 1);
-  const scale = row > 0 ? Math.min(1, (width - 2 * KINO_THUMB.right) / row) : 1;
-  let x = width - KINO_THUMB.right - row * scale;
-  const thumbHeight = Math.floor(KINO_THUMB.height * scale);
-  return {
-    focus: {
-      x: Math.round((width - fit.width) / 2),
-      y: Math.round((height - fit.height) / 2),
-      width: fit.width,
-      height: fit.height,
-    },
-    strip: widths.map((size) => {
-      const rect = {
-        x: Math.round(x),
-        y: height - KINO_THUMB.bottom - thumbHeight,
-        width: Math.floor(size * scale),
-        height: thumbHeight,
-      };
-      x += (size + KINO_THUMB.gap) * scale;
-      return rect;
-    }),
-  };
-}
-
 /** A dialog has the keys; the workspace's drawers are dialogs too, but
  * open beside the page, not over it. */
-export function modalOpen(): boolean {
+export function modalOpen(doc?: Document): boolean {
   try {
-    return document.querySelector("dialog:modal") !== null;
+    return (doc ?? document).querySelector("dialog:modal") !== null;
   } catch {
     return false;
   }
@@ -399,11 +218,11 @@ export function typingIn(target: EventTarget | null): boolean {
   );
 }
 
-/** What a key does to Kino: K turns it on and off, Esc leaves it. Keys
- * with Strg, Alt or ⌘ stay the shell's (Strg+K is the quick switcher),
- * and so does a key push-to-talk holds. Text fields and open dialogs are
- * the caller's to check. */
-export function kinoKey(
+/** Whether a key gives the stage the whole screen, or takes it back: F.
+ * Keys with Strg, Alt or ⌘ stay the shell's, and so does a key
+ * push-to-talk holds. Text fields and open dialogs are the caller's to
+ * check. */
+export function fullscreenKey(
   event: Pick<
     KeyboardEvent,
     | "key"
@@ -415,25 +234,23 @@ export function kinoKey(
     | "repeat"
     | "defaultPrevented"
   > & { isComposing?: boolean },
-  kino: boolean,
   /** Push-to-talk's binding while it is on (shortcuts.ts). */
   pttKey: string | null,
-): "toggle" | "leave" | null {
-  if (
-    event.defaultPrevented ||
-    event.isComposing ||
-    event.ctrlKey ||
-    event.metaKey ||
-    event.altKey ||
-    event.shiftKey
-  )
-    return null;
-  if (event.key === "Escape") return kino ? "leave" : null;
-  if (event.repeat || pushToTalkTakes(pttKey, event)) return null;
-  return event.key.toLowerCase() === "k" ? "toggle" : null;
+): boolean {
+  return (
+    event.key.toLowerCase() === "f" &&
+    !event.defaultPrevented &&
+    !event.isComposing &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey &&
+    !event.shiftKey &&
+    !event.repeat &&
+    !pushToTalkTakes(pttKey, event)
+  );
 }
 
-/** The people the stage shows without a camera tile, and how many it leaves
+/** Whom the stage shows, and how many it leaves
  * out (GEL-180): everyone, or with `onlyWithPicture` those whose Live is on
  * the stage. */
 export function stagePeople<T>(

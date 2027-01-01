@@ -12,8 +12,8 @@ use crate::text::{self, Block, Rich, TextStyle};
 use crate::theme::Theme;
 use crate::widgets::tooltip::{Side, Tooltip};
 
-const LINE: TextStyle = TextStyle::new(13.5, 400.0, 1.5);
-const TIME: TextStyle = TextStyle::new(11.0, 400.0, 1.5);
+const LINE: TextStyle = text::UI.weight(400.0);
+const TIME: TextStyle = text::TIME;
 /// The runs of the line that are more than text.
 const NAME: usize = 1;
 const LINK: usize = 3;
@@ -102,7 +102,7 @@ impl Line {
             .push(before, LINE, c.muted)
             .push(name, LINE.weight(600.0), c.text)
             .push(&format!("{after} "), LINE, c.muted)
-            .push(&link, LINE, c.accent_text)
+            .push(&link, LINE, c.text)
             .push(if link.is_empty() { " " } else { "  " }, LINE, c.muted)
             .push(&when, TIME, c.muted)
             .wrap(width)
@@ -236,16 +236,16 @@ mod tests {
         let said = |seconds, me| text_named(&call(seconds), "Anna", &names, Some(id(me)));
         {
             let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
-            assert_eq!(said(Some(12 * 60 + 5), 2), "Anruf von Anni · 12 Min.");
-            assert_eq!(said(Some(48), 2), "Anruf von Anni · 48 Sek.");
-            assert_eq!(said(Some(7320), 2), "Anruf von Anni · 2 Std. 2 Min.");
+            assert_eq!(said(Some(12 * 60 + 5), 2), "Anruf von Anni, 12 Min.");
+            assert_eq!(said(Some(48), 2), "Anruf von Anni, 48 Sek.");
+            assert_eq!(said(Some(7320), 2), "Anruf von Anni, 2 Std. 2 Min.");
             assert_eq!(said(None, 3), "Verpasster Anruf von Anni");
-            assert_eq!(said(Some(3600), 1), "Du hast angerufen · 1 Std.");
-            assert_eq!(said(None, 1), "Du hast angerufen · keine Antwort");
+            assert_eq!(said(Some(3600), 1), "Du hast angerufen, 1 Std.");
+            assert_eq!(said(None, 1), "Du hast angerufen, keine Antwort");
         }
         let _en = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
-        assert_eq!(said(Some(725), 2), "Call from Anni · 12 min");
+        assert_eq!(said(Some(725), 2), "Call from Anni, 12 min");
         assert_eq!(said(None, 3), "Missed call from Anni");
-        assert_eq!(said(None, 1), "You called · no answer");
+        assert_eq!(said(None, 1), "You called, no answer");
     }
 }

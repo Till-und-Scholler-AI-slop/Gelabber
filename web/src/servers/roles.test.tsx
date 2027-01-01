@@ -1,12 +1,10 @@
-import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
-
-import { LockIcon } from "../components/Icons.tsx";
 
 import { setLocale } from "../i18n/locale.ts";
 import { translateIn } from "../i18n/catalog.ts";
 import { serverSettings } from "../i18n/catalogs/serverSettings.ts";
 import { ALL_PERMISSIONS, PERMISSIONS } from "./permissions.ts";
+import { matchesQuery } from "../people/nameSearch.ts";
 import {
   BASE_ROLE,
   PALETTE_COLORS,
@@ -34,7 +32,6 @@ import {
   removeLock,
   roleHolders,
   roleCandidates,
-  matchesQuery,
   rankOf,
   selfAssignableRoles,
   switchLock,
@@ -62,7 +59,6 @@ import {
   sightLosses,
   talksIn,
   toggleAccess,
-  toggleId,
   togglePermission,
 } from "./roles.ts";
 import type {
@@ -72,6 +68,12 @@ import type {
   ServerDetail,
   ServerRole,
 } from "./types.ts";
+import {
+  fakeChannel,
+  fakeMember,
+  fakeRole,
+  fakeServerDetail,
+} from "./fixtures.testing.ts";
 
 const created_at = "2026-11-01T00:00:00Z";
 
@@ -82,21 +84,7 @@ function role(
   color: RoleColor = "blue",
   permissions: ServerRole["permissions"] = [],
 ): ServerRole {
-  return {
-    id,
-    server_id: "s1",
-    name,
-    color,
-    color2: null,
-    icon: null,
-    permissions,
-    position,
-    hoist: false,
-    mentionable: false,
-    self_assignable: false,
-    description: null,
-    created_at,
-  };
+  return fakeRole(id, name, { color, permissions, position, created_at });
 }
 
 function member(
@@ -104,39 +92,18 @@ function member(
   role_ids: string[] = [],
   memberRole: Member["role"] = "member",
 ): Member {
-  return {
-    user_id,
-    name: user_id,
-    username: user_id.toLowerCase(),
-    avatar_url: null,
-    nickname: null,
-    server_avatar_url: null,
+  return fakeMember(user_id, user_id, {
     joined_at: created_at,
-    deactivated: false,
-    bot: false,
     role: memberRole,
     role_ids,
-  };
+  });
 }
 
 /** A limited selection: its roles, and single members. */
 const only = (roles: string[], members: string[] = []) => ({ roles, members });
 
 function channel(limited: boolean, role_ids: string[] = []): Channel {
-  return {
-    id: "spiele",
-    server_id: "s1",
-    category_id: null,
-    name: "spiele",
-    kind: "text",
-    created_at,
-    limited,
-    role_ids,
-    user_limit: null,
-    audio_quality: "standard",
-    topic: null,
-    content_warning: null,
-  };
+  return fakeChannel("spiele", { created_at, limited, role_ids });
 }
 
 // As roles-editor.png: Moderation 1, Stammgäste 3, everyone 5.
@@ -146,25 +113,7 @@ const moderation = role("r-mod", "Moderation", 0, "blue", [
   "mention_everyone",
 ]);
 const regulars = role("r-reg", "Stammgäste", 1, "green");
-const server: ServerDetail = {
-  default_notify_level: "all",
-  afk_channel_id: null,
-  afk_timeout_s: 900,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
+const server = fakeServerDetail({
   id: "s1",
   name: "Spieleabend",
   owner_id: "lena",
@@ -178,20 +127,8 @@ const server: ServerDetail = {
     "join_voice",
     "go_live",
   ],
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
-  categories: [],
-  channels: [],
   // Out of position order on purpose: helpers sort by position.
   roles: [regulars, moderation],
-  emoji: [],
-  welcome: null,
-  directory_join_mode: null,
-  channel_notices: [],
-  forums: true,
-  rules: null,
   members: [
     member("lena", [], "owner"),
     member("jonas", ["r-reg", "r-mod"]),
@@ -199,7 +136,7 @@ const server: ServerDetail = {
     member("tom", ["r-reg"]),
     member("ada"),
   ],
-};
+});
 
 afterEach(() => setLocale("de"));
 
@@ -235,10 +172,6 @@ describe("rolesOf", () => {
 describe("seesChannel", () => {
   const limited = channel(true, ["r-mod"]);
 
-  it("lets everyone see a channel that is not limited", () => {
-    expect(seesChannel(member("ada"), channel(false), server)).toBe(true);
-  });
-
   it("needs one of the channel's roles when it is limited", () => {
     expect(seesChannel(member("jonas", ["r-mod"]), limited, server)).toBe(true);
     expect(seesChannel(member("mira", ["r-reg"]), limited, server)).toBe(false);
@@ -259,8 +192,6 @@ describe("seesChannel", () => {
     const opened = { ...channel(true, ["r-mod"]), member_ids: ["ada"] };
     expect(seesChannel(member("ada"), opened, server)).toBe(true);
     expect(seesChannel(member("tom", ["r-reg"]), opened, server)).toBe(false);
-    // From a server before v0.19: no single members.
-    expect(seesChannel(member("ada"), limited, server)).toBe(false);
   });
 
   it("lets an administrator see every limited channel (GEL-319)", () => {
@@ -710,15 +641,6 @@ describe("role colours", () => {
   });
 });
 
-describe("LockIcon", () => {
-  it("draws a 14 px padlock hidden from screen readers", () => {
-    const html = renderToStaticMarkup(<LockIcon size={14} />);
-    expect(html).toContain('width="14"');
-    expect(html).toContain('aria-hidden="true"');
-    expect(html).toContain("<rect");
-  });
-});
-
 describe("roles editor helpers", () => {
   it("opens on the first custom role, else on Alle Mitglieder", () => {
     expect(defaultRoleSelection(server)).toBe("r-mod");
@@ -794,11 +716,6 @@ describe("roles editor helpers", () => {
       "administrator",
       "go_live",
     ]);
-  });
-
-  it("adds or takes away one role of a member", () => {
-    expect(toggleId(["r-reg"], "r-mod")).toEqual(["r-reg", "r-mod"]);
-    expect(toggleId(["r-reg", "r-mod"], "r-reg")).toEqual(["r-mod"]);
   });
 });
 

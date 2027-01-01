@@ -184,11 +184,11 @@ mod tests {
         set_copier(&ctx, |_, _| false);
         let mut toasts = Toasts::default();
         copy_message(&ctx, "Hallo", &mut toasts);
-        assert_eq!(toasts.texts(), ["Der Text konnte nicht kopiert werden."]);
+        assert_eq!(toasts.texts(), ["Text nicht kopiert."]);
         assert_eq!(
-            copy_link(&ctx, "https://x/invite/abc", "24 Stunden · Unbegrenzt"),
+            copy_link(&ctx, "https://x/invite/abc", "24 Stunden, unbegrenzt"),
             (
-                "Kopieren fehlgeschlagen. Kopiere den Link manuell.".into(),
+                "Nicht kopiert. Kopiere ihn von Hand.".into(),
                 StatusTone::Error,
                 false
             )
@@ -205,6 +205,6 @@ mod tests {
         set_copier(&ctx, |_, _| false);
         let mut toasts = Toasts::default();
         copy_place_link(&ctx, "https://x/s/a/c/b", &mut toasts);
-        assert_eq!(toasts.texts(), ["Der Link konnte nicht kopiert werden."]);
+        assert_eq!(toasts.texts(), ["Link nicht kopiert."]);
     }
 }

@@ -241,7 +241,7 @@ export function attachPosts(
   stamp: ScopeStamp,
   gateway: Pick<
     ReturnType<typeof getGateway>,
-    "onPost" | "onAccount" | "onFresh" | "onReady" | "onGap" | "onResync"
+    "onPost" | "onAccount" | "onFresh" | "onCaughtUp" | "onGap" | "onResync"
   >,
 ): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -305,7 +305,7 @@ export function attachPosts(
       again(postKeys.lists(stamp, c));
       again(postKeys.card(stamp, c));
     }),
-    gateway.onReady(all),
+    gateway.onCaughtUp(all),
     gateway.onGap(all),
     gateway.onResync(all),
   ];

@@ -1,20 +1,28 @@
 // The whiteboard's page (docs/native/ui-whiteboard.md §2): its header over
-// the board.
+// the board. In a call it is the picture in front on the stage
+// (`onClose`), where its two buttons lie in the corner.
 
-import { useNavigate, useRouterState } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useNavigate } from "@tanstack/react-router";
+import { useEffect, useRef, useState } from "react";
 import { useStore } from "zustand";
 
 import { useUserId } from "../auth/scope.ts";
 import "../components/chat.css";
 import { confirmAction } from "../components/confirm.ts";
-import { CloseIcon, TrashIcon, WhiteboardIcon } from "../components/Icons.tsx";
+import {
+  CloseIcon,
+  MoreIcon,
+  TrashIcon,
+  WhiteboardIcon,
+} from "../components/Icons.tsx";
 import { LoadError } from "../components/LoadError.tsx";
-import { Button } from "../components/ui/Button.tsx";
 import { IconButton } from "../components/ui/IconButton.tsx";
+import { Popover } from "../components/ui/Popover.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { roles } from "../i18n/catalogs/roles.ts";
 import { servers } from "../i18n/catalogs/servers.ts";
+import { voice } from "../i18n/catalogs/voice.ts";
+import { CallMenu, CallMenuItem } from "../voice/callMenu.tsx";
 import { can } from "../servers/permissions.ts";
 import { usePreview } from "../servers/preview.ts";
 import { holdSentence, useActiveHold } from "../servers/timeout.ts";
@@ -23,12 +31,20 @@ import { Board } from "./board.ts";
 import { Surface } from "./Surface.tsx";
 import "./whiteboard.css";
 
-export function Whiteboard({ server }: { server: ServerDetail }) {
+export function Whiteboard({
+  server,
+  onClose,
+}: {
+  server: ServerDetail;
+  /** On the stage of a call: takes the board off it. */
+  onClose?: () => void;
+}) {
   const t = useT(servers);
   const me = useUserId() ?? "";
   const [board] = useState(() => new Board(server.id, me));
   useEffect(() => board.open(), [board]);
   const status = useStore(board.view, (view) => view.status);
+  const partial = useStore(board.view, (view) => view.partial);
   const manages = can(server, "manage_server");
   const readOnly = useReadOnly(server);
   const clear = async () => {
@@ -39,6 +55,49 @@ export function Whiteboard({ server }: { server: ServerDetail }) {
     });
     if (confirmed) await board.clear();
   };
+  const more = manages ? (
+    <BoardMenu
+      ready={status === "ready" && !partial}
+      onClear={() => void clear()}
+    />
+  ) : null;
+  const body =
+    status === "failed" ? (
+      <div className="p-6">
+        <LoadError
+          message={t("whiteboard.loadFailed")}
+          onRetry={() => board.reload()}
+        />
+      </div>
+    ) : status === "ready" ? (
+      <Surface
+        board={board}
+        server={server}
+        me={me}
+        manages={manages}
+        readOnly={readOnly}
+      />
+    ) : (
+      <div className="whiteboard" aria-busy="true" />
+    );
+  if (onClose)
+    return (
+      <section
+        className="whiteboard-on-stage"
+        aria-label={t("whiteboard.title")}
+      >
+        {body}
+        <div className="whiteboard-corner">
+          {more}
+          <IconButton
+            size="sm"
+            label={t("whiteboard.close")}
+            icon={<CloseIcon size={18} />}
+            onClick={onClose}
+          />
+        </div>
+      </section>
+    );
   return (
     <div className="lr-channel-content flex min-w-0 flex-1 flex-col overflow-hidden">
       <header className="lr-channel-header">
@@ -50,37 +109,60 @@ export function Whiteboard({ server }: { server: ServerDetail }) {
           </span>
         </div>
         <span className="lr-channel-header-spacer" />
-        {manages ? (
-          <Button
-            size="sm"
-            icon={<TrashIcon size={15} />}
-            disabled={status !== "ready"}
-            onClick={() => void clear()}
-          >
-            {t("whiteboard.clear")}
-          </Button>
-        ) : null}
+        {more}
         <CloseButton server={server} />
       </header>
-      {status === "failed" ? (
-        <div className="p-6">
-          <LoadError
-            message={t("whiteboard.loadFailed")}
-            onRetry={() => board.reload()}
-          />
-        </div>
-      ) : status === "ready" ? (
-        <Surface
-          board={board}
-          server={server}
-          me={me}
-          manages={manages}
-          readOnly={readOnly}
-        />
-      ) : (
-        <div className="whiteboard" aria-busy="true" />
-      )}
+      {body}
     </div>
+  );
+}
+
+/** "Leeren" behind "…", away from the tools. */
+function BoardMenu({
+  ready,
+  onClear,
+}: {
+  ready: boolean;
+  onClear: () => void;
+}) {
+  const t = useT(servers);
+  const tv = useT(voice);
+  const anchor = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const label = tv("view.options");
+  return (
+    <>
+      <IconButton
+        ref={anchor}
+        size="sm"
+        label={label}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        icon={<MoreIcon size={18} />}
+        onClick={() => setOpen((was) => !was)}
+      />
+      <Popover
+        open={open}
+        onClose={() => setOpen(false)}
+        anchor={anchor}
+        label={label}
+        role="menu"
+        placement="bottom-end"
+      >
+        <CallMenu>
+          <CallMenuItem
+            icon={<TrashIcon size={16} />}
+            label={t("whiteboard.clear")}
+            danger
+            disabled={!ready}
+            onSelect={() => {
+              setOpen(false);
+              onClear();
+            }}
+          />
+        </CallMenu>
+      </Popover>
+    </>
   );
 }
 
@@ -95,21 +177,12 @@ function useReadOnly(server: ServerDetail): string | null {
   return preview ? tr("preview.composer") : null;
 }
 
-/** Back to the voice channel the board was opened from, else to the
- * overview. */
+/** Back to the overview. */
 function CloseButton({ server }: { server: ServerDetail }) {
   const t = useT(servers);
   const navigate = useNavigate();
-  const from = useRouterState({
-    select: (state) => state.location.state.whiteboardFrom,
-  });
   const close = () =>
-    void (server.channels.some((channel) => channel.id === from)
-      ? navigate({
-          to: "/s/$serverId/c/$channelId",
-          params: { serverId: server.id, channelId: from! },
-        })
-      : navigate({ to: "/s/$serverId", params: { serverId: server.id } }));
+    void navigate({ to: "/s/$serverId", params: { serverId: server.id } });
   return (
     <IconButton
       label={t("whiteboard.close")}

@@ -9,6 +9,7 @@ side cannot change what a mode packages, signs or checks without changing
 the table here too.
 """
 import re
+import tomllib
 import unittest
 
 from workflow_data import ROOT, load, names
@@ -63,6 +64,8 @@ JOBS = {
     'libwebrtc-linux': BUILT,
     'libwebrtc-windows': BUILT,
     'core-linux': BUILT,
+    # The app's own tests beside the core's (GEL-793), as on Windows.
+    'app-tests-linux': CI,
     'notices': BUILT,
     'core-windows': BUILT,
     # A release build runs no tests of the app; CI ran them on the same tree.
@@ -94,6 +97,7 @@ STEPS = {
     ('core-linux', 'Voice test backtrace'): set(),
     # The core from the cache of earlier checks, as on Windows (GEL-586).
     **{('core-linux', step): CI - CANDIDATES for step in ('Native core cache key', 'Restore the native core')},
+    **{('app-tests-linux', step): CI - CANDIDATES for step in ('Native core cache key', 'Restore the native core')},
     ('core-linux', 'Save the native core'): {'push to v*', 'push to main'},
     ('core-linux', 'Loopback call of the release build'): {'release build'},
     ('core-linux', 'Package the native app'): PACKAGED - {'release from prebuilt'},
@@ -121,9 +125,8 @@ STEPS = {
         'Tests of the core with their mediasoup worker (build)', 'Rust cache also from a run that fails from here on',
         'Address for the loopback call', 'Loopback call against mediasoup 0.36')},
     # Only the runs that save the Rust cache app-tests-windows reads.
-    ('core-windows', 'Platform tests of the app (build, for the cache)'): {
-        'push to v*', 'push to main', 'release merged to main'},
-    ('core-windows', 'Clippy'): CI,
+    **{('core-windows', step): {'push to v*', 'push to main', 'release merged to main'} for step in (
+        'Platform tests of the app (build, for the cache)', 'Clippy (for the cache)')},
 }
 
 
@@ -238,7 +241,7 @@ class Modes(unittest.TestCase):
         candidate, _ = inputs_from('release candidate')
         self.assertEqual(merged, candidate)
         # Except for what only a run that saves the Rust cache builds.
-        merged_runs = {job: [step for step in steps if step != 'Platform tests of the app (build, for the cache)']
+        merged_runs = {job: [step for step in steps if not step.endswith('for the cache)')]
                        for job, steps in self.runs['release merged to main'].items()}
         self.assertEqual(merged_runs, self.runs['release candidate'])
 
@@ -326,6 +329,30 @@ class WindowsCoreCache(unittest.TestCase):
             with self.subTest(mode=mode):
                 ran = saves & set(runs(mode)['core-windows'])
                 self.assertEqual(bool(ran), MODES[mode][2]['github.event_name'] == 'push' and mode not in CANDIDATES)
+
+
+class WindowsUnoptimisedApp(unittest.TestCase):
+    """Without packages, core-windows leaves the app's own crates unoptimised (GEL-774)."""
+
+    def setUp(self):
+        self.step = next(step for step in load(WORKFLOW)['jobs']['core-windows']['steps']
+                         if step.get('id') == 'native')
+
+    def test_whatever_ships_is_optimised(self):
+        for mode in BUILT:
+            with self.subTest(mode=mode):
+                inputs, _ = inputs_from(mode)
+                packaged = evaluate(self.step['env']['PACKAGED'], lambda path: inputs[path.removeprefix('inputs.')])
+                self.assertIs(packaged, mode in PACKAGED)
+        self.assertIn("if ($env:PACKAGED -ne 'true')", self.step['run'])
+        self.assertIn('cargo build --release @unoptimised ', self.step['run'])
+
+    def test_the_crates_exist(self):
+        # Cargo only warns about a --config profile for a package it does not know.
+        named = set(re.findall(r"'(gelabber[a-z-]*)'", self.step['run']))
+        members = {tomllib.loads(path.read_text())['package']['name'] for path in (ROOT / 'desktop').glob('*/Cargo.toml')}
+        self.assertTrue(named)
+        self.assertLessEqual(named, members)
 
 
 class WindowsPackage(unittest.TestCase):

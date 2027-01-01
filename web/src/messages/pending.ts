@@ -67,12 +67,53 @@ export function isUploading(attempt: SendAttempt): boolean {
   );
 }
 
-export const noneAttempts: SendAttempt[] = [];
+/** The sender's own copies of pictures just sent, by the id the server gave
+ *  them (GEL-1022): shown in place of the original, which would be downloaded,
+ *  until the thumbnail shows. Released then, on leaving the channel, and at
+ *  the latest after COPY_KEPT_MS. */
+const copies = new Map<
+  string,
+  { url: string; channelId: string; timer: ReturnType<typeof setTimeout> }
+>();
+const COPY_KEPT_MS = 60_000;
+
+export function localCopy(attachmentId: string): string | undefined {
+  return copies.get(attachmentId)?.url;
+}
+
+export function releaseCopy(attachmentId: string): void {
+  const copy = copies.get(attachmentId);
+  if (!copy) return;
+  clearTimeout(copy.timer);
+  copies.delete(attachmentId);
+  // A row the page has not taken over still shows it, and releases it.
+  const rows = usePendingMessages.getState().byChannel[copy.channelId] ?? [];
+  const shown = rows.some((row) =>
+    row.attachments.some(({ preview_url }) => preview_url === copy.url),
+  );
+  if (!shown) URL.revokeObjectURL(copy.url);
+}
+
+function releaseCopies(channelId?: string): void {
+  for (const [id, copy] of copies)
+    if (channelId === undefined || copy.channelId === channelId)
+      releaseCopy(id);
+}
+
+/** Takes over the previews of `sent`, now that it is `message`. */
+function keepCopies(channelId: string, sent: Message, message: Message): void {
+  message.attachments.forEach(({ id, thumbnail, animated }, index) => {
+    const url = sent.attachments[index]?.preview_url;
+    if (!url?.startsWith("blob:") || thumbnail || animated) return;
+    const timer = setTimeout(() => releaseCopy(id), COPY_KEPT_MS);
+    copies.set(id, { url, channelId, timer });
+  });
+}
 
 function revoke(message: Message): void {
-  for (const attachment of message.attachments) {
-    if (attachment.preview_url?.startsWith("blob:"))
-      URL.revokeObjectURL(attachment.preview_url);
+  for (const { id, preview_url } of message.attachments) {
+    if (preview_url?.startsWith("blob:") && preview_url !== localCopy(id))
+      URL.revokeObjectURL(preview_url);
   }
 }
 
@@ -83,96 +124,11 @@ const displayed = new Map<string, number>();
 type PendingState = {
   attempts: Record<string, SendAttempt>;
   byChannel: Record<string, Message[]>;
-  add: (channelId: string, message: Message) => void;
-  confirm: (channelId: string, tmpId: string, message: Message) => void;
-  remove: (channelId: string, id: string) => void;
-  clear: (channelId: string) => void;
-  upload: (
-    channelId: string,
-    id: string,
-    index: number,
-    state: "waiting" | "uploading" | "done",
-    progress?: number,
-  ) => void;
 };
 
-export const usePendingMessages = create<PendingState>((set) => ({
+export const usePendingMessages = create<PendingState>(() => ({
   byChannel: {},
   attempts: {},
-  add: (channelId, message) =>
-    set((state) => ({
-      byChannel: {
-        ...state.byChannel,
-        [channelId]: [...(state.byChannel[channelId] ?? []), message],
-      },
-    })),
-  confirm: (channelId, tmpId, message) =>
-    set((state) => ({
-      byChannel: {
-        ...state.byChannel,
-        [channelId]: (state.byChannel[channelId] ?? []).flatMap((row) => {
-          if (row.id !== tmpId) return [row];
-          // Nobody sees it; the page or the next read shows the server row.
-          if (!displayed.has(channelId)) {
-            revoke(row);
-            return [];
-          }
-          return [
-            {
-              ...message,
-              attachments: message.attachments.map((attachment, index) => ({
-                ...attachment,
-                preview_url: row.attachments[index]?.preview_url,
-              })),
-            },
-          ];
-        }),
-      },
-    })),
-  remove: (channelId, id) => {
-    const row = usePendingMessages
-      .getState()
-      .byChannel[channelId]?.find((m) => m.id === id);
-    if (row) revoke(row);
-    set((state) => ({
-      byChannel: {
-        ...state.byChannel,
-        [channelId]: (state.byChannel[channelId] ?? []).filter(
-          (m) => m.id !== id,
-        ),
-      },
-    }));
-  },
-  upload: (channelId, id, index, upload, progress) =>
-    set((state) => {
-      const rows = state.byChannel[channelId];
-      if (!rows?.some((row) => row.id === id)) return state;
-      return {
-        byChannel: {
-          ...state.byChannel,
-          [channelId]: rows.map((row) =>
-            row.id === id
-              ? {
-                  ...row,
-                  attachments: row.attachments.map((attachment, i) =>
-                    i === index
-                      ? { ...attachment, upload, progress }
-                      : attachment,
-                  ),
-                }
-              : row,
-          ),
-        },
-      };
-    }),
-  clear: (channelId) =>
-    set((state) => {
-      if (!(channelId in state.byChannel)) return state;
-      for (const row of state.byChannel[channelId] ?? []) revoke(row);
-      const next = { ...state.byChannel };
-      delete next[channelId];
-      return { byChannel: next };
-    }),
 }));
 
 /** A pane shows the overlay; leaving drops its confirmed rows and previews.
@@ -188,6 +144,7 @@ export function displayPending(channelId: string): () => void {
     displayed.delete(channelId);
     for (const row of usePendingMessages.getState().byChannel[channelId] ?? [])
       if (!row.id.startsWith("tmp:")) removePending(channelId, row.id);
+    releaseCopies(channelId);
   };
 }
 
@@ -199,11 +156,46 @@ export function markUpload(
   state: "waiting" | "uploading" | "done",
   progress?: number,
 ): void {
-  usePendingMessages.getState().upload(channelId, id, index, state, progress);
+  usePendingMessages.setState((pending) => {
+    const rows = pending.byChannel[channelId];
+    if (!rows?.some((row) => row.id === id)) return pending;
+    return {
+      byChannel: {
+        ...pending.byChannel,
+        [channelId]: rows.map((row) =>
+          row.id === id
+            ? {
+                ...row,
+                attachments: row.attachments.map((attachment, i) =>
+                  i === index
+                    ? { ...attachment, upload: state, progress }
+                    : attachment,
+                ),
+              }
+            : row,
+        ),
+      },
+    };
+  });
+}
+
+/** The row's files that were going up wait again. */
+export function pauseUploads(channelId: string, id: string): void {
+  const row = usePendingMessages
+    .getState()
+    .byChannel[channelId]?.find((row) => row.id === id);
+  row?.attachments.forEach(({ upload }, index) => {
+    if (upload === "uploading") markUpload(channelId, id, index, "waiting");
+  });
 }
 
 export function addPending(channelId: string, message: Message): void {
-  usePendingMessages.getState().add(channelId, message);
+  usePendingMessages.setState((state) => ({
+    byChannel: {
+      ...state.byChannel,
+      [channelId]: [...(state.byChannel[channelId] ?? []), message],
+    },
+  }));
 }
 
 /** Swap the `tmp:` row for the server message — same overlay, new id. */
@@ -212,11 +204,47 @@ export function confirmPending(
   tmpId: string,
   message: Message,
 ): void {
-  usePendingMessages.getState().confirm(channelId, tmpId, message);
+  const sent = usePendingMessages
+    .getState()
+    .byChannel[channelId]?.find((row) => row.id === tmpId);
+  if (sent && displayed.has(channelId)) keepCopies(channelId, sent, message);
+  usePendingMessages.setState((state) => ({
+    byChannel: {
+      ...state.byChannel,
+      [channelId]: (state.byChannel[channelId] ?? []).flatMap((row) => {
+        if (row.id !== tmpId) return [row];
+        // Nobody sees it; the page or the next read shows the server row.
+        if (!displayed.has(channelId)) {
+          revoke(row);
+          return [];
+        }
+        return [
+          {
+            ...message,
+            attachments: message.attachments.map((attachment, index) => ({
+              ...attachment,
+              preview_url: row.attachments[index]?.preview_url,
+            })),
+          },
+        ];
+      }),
+    },
+  }));
 }
 
 export function removePending(channelId: string, id: string): void {
-  usePendingMessages.getState().remove(channelId, id);
+  const row = usePendingMessages
+    .getState()
+    .byChannel[channelId]?.find((m) => m.id === id);
+  if (row) revoke(row);
+  usePendingMessages.setState((state) => ({
+    byChannel: {
+      ...state.byChannel,
+      [channelId]: (state.byChannel[channelId] ?? []).filter(
+        (m) => m.id !== id,
+      ),
+    },
+  }));
 }
 
 /** The nonce a send carries: the uuid of its `tmp:` attempt id (#355). */
@@ -308,6 +336,7 @@ export function resetPendingMessages(): void {
   for (const rows of Object.values(state.byChannel))
     for (const row of rows) revoke(row);
   usePendingMessages.setState({ byChannel: {}, attempts: {} });
+  releaseCopies();
 }
 
 /** Keeps the attempt, and on this device until it is sent or dropped. */
@@ -365,7 +394,7 @@ export function stopUpload(id: string): SendAttempt | undefined {
     controller: new AbortController(),
   };
   saveAttempt(stopped);
-  markUpload(attempt.channelId, id, attempt.uploadedIds.length, "waiting");
+  pauseUploads(attempt.channelId, id);
   settleAttempt(id, { error: dropped() });
   return stopped;
 }

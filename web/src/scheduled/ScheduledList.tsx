@@ -10,7 +10,14 @@ import { apiErrorMessage, errorMessage } from "../auth/rules.ts";
 import { stampHolds, takeStamp, useUserId } from "../auth/scope.ts";
 import { useSession } from "../auth/session.ts";
 import { confirmAction } from "../components/confirm.ts";
-import { ClockIcon, PaperclipIcon, ReplyIcon } from "../components/Icons.tsx";
+import {
+  ClockIcon,
+  PaperclipIcon,
+  PencilIcon,
+  ReplyIcon,
+  SendIcon,
+  TrashIcon,
+} from "../components/Icons.tsx";
 import { LoadError } from "../components/LoadError.tsx";
 import { MentionContext } from "../components/mentionContext.ts";
 import { useMentionRenderer } from "../components/mentionRenderer.tsx";
@@ -20,7 +27,7 @@ import {
   NO_SERVER_EMOJI,
   ServerEmojiContext,
 } from "../components/serverEmojiContext.ts";
-import { Button } from "../components/ui/Button.tsx";
+import { IconButton } from "../components/ui/IconButton.tsx";
 import { translate, useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { common } from "../i18n/catalogs/common.ts";
@@ -47,6 +54,7 @@ import { scheduleFailure } from "./schedule.ts";
 import { ScheduledEdit } from "./ScheduledEdit.tsx";
 import { TimeDialog } from "./TimeDialog.tsx";
 import { formatSendAt } from "./times.ts";
+import "../components/smallRow.css";
 import "./scheduled.css";
 import { useContentHidden } from "../messages/hiddenContent.ts";
 import { postName } from "../forums/postName.ts";
@@ -237,98 +245,95 @@ function ScheduledRow({
     <MentionContext.Provider value={useRowMentions(message, detail)}>
       <ServerEmojiContext.Provider value={detail?.emoji ?? NO_SERVER_EMOJI}>
         <article
-          className={`scheduled-row${failure === null ? "" : " is-failed"}`}
+          className={`lr-small-row scheduled-row${failure === null ? "" : " is-failed"}`}
         >
-          <header className="scheduled-head">
-            <Target message={message} detail={detail} />
-            <time
-              dateTime={message.send_at}
-              title={formatFull(message.send_at)}
-              className="scheduled-time"
-            >
-              <ClockIcon size={13} />
-              {formatSendAt(message.send_at, new Date())}
-            </time>
-          </header>
-          {message.reply_to ? (
-            <p className="scheduled-reply">
-              <ReplyIcon size={13} />
-              {t("schedule.isReply")}
-            </p>
-          ) : null}
-          {editing ? (
-            <ScheduledEdit
-              message={message}
-              busy={busy === "edit"}
-              onDirty={onDirty}
-              onCancel={() => onEditing(false)}
-              onSave={async (content) => {
-                if (await run("edit", () => updateScheduled(id, { content })))
-                  onEditing(false);
-              }}
-            />
-          ) : message.content ? (
-            <Text content={message.content} />
-          ) : null}
-          {message.attachments.length > 0 ? (
-            <ul className="scheduled-files">
-              {message.attachments.map((file) => (
-                <li key={file.id}>
-                  <PaperclipIcon size={13} />
-                  <span>{attachmentLabel(file)}</span>
-                  {file.spoiler ? <span>{t("attachment.spoiler")}</span> : null}
-                </li>
-              ))}
-            </ul>
-          ) : null}
-          {failure === null ? null : (
-            <p className="scheduled-error">
-              {t("schedule.failed", { reason: reasonText(failure) })}
-            </p>
-          )}
-          {error ? (
-            <p role="alert" className="scheduled-error">
-              {error}
-            </p>
-          ) : null}
+          <ClockIcon size={16} />
+          <div className="lr-small-row__main">
+            <header className="lr-small-row__head">
+              <Target message={message} detail={detail} />
+              <time
+                dateTime={message.send_at}
+                title={formatFull(message.send_at)}
+              >
+                {formatSendAt(message.send_at, new Date())}
+              </time>
+            </header>
+            {message.reply_to ? (
+              <p className="scheduled-reply">
+                <ReplyIcon size={13} />
+                {t("schedule.isReply")}
+              </p>
+            ) : null}
+            {editing ? (
+              <ScheduledEdit
+                message={message}
+                busy={busy === "edit"}
+                onDirty={onDirty}
+                onCancel={() => onEditing(false)}
+                onSave={async (content) => {
+                  if (await run("edit", () => updateScheduled(id, { content })))
+                    onEditing(false);
+                }}
+              />
+            ) : message.content ? (
+              <Text content={message.content} />
+            ) : null}
+            {message.attachments.length > 0 ? (
+              <ul className="scheduled-files">
+                {message.attachments.map((file) => (
+                  <li key={file.id}>
+                    <PaperclipIcon size={13} />
+                    <span>{attachmentLabel(file)}</span>
+                    {file.spoiler ? (
+                      <span>{t("attachment.spoiler")}</span>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            {failure === null ? null : (
+              <p className="scheduled-error">
+                {t("schedule.failed", { reason: reasonText(failure) })}
+              </p>
+            )}
+            {error ? (
+              <p role="alert" className="scheduled-error">
+                {error}
+              </p>
+            ) : null}
+          </div>
           {editing ? null : (
-            <div className="scheduled-actions">
+            <div className="lr-small-row__actions">
               {message.channel_id ? (
-                <Button
-                  size="sm"
-                  pending={busy === "send"}
+                <IconButton
+                  size="xs"
+                  label={t("schedule.sendNow")}
+                  icon={<SendIcon size={14} />}
                   disabled={busy !== null}
                   onClick={() => void send()}
-                >
-                  {t("schedule.sendNow")}
-                </Button>
+                />
               ) : null}
-              <Button
-                size="sm"
-                variant="ghost"
+              <IconButton
+                size="xs"
+                label={t("row.edit")}
+                icon={<PencilIcon size={14} />}
                 disabled={busy !== null || !canEdit}
                 onClick={() => onEditing(true)}
-              >
-                {t("row.edit")}
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                pending={busy === "move"}
+              />
+              <IconButton
+                size="xs"
+                label={t("schedule.move")}
+                icon={<ClockIcon size={14} />}
                 disabled={busy !== null}
                 onClick={() => setMoving(true)}
-              >
-                {t("schedule.move")}
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                pending={busy === "delete"}
+              />
+              <IconButton
+                size="xs"
+                label={tc("delete")}
+                icon={<TrashIcon size={14} />}
                 disabled={busy !== null}
                 onClick={() => void remove()}
-              >
-                {tc("delete")}
-              </Button>
+              />
             </div>
           )}
           <TimeDialog
@@ -397,7 +402,7 @@ function useRowMentions(message: Scheduled, detail: ServerDetail | undefined) {
 function Text({ content }: { content: string }) {
   const renderMention = useMentionRenderer({ content });
   return (
-    <div className="scheduled-text">
+    <div className="lr-small-row__text">
       <MessageContent
         content={content}
         renderMention={renderMention}
@@ -457,7 +462,7 @@ function Target({
   const channel = target.forum_name
     ? postName(target.forum_name, hidden ? "" : target.channel_name)
     : `#${starterName(target.channel_name, target.channel_starter_key)}`;
-  const name = `${channel} · ${target.server_name}`;
+  const name = `${channel}, ${target.server_name}`;
   const voice = detail?.channels.some(
     (channel) => channel.id === channel_id && channel.kind === "voice",
   );

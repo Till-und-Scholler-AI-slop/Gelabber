@@ -15,6 +15,16 @@ import { join, resolve } from "node:path";
 import { tmpdir, networkInterfaces } from "node:os";
 import { isIP } from "node:net";
 
+const digest = (body) => createHash("sha256").update(body).digest("hex");
+const writeEnv = (path, env) =>
+  writeFile(
+    path,
+    Object.entries(env)
+      .map(([key, value]) => `${key}=${JSON.stringify(value)}`)
+      .join("\n") + "\n",
+    { mode: 0o600 },
+  );
+
 async function prepare() {
   assert.equal(
     process.env.CI,
@@ -42,11 +52,12 @@ async function prepare() {
   const sourceSha = (await exec("git", ["rev-parse", "HEAD"])).stdout.trim();
   assert.match(sourceSha, /^[a-f0-9]{40}$/);
   const binary = await readFile(resolve("backend/target/debug/gelabber-api"));
-  const sha256 = createHash("sha256").update(binary).digest("hex");
   const withMedia = process.env.GELABBER_E2E_PREPARE_MEDIA === "true";
   let mediaBinary, iceAddress;
   if (withMedia) {
-    mediaBinary = await readFile(resolve("backend/target/debug/gelabber-media"));
+    mediaBinary = await readFile(
+      resolve("backend/target/debug/gelabber-media"),
+    );
     iceAddress = Object.values(networkInterfaces())
       .flat()
       .find((item) => item?.family === "IPv4" && !item.internal)?.address;
@@ -74,25 +85,27 @@ async function prepare() {
   );
   db.pathname = `/${name}`;
   const dir = await mkdtemp(join(tmpdir(), "gelabber-e2e-ci-runtime-"));
-  const binaryPath = join(dir, "api");
-  await copyFile(resolve("backend/target/debug/gelabber-api"), binaryPath);
-  assert.equal(
-    createHash("sha256")
-      .update(await readFile(binaryPath))
-      .digest("hex"),
-    sha256,
-  );
-  const manifestPath = join(dir, "api-manifest.json");
-  await writeFile(
-    manifestPath,
-    JSON.stringify({
-      sourceSha,
-      binaryPath,
-      sha256,
-      build: "cargo build --locked --manifest-path backend/Cargo.toml -p gelabber-api; current CI checkout",
-    }) + "\n",
-    { mode: 0o600 },
-  );
+  /** Copies a built program, as it was read, next to a manifest of it. */
+  const ownBinary = async (name, body) => {
+    const built = resolve(`backend/target/debug/gelabber-${name}`);
+    const binaryPath = join(dir, name);
+    const sha256 = digest(body);
+    await copyFile(built, binaryPath);
+    assert.equal(digest(await readFile(binaryPath)), sha256);
+    const manifestPath = join(dir, `${name}-manifest.json`);
+    await writeFile(
+      manifestPath,
+      JSON.stringify({
+        sourceSha,
+        binaryPath,
+        sha256,
+        build: `cargo build --locked --manifest-path backend/Cargo.toml -p gelabber-${name}; current CI checkout`,
+      }) + "\n",
+      { mode: 0o600 },
+    );
+    return manifestPath;
+  };
+  const manifestPath = await ownBinary("api", binary);
   const envPath = join(dir, "fault.env");
   const env = {
     DATABASE_URL: db.href,
@@ -102,35 +115,10 @@ async function prepare() {
     MINIO_ROOT_PASSWORD: process.env.MINIO_ROOT_PASSWORD,
     MINIO_BUCKET: `gb-fault-${suffix}`,
   };
-  await writeFile(
-    envPath,
-    Object.entries(env)
-      .map(([k, v]) => `${k}=${JSON.stringify(v)}`)
-      .join("\n") + "\n",
-    { mode: 0o600 },
-  );
+  await writeEnv(envPath, env);
   const mediaExports = [];
   if (withMedia) {
-    const mediaPath = join(dir, "media");
-    await copyFile(resolve("backend/target/debug/gelabber-media"), mediaPath);
-    const mediaSha = createHash("sha256").update(mediaBinary).digest("hex");
-    assert.equal(
-      createHash("sha256")
-        .update(await readFile(mediaPath))
-        .digest("hex"),
-      mediaSha,
-    );
-    const mediaManifest = join(dir, "media-manifest.json");
-    await writeFile(
-      mediaManifest,
-      JSON.stringify({
-        sourceSha,
-        binaryPath: mediaPath,
-        sha256: mediaSha,
-        build: "cargo build --locked --manifest-path backend/Cargo.toml -p gelabber-media; current CI checkout",
-      }) + "\n",
-      { mode: 0o600 },
-    );
+    const mediaManifest = await ownBinary("media", mediaBinary);
     const mediaEnv = join(dir, "media-fault.env");
     const configuration = {
       MEDIA_ADDR: "127.0.0.1:18087",
@@ -138,13 +126,7 @@ async function prepare() {
       MEDIA_ICE_BIND: `${iceAddress}:0`,
       MEDIA_ADVERTISED_IP: iceAddress,
     };
-    await writeFile(
-      mediaEnv,
-      Object.entries(configuration)
-        .map(([key, value]) => `${key}=${JSON.stringify(value)}`)
-        .join("\n") + "\n",
-      { mode: 0o600 },
-    );
+    await writeEnv(mediaEnv, configuration);
     mediaExports.push(
       `GELABBER_E2E_MEDIA_FAULT_ENV=${mediaEnv}`,
       `GELABBER_E2E_MEDIA_MANIFEST=${mediaManifest}`,

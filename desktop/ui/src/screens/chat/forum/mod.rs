@@ -1,5 +1,5 @@
 //! A forum's page under its header (GEL-272, web forums/ForumList.tsx): its
-//! posts as cards, sorted and filtered, and "Neuer Beitrag". And what a post
+//! posts in rows, sorted and filtered, and "Neuer Beitrag". And what a post
 //! has besides its messages: its menu and dialogs, and the bar of a closed
 //! one.
 
@@ -28,11 +28,12 @@ use crate::icons::Icon;
 use crate::screens::settings::{controls, prefs};
 use crate::screens::shell::dialogs;
 use crate::text::{self, Block, TextStyle};
-use crate::theme::Theme;
-use crate::widgets::{Button, announce, skeleton};
+use crate::theme::{Theme, control, space};
+use crate::widgets::menu::{choice, small_width};
+use crate::widgets::{Button, announce, hairline_h, skeleton};
 
 const COLUMN: f32 = 860.0;
-const HEADING: TextStyle = TextStyle::new(16.0, 650.0, 1.5);
+const HEADING: TextStyle = text::TITLE_SM;
 const SORTS: [PostSort; 2] = [PostSort::Activity, PostSort::Newest];
 
 /// How this device sorts every forum.
@@ -147,14 +148,14 @@ pub(super) fn show(
             let most = if page.gallery() { grid::COLUMN } else { COLUMN };
             let width = (ui.available_width() - 40.0).clamp(0.0, most);
             let left = (ui.available_width() - width) / 2.0;
-            ui.add_space(16.0);
+            ui.add_space(space::S3);
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 ui.add_space(left);
                 controls::column(ui, width, |ui| {
                     ui.spacing_mut().item_spacing.y = 12.0;
                     let listed = !list.cards.is_empty() || !wanted.tags.is_empty();
-                    write = tools(ui, page, listed, &mut query.sort);
+                    write = tools(ui, page, listed, &mut query);
                     if !page.can_post() {
                         let conv = page.conv;
                         let note = if conv.can_send {
@@ -167,12 +168,13 @@ pub(super) fn show(
                             )
                         };
                         said(ui, "read-only", &note, controls::HINT);
-                    }
-                    if !forum.tags.is_empty()
-                        && let Some(tags) =
-                            chips::toggles(ui, texts::list_tags(), &forum.tags, &wanted.tags)
-                    {
-                        query.tags = tags;
+                        let rules = conv.server.filter(|_| conv.rules);
+                        let label = gelabber_i18n::servers::rules_label();
+                        if let Some(server) = rules
+                            && ui.add(Button::new(label).small()).clicked()
+                        {
+                            crate::screens::shell::rules::open(ui.ctx(), server);
+                        }
                     }
                     if !list.loaded {
                         if list.failed && !list.loading {
@@ -231,48 +233,55 @@ pub(super) fn show(
             app.nav.navigate(&format!("/s/{server}/c/{post}"));
         }
     }
-    // The times of the last activity.
-    ui.ctx()
-        .request_repaint_after(std::time::Duration::from_secs(60));
     action
 }
 
-/// "Neuer Beitrag" where posts are `listed`, else the empty page has it, and
-/// the order; whether the button was pressed.
-fn tools(ui: &mut Ui, page: &Page, listed: bool, sort: &mut PostSort) -> bool {
+/// "Neuer Beitrag" and the order where posts are `listed`, else the empty
+/// page has the button, and the tags: between the two, or under them where
+/// that is too narrow. Whether the button was pressed.
+fn tools(ui: &mut Ui, page: &Page, listed: bool, query: &mut PostQuery) -> bool {
+    const TAGS_FROM: f32 = 640.0;
+    if !listed {
+        return false;
+    }
+    let tags = &page.forum.tags;
+    let filter = |ui: &mut Ui, query: &mut PostQuery| {
+        if let Some(chosen) = chips::toggles(ui, texts::list_tags(), tags, &query.tags) {
+            query.tags = chosen;
+        }
+    };
     let labels = [texts::list_sort_activity(), texts::list_sort_newest()];
-    let selected = usize::from(*sort == PostSort::Newest);
-    let chips = controls::chips_width(ui, &labels, selected);
+    let selected = usize::from(query.sort == PostSort::Newest);
+    let sort_width = small_width(ui, labels[selected]);
     let button = new_button(page);
     let button_width = button.natural_width(ui);
     let width = ui.available_width();
-    let beside = !listed || button_width + 12.0 + chips <= width;
-    let mut pressed = false;
     let top = ui.cursor().min;
-    let mut chips_top = top.y + 2.0;
-    let mut height = 36.0;
-    if listed {
-        let at = Rect::from_min_size(top, vec2(button_width, 36.0));
-        pressed = ui.put(at, button).clicked();
-        if !beside {
-            chips_top += 36.0 + 12.0;
-            height += 12.0 + 36.0;
-        }
+    let at = Rect::from_min_size(top, vec2(button_width, control::SM));
+    let pressed = ui.put(at, button).clicked();
+    let mut height = control::SM;
+    let beside = width >= TAGS_FROM && !tags.is_empty();
+    if beside {
+        let left = at.right() + space::S3;
+        let right = top.x + width - sort_width - space::S3;
+        let min = egui::pos2(left, top.y + (control::SM - control::XS) / 2.0);
+        let room = Rect::from_min_max(min, egui::pos2(right, f32::INFINITY));
+        let mut child = ui.new_child(UiBuilder::new().max_rect(room));
+        filter(&mut child, query);
+        height = height.max(child.min_rect().bottom() - top.y);
     }
-    let left = if beside {
-        (top.x + width - chips).max(top.x)
-    } else {
-        top.x
-    };
-    let at = Rect::from_min_size(egui::pos2(left, chips_top), vec2(chips, 32.0));
-    let mut child = ui.new_child(UiBuilder::new().max_rect(at));
-    let id = ("gelabber-post-sort", page.forum.id);
-    if let Some(chosen) = controls::chips(&mut child, id, &labels, selected, 32.0, None) {
-        *sort = SORTS[chosen];
+    let min = egui::pos2(top.x + width - sort_width, top.y);
+    let at = Rect::from_min_size(min, vec2(sort_width, control::SM));
+    let layout = egui::Layout::left_to_right(egui::Align::Center);
+    let mut child = ui.new_child(UiBuilder::new().max_rect(at).layout(layout));
+    let id = egui::Id::unique(("gelabber-post-sort", page.forum.id));
+    if let Some(chosen) = choice(&mut child, id, texts::list_sort(), &labels, selected) {
+        query.sort = SORTS[chosen];
     }
-    let named = ui.interact(at, egui::Id::unique(id).with("group"), Sense::hover());
-    announce(&named, egui::Role::RadioGroup, texts::list_sort());
     ui.advance_cursor_after_rect(Rect::from_min_size(top, vec2(width, height)));
+    if !beside && !tags.is_empty() {
+        filter(ui, query);
+    }
     pressed
 }
 
@@ -280,15 +289,22 @@ fn new_button(page: &Page) -> Button<'static> {
     Button::new(texts::list_new())
         .icon(Icon::Plus)
         .primary()
+        .small()
         .disabled(!page.can_post())
 }
 
-/// The cards; the post pressed.
+/// The posts with a fine line between them; the one pressed.
 fn cards(ui: &mut Ui, app: &AppCtx, list: &List, now: Timestamp) -> Option<Uuid> {
     let mut open = None;
     let posts = ui.vertical(|ui| {
-        ui.spacing_mut().item_spacing.y = 8.0;
-        for (post, shown) in &list.cards {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let theme = Theme::of(ui.ctx());
+        for (i, (post, shown)) in list.cards.iter().enumerate() {
+            if i > 0 {
+                let (left, right) = (ui.cursor().left(), ui.max_rect().right());
+                let line = egui::Rangef::new(left + card::TEXT_LEFT, right);
+                hairline_h(ui.painter(), &theme, line, ui.cursor().top());
+            }
             if card::show(ui, app.images, post, shown, now) {
                 open = Some(post.id);
             }

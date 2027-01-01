@@ -2,7 +2,7 @@
 // person is (a message's author or avatar, an @mention, the member list, a
 // conversation, a voice card). The native app lists the same entries
 // (desktop `person_menu_entries`).
-import type { MenuEntry } from "../components/rowMenuEntries.ts";
+import type { LeafEntry } from "../components/rowMenuEntries.ts";
 import type { Relation as FriendRelation } from "../friends/types.ts";
 import { translate } from "../i18n/catalog.ts";
 import { blocks } from "../i18n/catalogs/blocks.ts";
@@ -40,7 +40,9 @@ export type PersonMenuContext = {
   canWrite: boolean;
   /** Set where the viewer may moderate them in this server (the member
    * profile's rights): whether a timeout runs now. */
-  moderation: { timedOut: boolean } | null;
+  moderation: { timedOut: boolean; nicknamed?: boolean } | null;
+  /** The viewer may hand the server to them. */
+  canReceive?: boolean;
 };
 
 export type PersonMenuActions = {
@@ -59,10 +61,19 @@ export type PersonMenuActions = {
   unblock: () => void;
   report: () => void;
   liftTimeout: () => void;
+  resetNickname: () => void;
+  /** Asks first. */
+  transfer: () => void;
   timeout: () => void;
   kick: () => void;
   ban: () => void;
 };
+
+export type PersonAct = keyof PersonMenuActions;
+
+export type PersonEntry =
+  | (Extract<LeafEntry, { kind: "item" }> & { act: PersonAct })
+  | Extract<LeafEntry, { kind: "separator" }>;
 
 /**
  * The person menu's entries, in order: profile, message, mention,
@@ -74,62 +85,75 @@ export type PersonMenuActions = {
 export function personMenuEntries(
   context: PersonMenuContext,
   actions: PersonMenuActions,
-): MenuEntry[] {
+): PersonEntry[] {
   const { person, relation, blocked, surface } = context;
   if (person.deleted) return [];
-  const item = (label: string, onSelect: () => void, danger = false) =>
-    ({ kind: "item", label, onSelect, ...(danger ? { danger } : {}) }) as const;
-  const entries: MenuEntry[] = [
-    item(translate(people, "menu.profile"), actions.profile),
+  const item = (label: string, act: PersonAct, danger = false) =>
+    ({
+      kind: "item",
+      act,
+      label,
+      onSelect: actions[act],
+      ...(danger ? { danger } : {}),
+    }) as const;
+  const entries: PersonEntry[] = [
+    item(translate(people, "menu.profile"), "profile"),
   ];
   if (context.self) return entries;
   if (!blocked && !person.bot)
-    entries.push(item(translate(friends, "action.message"), actions.message));
+    entries.push(item(translate(friends, "action.message"), "message"));
   if (surface === "server-channel" && context.canWrite)
-    entries.push(item(translate(people, "menu.mention"), actions.mention));
+    entries.push(item(translate(people, "menu.mention"), "mention"));
   if (!blocked && !person.bot && relation !== undefined)
     entries.push(
       relation === "none"
-        ? item(translate(friends, "card.add"), actions.addFriend)
+        ? item(translate(friends, "card.add"), "addFriend")
         : relation === "incoming"
-          ? item(translate(friends, "card.incoming"), actions.acceptFriend)
+          ? item(translate(friends, "card.incoming"), "acceptFriend")
           : relation === "outgoing"
-            ? item(translate(people, "menu.withdraw"), actions.withdrawRequest)
+            ? item(translate(people, "menu.withdraw"), "withdrawRequest")
             : item(
                 translate(people, "menu.removeFriend"),
-                actions.removeFriend,
+                "removeFriend",
                 true,
               ),
     );
   if (relation === "friend" && !blocked)
-    entries.push(
-      item(translate(people, "menu.setNickname"), actions.setNickname),
-    );
+    entries.push(item(translate(people, "menu.setNickname"), "setNickname"));
   if (context.nickname)
     entries.push(
-      item(translate(people, "menu.removeNickname"), actions.removeNickname),
+      item(translate(people, "menu.removeNickname"), "removeNickname"),
     );
   entries.push(
     blocked
-      ? item(translate(blocks, "action.unblock"), actions.unblock)
-      : item(translate(blocks, "action.block"), actions.block, true),
+      ? item(translate(blocks, "action.unblock"), "unblock")
+      : item(translate(blocks, "action.block"), "block", true),
   );
   if (!person.bot)
-    entries.push(item(translate(reports, "action.report"), actions.report));
-  const moderation = SERVER_SURFACES.has(surface) ? context.moderation : null;
+    entries.push(item(translate(reports, "action.report"), "report"));
+  const inServer = SERVER_SURFACES.has(surface);
+  const transfer = item(translate(members, "moderation.transfer"), "transfer");
+  const moderation = inServer ? context.moderation : null;
+  if (!moderation && inServer && context.canReceive)
+    entries.push({ kind: "separator" }, transfer);
   if (moderation) {
     entries.push({ kind: "separator" });
     if (moderation.timedOut)
       entries.push(
-        item(translate(members, "moderation.timeoutLift"), actions.liftTimeout),
+        item(translate(members, "moderation.timeoutLift"), "liftTimeout"),
+      );
+    if (moderation.nicknamed)
+      entries.push(
+        item(translate(members, "moderation.nicknameReset"), "resetNickname"),
       );
     entries.push(
-      item(translate(members, "moderation.timeout"), actions.timeout, true),
+      item(translate(members, "moderation.timeout"), "timeout", true),
     );
+    if (context.canReceive) entries.push(transfer);
     if (person.bot) return entries;
     entries.push(
-      item(translate(members, "moderation.kick"), actions.kick, true),
-      item(translate(members, "moderation.ban"), actions.ban, true),
+      item(translate(members, "moderation.kick"), "kick", true),
+      item(translate(members, "moderation.ban"), "ban", true),
     );
   }
   return entries;

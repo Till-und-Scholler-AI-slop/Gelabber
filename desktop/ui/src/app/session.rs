@@ -1,6 +1,6 @@
 use crate::task::{Pending, poll};
 use gelabber_client::models::User;
-use gelabber_client::{ApiError, Client};
+use gelabber_client::{ApiError, Client, SessionRetry};
 use gelabber_i18n::intl::TimeFormat;
 use serde_json::Value;
 
@@ -20,13 +20,27 @@ pub(super) fn mail_check(client: &Client) -> Pending<Result<Value, ApiError>> {
     Pending::spawn(client, async move { http.get::<Value>("/auth/mail").await })
 }
 
-/// `SESSION_RETRY_MS` (session.ts).
-pub(super) const RETRY: [f64; 4] = [2.0, 5.0, 15.0, 30.0];
+/// The waits for the small questions beside the session, such as whether the
+/// server sends mail.
+const RETRY: [f64; 4] = [2.0, 5.0, 15.0, 30.0];
+
+/// How long to wait before asking again after `failures` in a row, at
+/// least one.
+pub(crate) fn retry_wait(failures: usize) -> f64 {
+    RETRY[failures.clamp(1, 4) - 1]
+}
+
+/// The server gave no answer to go by (offline, restarting, too many
+/// requests), so the same question may get one later.
+pub(crate) fn unanswered(error: &ApiError) -> bool {
+    error.status().is_none_or(|s| s >= 500 || s == 429)
+}
 
 pub struct Session {
     pub status: SessionStatus,
     check: Option<Pending<Result<Value, ApiError>>>,
-    failures: usize,
+    /// What the failed checks so far say about the next one.
+    retry: Option<SessionRetry>,
     retry_at: Option<f64>,
     /// `SessionResponse.operator`: the account may open "Betrieb".
     operator: bool,
@@ -37,7 +51,7 @@ impl Session {
         Self {
             status: SessionStatus::Unknown,
             check: None,
-            failures: 0,
+            retry: None,
             retry_at: None,
             operator: false,
         }
@@ -61,7 +75,13 @@ impl Session {
 
     /// The last check failed (network, 5xx): the recovery notice shows.
     pub fn failed(&self) -> bool {
-        self.failures > 0 && self.status == SessionStatus::Unknown
+        self.retry.is_some() && self.status == SessionStatus::Unknown
+    }
+
+    /// Checks follow each other closely: the notice says so, without a
+    /// change at each of them.
+    pub fn trying(&self) -> bool {
+        self.failed() && self.retry.is_some_and(|r| r.quick())
     }
 
     /// Seconds until the next automatic check, when one is planned.
@@ -81,7 +101,7 @@ impl Session {
 
     /// Adopts a `SessionResponse` (login, register, reset, verify).
     pub fn adopt(&mut self, response: &Value) {
-        self.failures = 0;
+        self.retry = None;
         let id = |user: Option<&Value>| user.and_then(|u| u.get("id")).cloned();
         let same = id(self.user()).is_some() && id(self.user()) == id(response.get("user"));
         self.operator = match response.get("operator").and_then(Value::as_bool) {
@@ -98,10 +118,9 @@ impl Session {
     pub(super) fn poll(&mut self, now: f64) {
         match poll(&mut self.check) {
             Some(Ok(response)) => self.adopt(&response),
-            Some(Err(_)) => {
-                self.failures += 1;
-                let wait = RETRY[self.failures.clamp(1, 4) - 1];
-                self.retry_at = Some(now + wait);
+            Some(Err(error)) => {
+                let wait = self.retry.get_or_insert_default().after(&error);
+                self.retry_at = Some(now + wait.as_secs_f64());
             }
             None => {}
         }

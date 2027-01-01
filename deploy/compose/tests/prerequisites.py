@@ -31,8 +31,8 @@ def missing(what, ci=None):
 
 
 def requires(present, what, ci=None):
-    """unittest.skipUnless(present, ...) for a test, a class of tests (its
-    inherited tests too) or a setUpClass, except that in CI they fail."""
+    """unittest.skipUnless(present, ...) for a test or a class of tests
+    (its inherited tests too), except that in CI they fail."""
     if present:
         return lambda test: test
     ci = in_ci() if ci is None else ci
@@ -44,8 +44,6 @@ def requires(present, what, ci=None):
         return missing_here
 
     def decorate(test):
-        if isinstance(test, classmethod):
-            return classmethod(without(test.__func__))
         if not isinstance(test, type):
             return without(test)
         if not ci:

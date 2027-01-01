@@ -2,7 +2,8 @@
 //! conversation, what the copy carries, and who learns where the original is.
 //! The files' lifetime is `storage_lifecycle.rs`.
 
-use crate::common;
+use crate::common::pictures::PNG;
+use crate::common::{self, ok, person};
 
 use axum::http::{Method, StatusCode};
 use common::ws::{connect, send, until};
@@ -10,22 +11,6 @@ use common::{Client, Response};
 use gelabber_api::AppState;
 use serde_json::{Value, json};
 use sqlx::PgPool;
-
-async fn person(state: &AppState, name: &str) -> Client {
-    let mut client = Client::from_state(state.clone());
-    client.bootstrap().await;
-    let res = client
-        .register(&format!("{name}@example.com"), "test-pass-123", name)
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
-
-async fn ok(client: &mut Client, method: Method, path: &str, body: Option<Value>) -> Value {
-    let res = client.send(method, path, body).await;
-    assert!(res.status.is_success(), "{path}: {}", res.body);
-    res.body
-}
 
 fn id(value: &Value) -> String {
     value["id"].as_str().expect("an id").to_owned()
@@ -119,7 +104,6 @@ async fn newest(client: &mut Client, channel: &str) -> Value {
     page["messages"].as_array().unwrap().last().unwrap().clone()
 }
 
-const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x40\0\0\0\x40\x08\x06\0\0\0\0\0\0\0";
 const TEXT: &[u8] = b"hallo";
 
 async fn upload(client: &mut Client, channel: &str, name: &str, bytes: &[u8]) -> String {
@@ -142,7 +126,7 @@ async fn upload(client: &mut Client, channel: &str, name: &str, bytes: &[u8]) ->
 /// The copy has the text and the files, each under an id of its own that the
 /// readers of the target may load, and the marks everyone saw. It costs its
 /// sender no upload quota.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_forward_carries_text_and_files_without_an_upload(pool: PgPool) {
     let state = common::state(pool);
     let mut w = world(&state).await;
@@ -196,7 +180,7 @@ async fn a_forward_carries_text_and_files_without_an_upload(pool: PgPool) {
     assert_eq!(used, 0);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_gif_is_forwarded(pool: PgPool) {
     let state = common::state(pool);
     let mut w = world(&state).await;
@@ -218,7 +202,7 @@ async fn a_gif_is_forwarded(pool: PgPool) {
 /// Who sees the original's channel reads its name and may go there; the
 /// others read that it was forwarded and when it was written. That holds for
 /// the answer, the history, and the live and the replayed event.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn only_who_sees_the_original_learns_where_it_is(pool: PgPool) {
     let state = common::ws_state(pool);
     let addr = common::serve_ws_state(state.clone()).await;
@@ -291,7 +275,7 @@ fn without_null(message: Value) -> Value {
 
 /// A forward of a forward names the first original, and one out of a direct
 /// message names it only to the two in it.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_forward_of_a_forward_names_the_first_original(pool: PgPool) {
     let state = common::state(pool);
     let mut w = world(&state).await;
@@ -312,7 +296,7 @@ async fn a_forward_of_a_forward_names_the_first_original(pool: PgPool) {
     assert!(hers["forward"].get("origin").is_none(), "{hers}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn forwarding_needs_read_access_there_and_write_access_here(pool: PgPool) {
     let state = common::state(pool);
     let mut w = world(&state).await;
@@ -343,7 +327,7 @@ async fn forwarding_needs_read_access_there_and_write_access_here(pool: PgPool) 
     assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn polls_and_the_servers_own_lines_are_not_forwarded(pool: PgPool) {
     let state = common::state(pool);
     let mut w = world(&state).await;
@@ -365,7 +349,7 @@ async fn polls_and_the_servers_own_lines_are_not_forwarded(pool: PgPool) {
 
 /// The one blocked cannot carry the DM elsewhere, neither what the blocker
 /// wrote nor what only they themselves read (#619); the blocker still can.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_block_keeps_the_dm_from_being_forwarded(pool: PgPool) {
     let state = common::state(pool);
     let mut w = world(&state).await;
@@ -396,7 +380,7 @@ async fn a_block_keeps_the_dm_from_being_forwarded(pool: PgPool) {
 /// A forward says what the original says: nothing is put beside it and
 /// nobody edits it. Its sender deletes it, and the original's author does
 /// not reach it.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_forward_is_not_edited_only_deleted(pool: PgPool) {
     let state = common::state(pool);
     let mut w = world(&state).await;
@@ -440,7 +424,7 @@ async fn a_forward_is_not_edited_only_deleted(pool: PgPool) {
 }
 
 /// The copied text is not addressed to whom it names.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_forward_mentions_nobody(pool: PgPool) {
     let state = common::state(pool);
     let mut w = world(&state).await;
@@ -457,7 +441,7 @@ async fn a_forward_mentions_nobody(pool: PgPool) {
 }
 
 /// A retry after a lost answer does not send it twice.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_repeated_forward_answers_the_first(pool: PgPool) {
     let state = common::state(pool);
     let mut w = world(&state).await;

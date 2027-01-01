@@ -29,23 +29,17 @@ vi.mock("../ws/client.ts", async (original) => ({
 }));
 
 import { useSession } from "../auth/store.ts";
-import type { User } from "../auth/types.ts";
 import { TimeMention } from "../components/TimeMention.tsx";
 import { useAccountLocaleBridge } from "../i18n/account.ts";
 import { setLocale, setTimeFormat } from "../i18n/locale.ts";
-import { AppearanceSettings } from "./AppearanceSettings.tsx";
+import { AppArea } from "./AppArea.tsx";
+import { fakeUser } from "../auth/user.testing.ts";
 
-const lena: User = {
-  id: "u1",
-  email: "lena@example.com",
-  name: "Lena",
-  username: "lena",
-  username_chosen: true,
-  avatar_url: null,
+const lena = fakeUser("u1", "Lena", {
   created_at: "2026-01-01T00:00:00Z",
   locale: "en",
   time_format: "auto",
-};
+});
 
 const client = new QueryClient({
   defaultOptions: { queries: { enabled: false, retry: false } },
@@ -56,7 +50,7 @@ function Page() {
   useAccountLocaleBridge();
   return (
     <QueryClientProvider client={client}>
-      <AppearanceSettings />
+      <AppArea />
       <TimeMention at={at} style="t" interactive={false} />
     </QueryClientProvider>
   );
@@ -92,9 +86,7 @@ describe("the time format", () => {
     expect(mention()).toBe("20:00");
 
     await choice.selectOptions("12-hour");
-    await expect
-      .element(screen.getByText("Times look like this: 2:30 pm"))
-      .toBeVisible();
+    await expect.element(screen.getByText("3:30 pm")).toBeVisible();
     expect(mention()).toBe("8:00 pm");
     expect(api).toHaveBeenCalledWith("/me/locale", {
       method: "PUT",

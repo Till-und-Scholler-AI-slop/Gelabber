@@ -18,6 +18,7 @@ vi.mock("./session.ts", () => ({
   toggleDeafen: vi.fn(),
   toggleMute: vi.fn(),
   toggleShare: vi.fn(),
+  renewLiveSeat: vi.fn(),
   joinVoice: vi.fn(),
   toggleSourceWatch: vi.fn(),
   retryMicrophone: vi.fn(),
@@ -43,21 +44,35 @@ vi.mock("./roster.ts", () => ({
   EMPTY_OCCUPANCY: {},
   EMPTY_LIVE_PEOPLE: {},
   EMPTY_WATCHES: {},
-  useVoiceRoster: (select: (state: unknown) => unknown) =>
-    select({ byServer: {}, live: {}, watches: {}, calls: {} }),
+  useVoiceRoster: Object.assign(
+    (select: (state: unknown) => unknown) =>
+      select({ byServer: {}, live: {}, watches: {}, calls: {} }),
+    { subscribe: () => () => {} },
+  ),
 }));
 // A tile as its label and what it says about the sound.
 vi.mock("./VoiceTile.tsx", () => ({
   VoiceTile: ({
     label,
-    sourceAudioNotice,
+    soundNotice,
   }: {
     label: string;
-    sourceAudioNotice?: string;
-  }) => <span data-tile={label}>{sourceAudioNotice}</span>,
+    soundNotice?: string;
+  }) => <span data-tile={label}>{soundNotice}</span>,
+}));
+// A bubble hangs over the bar in the page's body; a static render has none.
+vi.mock("./CallBubble.tsx", () => ({
+  CallBubble: ({ text, action }: { text: string; action?: ReactNode }) => (
+    <div role="status" data-bubble="">
+      {text}
+      {action}
+    </div>
+  ),
 }));
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ children }: { children: ReactNode }) => <a>{children}</a>,
+  useNavigate: () => () => Promise.resolve(),
+  useRouterState: () => false,
 }));
 // A static render shows a store's initial state. These tests are about the
 // choices made after it, so the hook reads the store as it is.
@@ -83,11 +98,9 @@ vi.mock("./silentMic.ts", async (original) => {
   };
 });
 
-import {
-  LiveMenuItems,
-  ShareSoundSwitch,
-} from "../components/VoiceControls.tsx";
 import { VoiceSessionControls } from "../components/VoiceSessionControls.tsx";
+import { CallMenuSwitch } from "./callMenu.tsx";
+import { LiveMenuItems } from "./LiveControl.tsx";
 import { useSilentMic } from "./silentMic.ts";
 import { dockNotices } from "./callBar.ts";
 import { captureScreen } from "./localVideo.ts";
@@ -96,7 +109,7 @@ import {
   useMediaSettings,
   type MediaSettings,
 } from "./settings.ts";
-import { MediaSettingsForm } from "./VoiceSettings.tsx";
+import { LiveSettings, MediaSettingsForm } from "./VoiceSettings.tsx";
 import { VoiceRoom } from "./VoiceRoom.tsx";
 import type { ServerDetail } from "../servers/types.ts";
 
@@ -143,21 +156,20 @@ afterEach(() => {
 
 const choose = (settings: Partial<MediaSettings>) =>
   useMediaSettings.getState().patch(settings);
-const menu = () => renderToStaticMarkup(<LiveMenuItems canLive />);
+const liveMenu = {
+  canLive: true,
+  watchers: 0,
+  onLevel: () => {},
+  onDone: () => {},
+};
+const menu = () => renderToStaticMarkup(<LiveMenuItems {...liveMenu} />);
 const session = () => renderToStaticMarkup(<VoiceSessionControls />);
 const form = () => renderToStaticMarkup(<MediaSettingsForm />);
-/** The "Ton mitsenden" entry of the Live menu, or null. The menu also has
- * "Text scharf halten" (GEL-26), an entry of the same kind. */
+/** The "Ton mitsenden" entry of the Live menu, or null. */
 const soundEntry = (html: string) =>
   html.match(
-    /<button[^>]*role="menuitemcheckbox"[^>]*aria-label="Ton mitsenden"[^>]*>(?:(?!<\/button>).)*<\/button>/,
+    /<button[^>]*role="menuitemcheckbox"[^>]*>(?:(?!<\/button>).)*Ton mitsenden(?:(?!<\/button>).)*<\/button>/,
   )?.[0] ?? null;
-/** What the entry says about whose sound a share carries. */
-function soundControlHint(): string | null {
-  const entry = soundEntry(menu());
-  expect(entry).toContain("<strong>Ton mitsenden</strong>");
-  return entry?.match(/<small[^>]*>([^<]*)<\/small>/)?.[1] ?? null;
-}
 /** The stream-sound switch in the Live menu: on, off or absent. */
 function soundControl(): "on" | "off" | null {
   const entry = soundEntry(menu());
@@ -183,7 +195,10 @@ function elements(component: () => ReactNode): ReactNode {
   return out;
 }
 type Props = Record<string, unknown>;
-function propsOf(node: ReactNode, wanted: (props: Props) => boolean): Props {
+function propsOf(
+  node: ReactNode,
+  wanted: (props: Props, type: unknown) => boolean,
+): Props {
   const search = (at: ReactNode): Props | null => {
     if (Array.isArray(at)) {
       for (const child of at) {
@@ -194,25 +209,7 @@ function propsOf(node: ReactNode, wanted: (props: Props) => boolean): Props {
     }
     if (!isValidElement(at)) return null;
     const props = at.props as Props;
-    return wanted(props) ? props : search(props.children as ReactNode);
-  };
-  const found = search(node);
-  if (!found) throw new Error("no such element");
-  return found;
-}
-/** The props of the first element of the given component. */
-function elementOf(node: ReactNode, type: unknown): Props {
-  const search = (at: ReactNode): Props | null => {
-    if (Array.isArray(at)) {
-      for (const child of at) {
-        const found = search(child);
-        if (found) return found;
-      }
-      return null;
-    }
-    if (!isValidElement(at)) return null;
-    const props = at.props as Props;
-    return at.type === type ? props : search(props.children as ReactNode);
+    return wanted(props, at.type) ? props : search(props.children as ReactNode);
   };
   const found = search(node);
   if (!found) throw new Error("no such element");
@@ -220,23 +217,16 @@ function elementOf(node: ReactNode, type: unknown): Props {
 }
 /** Presses the switch in the Live menu. */
 function pressSoundControl(): void {
-  const entry = elementOf(
-    elements(() => LiveMenuItems({ canLive: true })),
-    ShareSoundSwitch,
+  const entry = propsOf(
+    elements(() => LiveMenuItems(liveMenu)),
+    (props, type) => type === CallMenuSwitch && props.label === "Ton mitsenden",
   );
-  // The entry is the switch's own component: what that hands to React.
-  const button = propsOf(
-    elements(() =>
-      ShareSoundSwitch(entry as Parameters<typeof ShareSoundSwitch>[0]),
-    ),
-    (props) => props.role === "menuitemcheckbox",
-  );
-  (button.onClick as () => void)();
+  (entry.onChange as (on: boolean) => void)(!entry.on);
 }
 /** Sets the switch in the settings form. */
 function setSoundSetting(on: boolean): void {
   const toggle = propsOf(
-    elements(() => MediaSettingsForm({})),
+    elements(() => LiveSettings()),
     (props) => props.id === "share-source-audio",
   );
   (toggle.onChange as (on: boolean) => void)(on);
@@ -297,38 +287,10 @@ describe("stream sound switch", () => {
     },
   );
 
-  it("leaves the choice of sound to the browser's picker", async () => {
+  it("stays in the Live menu while a Live runs", async () => {
     await cases.desktopBrowser();
-    expect(soundControlHint()).toBe(
-      "Wähle den Ton im Freigabedialog des Browsers aus.",
-    );
-    expect(form()).toContain("im Browserdialog aus");
-  });
-
-  it("follows Live gehen in the Live menu", async () => {
-    await cases.desktopBrowser();
-    const html = menu();
-    const at = (label: string) => html.indexOf(`<strong>${label}</strong>`);
-    expect(at("Live gehen")).toBe(html.indexOf("<strong>"));
-    expect(at("Ton mitsenden")).toBeGreaterThan(at("Live gehen"));
-    // Stopping stays possible, and the switch stays, while a Live runs.
     Object.assign(fixture.voice, { sharing: true });
     expect(soundControl()).toBe("off");
-    expect(menu().indexOf("<strong>Live beenden</strong>")).toBe(
-      menu().indexOf("<strong>"),
-    );
-  });
-});
-
-describe("whose sound a running share sends", () => {
-  const running = { id: "capture" } as MediaStream;
-
-  it("browser: its picker has said what it hands over", async () => {
-    await cases.desktopBrowser();
-    choose({ sourceAudioShare: "on" });
-    Object.assign(fixture.voice, { sharing: true, localScreen: running });
-    fixture.voice.sourceAudio = { s: "sharing" };
-    expect(session()).not.toContain("Dein Stream sendet");
   });
 });
 
@@ -421,14 +383,14 @@ describe("why a share has no sound", () => {
     await cases.desktopBrowser();
     fixture.voice.sourceAudio = { s: "unavailable" };
     const html = session();
-    expect(html).toContain("Der Browser hat keinen Live-Ton freigegeben.");
-    expect(html.match(/voice-session-notice/g)).toHaveLength(1);
+    expect(html).toContain("Ohne Ton: Der Browser hat keinen freigegeben.");
+    expect(html.match(/data-bubble/g)).toHaveLength(1);
     expect(
       dockNotices(
         { sourceAudio: { s: "ended" }, localScreen: null },
         { sharesSound: true },
       ).map((notice) => notice.text),
-    ).toEqual(["Der Live-Ton wurde beendet. Das Video läuft weiter."]);
+    ).toEqual(["Live-Ton beendet. Das Bild läuft weiter."]);
     // The call bar speaks of Live, never of a share.
     expect(
       dockNotices(
@@ -447,16 +409,16 @@ describe("why a share has no sound", () => {
     fixture.voice.sourceAudio = { s: "unavailable" };
     useSilentMic.setState({ silent: true });
     let html = session();
-    expect(html).toContain("Dein Mikrofon sendet keinen Ton.");
+    expect(html).toContain("Niemand hört dich");
     expect(html).toContain("Mikrofon wählen");
-    expect(html).not.toContain("Der Browser hat keinen Live-Ton freigegeben.");
-    expect(html.match(/voice-session-notice/g)).toHaveLength(1);
+    expect(html).not.toContain("Ohne Ton: Der Browser hat keinen freigegeben.");
+    expect(html.match(/data-bubble/g)).toHaveLength(1);
     // Sound that the browser holds back comes first: without it the user
     // hears nobody either.
     Object.assign(fixture.voice, { playbackBlocked: true });
     html = session();
-    expect(html).toContain("voice-session-playback");
-    expect(html).not.toContain("Dein Mikrofon sendet keinen Ton.");
+    expect(html).toContain("Ton starten");
+    expect(html).not.toContain("Niemand hört dich");
     // The bar of a lost call has no microphone to speak of.
     Object.assign(fixture.voice, {
       status: "idle",
@@ -470,7 +432,7 @@ describe("why a share has no sound", () => {
     });
     html = session();
     expect(html).toContain("Verbindung verloren");
-    expect(html).not.toContain("Dein Mikrofon sendet keinen Ton.");
+    expect(html).not.toContain("Niemand hört dich");
   });
 
   it("browser: sound switched on during a Live comes with the next one", async () => {
@@ -511,7 +473,7 @@ describe("the own Live's tile", () => {
       null
     );
   }
-  const LIVE = "Rafi \\(du\\) — Live";
+  const LIVE = "Live von Rafi \\(du\\)";
   const running = { id: "capture" } as MediaStream;
 
   it("browser: a picker gave no sound", async () => {
@@ -519,8 +481,8 @@ describe("the own Live's tile", () => {
     Object.assign(fixture.voice, { sharing: true, localScreen: running });
     expect(tile(LIVE)).toBe("");
     fixture.voice.sourceAudio = { s: "sharing" };
-    expect(tile(LIVE)).toBe("Ton wird mitgesendet");
+    expect(tile(LIVE)).toBe("");
     fixture.voice.sourceAudio = { s: "unavailable" };
-    expect(tile(LIVE)).toBe("Kein Live-Ton freigegeben · Video läuft weiter");
+    expect(tile(LIVE)).toBe("Ohne Ton: Der Browser hat keinen freigegeben.");
   });
 });

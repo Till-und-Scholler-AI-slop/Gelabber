@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import {
   logout,
   retrySession,
+  TRYING_MS,
   useSession,
   useSessionProblems,
 } from "../auth/session.ts";
@@ -33,9 +34,7 @@ export function SessionRecoveryNotice({ children }: { children: ReactNode }) {
 }
 
 function useOnline(): boolean {
-  const [online, setOnline] = useState(() =>
-    typeof navigator === "undefined" ? true : navigator.onLine,
-  );
+  const [online, setOnline] = useState(() => navigator.onLine);
   useEffect(() => {
     const update = () => setOnline(navigator.onLine);
     window.addEventListener("online", update);
@@ -63,10 +62,13 @@ function SessionCheckFailed() {
   const { seconds, start } = useCooldown(firstWait);
   // Read out once per planned retry; the visible countdown is not.
   const [planned, setPlanned] = useState(firstWait);
+  // Close checks read as one: nothing flickers or is read out at each.
+  const trying = planned > 0 && planned * 1000 <= TRYING_MS;
+  const checkingNow = checking && !trying;
   useEffect(
     () =>
       useSessionProblems.subscribe((state, before) => {
-        if (state.retryAt === before.retryAt) return;
+        if (state.retryAt === before.retryAt || state.retryAt === null) return;
         const wait = secondsUntil(state.retryAt);
         setPlanned(wait);
         start(wait);
@@ -84,14 +86,14 @@ function SessionCheckFailed() {
         </p>
         <p className="session-recovery__status">
           <span aria-hidden="true">
-            {checking
+            {checking || trying
               ? t("recovery.checking")
               : seconds > 0
                 ? t("recovery.retryIn", { seconds })
                 : null}
           </span>
           <span role="status" className="sr-only">
-            {checking
+            {checking || trying
               ? t("recovery.checking")
               : planned > 0
                 ? t("recovery.retryInSeconds", { count: planned })
@@ -102,7 +104,7 @@ function SessionCheckFailed() {
           <Button
             variant="primary"
             size="lg"
-            pending={checking}
+            pending={checkingNow}
             pendingLabel={t("recovery.checking")}
             onClick={() => void retrySession()}
           >

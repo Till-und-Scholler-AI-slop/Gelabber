@@ -7,17 +7,12 @@ import { clearToasts, useToasts } from "../components/toasts.ts";
 import { displayedPoll, vote } from "./polls.ts";
 import { applyChannelEvent, messageQueryOptions } from "./queries.ts";
 import type { Message, MessagePage, Poll } from "./types.ts";
+import { fakeUser } from "../auth/user.testing.ts";
 
-const user = {
-  id: "me",
-  name: "Ada",
-  username: "ada",
-  username_chosen: true,
+const user = fakeUser("me", "Ada", {
   email: "ada@test.invalid",
-  locale: "de",
-  avatar_url: null,
   created_at: "2026-10-05T00:00:00Z",
-};
+});
 type PollMessage = Message & { poll: Poll };
 
 /** The poll at `revision`, where Bob chose `bob` and the reader `mine`;
@@ -48,11 +43,7 @@ function at(revision: number, bob: number, mine?: number[]): PollMessage {
     },
   };
 }
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
+const json = (body: unknown, status = 200) => Response.json(body, { status });
 
 let client: QueryClient;
 /** The requests for a vote, each waiting for its answer. */
@@ -155,7 +146,7 @@ describe("voting", () => {
     );
     await vi.waitFor(() =>
       expect(useToasts.getState().toasts.map(({ message }) => message)).toEqual(
-        ["Deine Stimme wurde nicht gespeichert. Diese Umfrage ist beendet."],
+        ["Stimme nicht gespeichert. Diese Umfrage ist beendet."],
       ),
     );
     expect(cached().poll).toEqual(page.poll);

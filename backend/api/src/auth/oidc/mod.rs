@@ -22,6 +22,7 @@ use url::Url;
 
 use crate::config::{GOOGLE_ISSUER, OidcConfig, OidcProvider, is_loopback_url};
 use crate::error::ApiError;
+use crate::upstream::read_capped;
 
 pub use id_token::Claims;
 
@@ -194,7 +195,7 @@ impl Oidc {
             .await
             .map_err(|err| unavailable(provider, "token", err.without_url()))?;
         let status = response.status();
-        let body = read_capped(response)
+        let body = read_capped(response, BODY_MAX)
             .await
             .map_err(|reason| unavailable(provider, "token", reason))?;
         let answer: TokenAnswer = serde_json::from_slice(&body).unwrap_or_default();
@@ -232,7 +233,7 @@ impl Oidc {
         if !status.is_success() {
             return Err(unavailable(provider, what, format_args!("status {status}")));
         }
-        read_capped(response)
+        read_capped(response, BODY_MAX)
             .await
             .map_err(|reason| unavailable(provider, what, reason))
     }
@@ -299,28 +300,6 @@ fn unavailable(provider: &OidcProvider, what: &str, reason: impl std::fmt::Displ
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// The whole body, refused once it passes [`BODY_MAX`].
-async fn read_capped(mut response: reqwest::Response) -> Result<Vec<u8>, String> {
-    if response
-        .content_length()
-        .is_some_and(|length| length > BODY_MAX)
-    {
-        return Err("body too large".to_owned());
-    }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|err| format!("body: {}", err.without_url()))?
-    {
-        if (bytes.len() + chunk.len()) as u64 > BODY_MAX {
-            return Err("body too large".to_owned());
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    Ok(bytes)
 }
 
 #[cfg(test)]

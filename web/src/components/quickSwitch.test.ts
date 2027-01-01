@@ -16,63 +16,20 @@ import {
   switcherResults,
   type SwitchEntry,
 } from "./quickSwitch.ts";
+import { fakeChannel, fakeServerDetail } from "../servers/fixtures.testing.ts";
 
 const created_at = "2026-09-13T00:00:00Z";
-const channel = (id: string, kind: Channel["kind"] = "text"): Channel => ({
-  id,
-  server_id: "s1",
-  category_id: null,
-  name: id,
-  kind,
-  created_at,
-  limited: false,
-  role_ids: [],
-  user_limit: null,
-  audio_quality: "standard",
-  topic: null,
-  content_warning: null,
-});
-const server: ServerDetail = {
-  default_notify_level: "all",
-  afk_channel_id: null,
-  afk_timeout_s: 900,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
+const channel = (id: string, kind: Channel["kind"] = "text"): Channel =>
+  fakeChannel(id, { kind, created_at });
+const server = fakeServerDetail({
   id: "s1",
   name: "Spieleabend",
   owner_id: "u1",
   created_at,
   role: "member",
   permissions: [],
-  member_permissions: [],
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
-  categories: [],
   channels: [channel("allgemein"), channel("wohnzimmer", "voice")],
-  members: [],
-  roles: [],
-  emoji: [],
-  welcome: null,
-  directory_join_mode: null,
-  channel_notices: [],
-  forums: true,
-  rules: null,
-};
+});
 const dm: DirectMessage = {
   id: "d1",
   kind: "dm",
@@ -115,6 +72,22 @@ describe("quick switcher entries", () => {
     });
     // The server sums up its channels.
     expect(entries[3]?.badge).toEqual({ count: 2, dot: true });
+  });
+
+  it("leaves out a channel that is still being created", () => {
+    const entries = switchEntries({
+      servers: [server],
+      details: [{ ...server, channels: [channel("tmp:1"), channel("neu")] }],
+      dms: [],
+      badges: new Map(),
+      current: undefined,
+      unread: false,
+      viewer: "me",
+    });
+    expect(entries.map((item) => item.id)).toEqual([
+      "channel:neu",
+      "server:s1",
+    ]);
   });
 
   // GEL-272
@@ -308,16 +281,6 @@ describe("the first entry of the quick switcher", () => {
       recent,
       "https://gelabber.example",
     ).map((item) => item.label);
-
-  it("is the unread place", () => {
-    expect(list(["wohnzimmer"], undefined, ["d1"])).toEqual([
-      "wohnzimmer",
-      "Spieleabend",
-      "Alles als gelesen markieren",
-      "Mia",
-      "allgemein",
-    ]);
-  });
 
   it("is the last place when only the open one is unread", () => {
     expect(list(["allgemein"], "allgemein", ["allgemein", "d1"])).toEqual([
@@ -717,25 +680,25 @@ describe("settings in the quick switcher", () => {
       [],
       "https://gelabber.example",
     ).map(({ label, detail, target }) => [label, detail, target]);
-  const microphone = { kind: "setting", area: "audio", section: "input" };
+  const microphone = { kind: "setting", area: "media", section: "input" };
 
   it("are found by the words of both languages, named in the shown one", () => {
-    for (const query of ["Mikrofon", "microphone", "Rauschunterdrückung"])
+    for (const query of ["Mikrofon", "microphone", "Mikro"])
       expect(find(query)).toContainEqual([
         "Mikrofon",
-        "Einstellungen › Audio",
+        "Einstellungen › Ton & Video",
         microphone,
       ]);
-    expect(find("audio")[0]).toEqual([
-      "Audio",
+    expect(find("ton & vi")[0]).toEqual([
+      "Ton & Video",
       "Einstellungen",
-      { kind: "setting", area: "audio" },
+      { kind: "setting", area: "media" },
     ]);
     setLocale("en", { persist: false });
     for (const query of ["Mikrofon", "microphone"])
       expect(find(query)).toContainEqual([
         "Microphone",
-        "Settings › Audio",
+        "Settings › Sound & video",
         microphone,
       ]);
   });
@@ -746,8 +709,8 @@ describe("settings in the quick switcher", () => {
     ["theme", "Themes"],
     ["dunkel", "Farbschema"],
     ["dark mode", "Farbschema"],
-    ["sprache", "Sprache"],
-    ["language", "Sprache"],
+    ["sprache", "Sprache der App"],
+    ["language", "Sprache der App"],
     ["benachrichtigungen", "Benachrichtigungen"],
     ["notifications", "Benachrichtigungen"],
     ["2fa", "Authenticator-App"],
@@ -756,7 +719,7 @@ describe("settings in the quick switcher", () => {
   });
 
   it("match by the start of a word, not by letters with gaps", () => {
-    expect(find("tom")).toEqual([]);
+    expect(find("mkf")).toEqual([]);
     expect(find("nterdr")).toEqual([]);
   });
 

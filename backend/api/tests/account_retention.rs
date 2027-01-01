@@ -3,7 +3,7 @@
 //! deletion with its servers handed on. Time passes by writing older days
 //! into `users.last_seen_on` and `retention_delete_on`.
 
-use crate::common;
+use crate::common::{self, PASSWORD, create_server, join_by_code as join};
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -19,7 +19,6 @@ use uuid::Uuid;
 
 use common::Client;
 
-const PASSWORD: &str = "correct horse";
 const LENA: &str = "lena@example.test";
 const TOM: &str = "tom@example.test";
 
@@ -45,20 +44,13 @@ fn memory() -> Mailer {
 async fn registered(state: &AppState, email: &str, name: &str) -> Client {
     let mut plain = state.clone();
     plain.mail = None;
-    let mut client = Client::from_state(plain);
-    client.bootstrap().await;
-    let res = client.register(email, PASSWORD, name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let client = common::registered(&plain, email, name).await;
     sqlx::query("UPDATE users SET email_verified_at = now(), locale = 'en' WHERE email = $1")
         .bind(email)
         .execute(&state.db)
         .await
         .unwrap();
-    let mut moved = Client::from_state(state.clone());
-    moved.jar = client.jar.clone();
-    moved.csrf = client.csrf.clone();
-    moved.user_id = client.user_id.clone();
-    moved
+    common::moved(&client, state)
 }
 
 fn id(client: &Client) -> Uuid {
@@ -113,7 +105,7 @@ async fn pass(state: &AppState) {
     retention::pass(state).await.unwrap();
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn with_the_rule_off_nothing_happens(pool: PgPool) {
     let mailer = memory();
     let mut state = state(pool.clone(), Some(mailer.clone()));
@@ -126,7 +118,7 @@ async fn with_the_rule_off_nothing_happens(pool: PgPool) {
     assert!(mailer.outbox().is_empty());
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_unused_account_is_warned_once_and_reminded_once(pool: PgPool) {
     let mailer = memory();
     let state = state(pool.clone(), Some(mailer.clone()));
@@ -185,7 +177,7 @@ async fn an_unused_account_is_warned_once_and_reminded_once(pool: PgPool) {
     assert!(deleted(&pool, tom).await);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_account_is_not_deleted_before_both_mails_went_out(pool: PgPool) {
     let mailer = memory();
     let state = state(pool.clone(), Some(mailer.clone()));
@@ -208,7 +200,7 @@ async fn an_account_is_not_deleted_before_both_mails_went_out(pool: PgPool) {
     assert_eq!(mailer.outbox().len(), 1);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_mail_the_relay_refused_is_sent_on_a_later_pass(pool: PgPool) {
     let refusing = Mailer::refusing(&url::Url::parse("https://chat.example.org/").unwrap());
     let state = state(pool.clone(), Some(refusing));
@@ -227,7 +219,7 @@ async fn a_mail_the_relay_refused_is_sent_on_a_later_pass(pool: PgPool) {
     assert_eq!(mailer.outbox().len(), 1);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn signing_in_keeps_the_account(pool: PgPool) {
     let mailer = memory();
     let state = state(pool.clone(), Some(mailer.clone()));
@@ -252,7 +244,7 @@ async fn signing_in_keeps_the_account(pool: PgPool) {
     assert_eq!(mailer.outbox().len(), 1);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn using_a_session_keeps_the_account(pool: PgPool) {
     let state = state(pool.clone(), Some(memory()));
     let mut tom = registered(&state, TOM, "Tom").await;
@@ -272,7 +264,7 @@ async fn using_a_session_keeps_the_account(pool: PgPool) {
     assert_eq!(schedule(&pool, tom_id).await, (None, 0));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn using_a_session_at_its_end_keeps_the_account(pool: PgPool) {
     let state = state(pool.clone(), Some(memory()));
     let mut tom = registered(&state, TOM, "Tom").await;
@@ -299,7 +291,7 @@ async fn using_a_session_at_its_end_keeps_the_account(pool: PgPool) {
     assert_eq!(seen, today(&pool).await);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn registering_a_pending_address_again_starts_afresh(pool: PgPool) {
     let state = state(pool.clone(), Some(memory()));
     let mut first = Client::from_state(state.clone());
@@ -328,11 +320,8 @@ async fn registering_a_pending_address_again_starts_afresh(pool: PgPool) {
 }
 
 async fn server_of(owner: &mut Client, name: &str) -> (Uuid, String) {
-    let res = owner
-        .send(Method::POST, "/api/servers", Some(json!({ "name": name })))
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let id = res.body["id"].as_str().unwrap().to_owned();
+    let res = create_server(owner, name).await;
+    let id = res["id"].as_str().unwrap().to_owned();
     let invite = owner
         .send(
             Method::POST,
@@ -347,13 +336,6 @@ async fn server_of(owner: &mut Client, name: &str) -> (Uuid, String) {
     )
 }
 
-async fn join(client: &mut Client, code: &str) {
-    let res = client
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-}
-
 async fn owner_of(pool: &PgPool, server: Uuid) -> Option<Uuid> {
     sqlx::query_scalar("SELECT owner_id FROM servers WHERE id = $1")
         .bind(server)
@@ -362,7 +344,7 @@ async fn owner_of(pool: &PgPool, server: Uuid) -> Option<Uuid> {
         .unwrap()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn servers_go_to_the_highest_role_then_the_longest_member(pool: PgPool) {
     let mailer = memory();
     let state = state(pool.clone(), Some(mailer.clone()));
@@ -456,7 +438,7 @@ async fn servers_go_to_the_highest_role_then_the_longest_member(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn operators_exports_and_disabled_accounts_are_skipped(pool: PgPool) {
     let mailer = memory();
     let state = state(pool.clone(), Some(mailer.clone()));
@@ -494,7 +476,7 @@ async fn operators_exports_and_disabled_accounts_are_skipped(pool: PgPool) {
     assert!(mailer.outbox().is_empty());
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn without_mail_betrieb_lists_the_accounts_due_and_they_go_on_the_date(pool: PgPool) {
     let state = state(pool.clone(), None);
     let mut lena = registered(&state, LENA, "Lena").await;

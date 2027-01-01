@@ -8,7 +8,12 @@ import type { MediaSender, ReceivedSource } from "./mediasoupConnection.ts";
 import { useVoice, voiceMicrophones } from "./session.ts";
 import { showsMuted } from "./voiceStore.ts";
 import { useMediaSettings } from "./settings.ts";
-import { noteSilentMic, resetSilentMic, signalLevel } from "./silentMic.ts";
+import {
+  meterPercent,
+  noteSilentMic,
+  resetSilentMic,
+  signalLevel,
+} from "./silentMic.ts";
 
 /** RMS share of full scale (about -34 dBFS) that counts as speech; the
  * readers below all report on that scale. */
@@ -40,6 +45,18 @@ export const useSpeakingStore = create<SpeakingState>(() => ({
   call: null,
   users: NOBODY,
 }));
+
+/** What the own microphone sends right now, 0 to 100 as a level meter shows
+ * it, for the call bar's microphone; 0 outside a call and while muted. In
+ * steps of five, so that a steady voice draws nothing again. */
+export const useOwnLevel = create<{ level: number }>(() => ({ level: 0 }));
+
+const LEVEL_STEP = 5;
+
+function publishOwnLevel(rms: number): void {
+  const level = Math.round(meterPercent(rms) / LEVEL_STEP) * LEVEL_STEP;
+  if (useOwnLevel.getState().level !== level) useOwnLevel.setState({ level });
+}
 
 const callKey = (serverId: string, channelId: string) =>
   `${serverId}/${channelId}`;
@@ -360,7 +377,9 @@ export function watchSpeaking(): () => void {
     const now = performance.now();
     for (const [user, level] of levels)
       if (level >= SPEAKING_LEVEL) lastLoud.set(user, now);
-    if (self && (showsMuted(after) || after.deafened)) lastLoud.delete(self);
+    const silenced = showsMuted(after) || after.deafened;
+    if (self && silenced) lastLoud.delete(self);
+    publishOwnLevel(self && !silenced ? (levels.get(self) ?? 0) : 0);
     const users: Record<string, true> = {};
     for (const [user, at] of lastLoud) {
       if (now - at < SPEAKING_HOLD_MS) users[user] = true;
@@ -413,6 +432,7 @@ export function watchSpeaking(): () => void {
     context.dispose();
     resetSilentMic();
     publish(null, NOBODY);
+    publishOwnLevel(0);
   }
 
   const unsubscribe = useVoice.subscribe(sync);
@@ -427,6 +447,7 @@ export function watchSpeaking(): () => void {
     context.dispose();
     resetSilentMic();
     publish(null, NOBODY);
+    publishOwnLevel(0);
   };
 }
 

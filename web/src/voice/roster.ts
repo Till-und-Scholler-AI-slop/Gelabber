@@ -38,10 +38,9 @@ const sameFlags = (a: VoiceFlags, b: VoiceFlags) =>
   (a.camera ?? false) === (b.camera ?? false) &&
   a.seat === b.seat;
 
-export type LiveKind = "s";
 /** What one person is live with, and since when (`ls`, ms): a start event
  * does not say, the next snapshot does. */
-export type LiveKinds = Partial<Record<LiveKind, true>> & { since?: number };
+export type LiveKinds = { s?: true; since?: number };
 /** userId → what they are live with, in the order they went live. */
 export type LivePeople = Record<string, LiveKinds>;
 /** channelId → who is live there. */
@@ -55,8 +54,6 @@ export const EMPTY_LIVE_PEOPLE: LivePeople = Object.freeze({});
 export const EMPTY_WATCHES: Record<string, readonly string[]> = Object.freeze(
   {},
 );
-
-export const VOICE_ICON_SLOT_PX = 32;
 
 /** channelId → watcherId → the owners whose Live they watch there. */
 export type ChannelWatches = Record<string, Record<string, readonly string[]>>;
@@ -238,21 +235,16 @@ function withoutWatcher(
   return next;
 }
 
-/** `live` without `userId` in `channelId`, or only without its `kind`. */
+/** `live` without `userId` in `channelId`. */
 function withoutLive(
   live: LiveMap,
   channelId: string,
   userId: string,
-  kind?: LiveKind,
 ): LiveMap {
   const people = live[channelId];
-  const kinds = people?.[userId];
-  if (!kinds || (kind && !kinds[kind])) return live;
-  const rest: LiveKinds = { ...kinds };
-  if (kind) delete rest[kind];
+  if (!people?.[userId]) return live;
   const nextPeople = { ...people };
-  if (!kind || !rest.s) delete nextPeople[userId];
-  else nextPeople[userId] = rest;
+  delete nextPeople[userId];
   const next = { ...live };
   if (Object.keys(nextPeople).length === 0) delete next[channelId];
   else next[channelId] = nextPeople;
@@ -294,12 +286,11 @@ export function applyLiveStart(
   serverId: string,
   channelId: string,
   userId: string,
-  kind: LiveKind,
 ): void {
   useVoiceRoster.setState((state) => {
     const current = state.live[serverId] ?? EMPTY_LIVE;
     const people = current[channelId] ?? EMPTY_LIVE_PEOPLE;
-    if (people[userId]?.[kind]) return state;
+    if (people[userId]?.s) return state;
     return {
       ...state,
       live: {
@@ -308,7 +299,7 @@ export function applyLiveStart(
           ...current,
           [channelId]: {
             ...people,
-            [userId]: { ...people[userId], [kind]: true },
+            [userId]: { ...people[userId], s: true },
           },
         },
       },
@@ -316,17 +307,16 @@ export function applyLiveStart(
   });
 }
 
-/** `userId` stops being live in `channelId`: with `kind`, or at all. */
+/** `userId` stops being live in `channelId`. */
 export function applyLiveEnd(
   serverId: string,
   channelId: string,
   userId: string,
-  kind?: LiveKind,
 ): void {
   useVoiceRoster.setState((state) => {
     const current = state.live[serverId];
     if (!current) return state;
-    const next = withoutLive(current, channelId, userId, kind);
+    const next = withoutLive(current, channelId, userId);
     if (next === current) return state;
     return { ...state, live: { ...state.live, [serverId]: next } };
   });
@@ -495,12 +485,12 @@ export function applyVoiceSig(event: SigEvent): void {
       patchFlags(event.s, userId, { modDeafened: event.on === true });
       return;
     case "p":
-      if (event.k === "s") applyLiveStart(event.s, channelId, userId, event.k);
+      if (event.k === "s") applyLiveStart(event.s, channelId, userId);
       if (event.k === "v")
         patchInChannel(event.s, channelId, userId, { camera: true });
       return;
     case "u":
-      if (event.k === "s") applyLiveEnd(event.s, channelId, userId, event.k);
+      if (event.k === "s") applyLiveEnd(event.s, channelId, userId);
       if (event.k === "v")
         patchInChannel(event.s, channelId, userId, { camera: false });
       return;

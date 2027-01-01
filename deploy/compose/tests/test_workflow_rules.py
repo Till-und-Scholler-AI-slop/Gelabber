@@ -1,10 +1,10 @@
-"""Rules every workflow follows (GEL-517, formerly prose in the CI rules
-file): top-level `permissions`, a `timeout-minutes`
+"""Rules every workflow follows (GEL-517): top-level `permissions`, a `timeout-minutes`
 on every job that runs steps, and runners named by version, never `-latest`,
 so that an image change is a reviewed change. Rust comes from
 rust-toolchain.toml through the runner's rustup (GEL-545), as its only
 toolchain. Dependabot's pull requests, which are never merged, start no
-build or test (GEL-578). Service containers come from ghcr.io only (GEL-752)."""
+build or test (GEL-578). The images GitHub pulls for a job, its `container:` and
+its `services:`, come from ghcr.io only (GEL-752, GEL-757)."""
 import json
 import os
 from pathlib import Path
@@ -17,6 +17,7 @@ from test_changes import areas_outputs, areas_step
 from test_e2e_jobs import e2e_jobs
 import workflow_data
 from workflow_expressions import condition, evaluate
+import yaml
 
 # An action that installs Rust: dtolnay/rust-toolchain, actions-rs/toolchain,
 # actions-rust-lang/setup-rust-toolchain and the like.
@@ -28,6 +29,15 @@ def jobs():
     return [(name, job_id, job) for name in workflow_data.names()
             for job_id, job in workflow_data.load(name).get('jobs', {}).items()
             if 'uses' not in job]
+
+
+def limited_images(job):
+    """The images of a job's `container:` and `services:` from a registry
+    that limits the runners: every one but ghcr.io."""
+    container = job.get('container')
+    images = [container['image'] if isinstance(container, dict) else container] if container else []
+    images += [service['image'] for service in job.get('services', {}).values()]
+    return [image for image in images if not image.startswith('ghcr.io/')]
 
 
 class WorkflowRulesTest(unittest.TestCase):
@@ -45,15 +55,31 @@ class WorkflowRulesTest(unittest.TestCase):
                   if re.search(r'-latest\b', str(job.get('runs-on', '')))]
         self.assertEqual(latest, [], 'Name runners by version (ubuntu-26.04), never -latest.')
 
-    def test_service_containers_come_from_ghcr(self):
+    def test_containers_and_services_come_from_ghcr(self):
         # The runner pulls them before the first step, from the one registry
-        # named: when that refuses, the job fails before any test (GEL-752).
-        found = [f'{name}: {job_id}: {service["image"]}' for name, job_id, job in jobs()
-                 for service in job.get('services', {}).values()
-                 if not service['image'].startswith('ghcr.io/')]
-        self.assertEqual(found, [], 'Docker Hub and public.ecr.aws limit the runners. Start the service in a step '
-                                    'that pulls with .github/workflows/scripts/pull-official-images.sh, as '
-                                    'start-databases.sh does.')
+        # named: when that refuses, the job fails before any test (GEL-752)
+        # or package (GEL-757).
+        found = [f'{name}: {job_id}: {image}' for name, job_id, job in jobs() for image in limited_images(job)]
+        self.assertEqual(found, [], 'Docker Hub and public.ecr.aws limit the runners. Start the image in a step that '
+                                    'pulls with .github/workflows/scripts/pull-official-images.sh: a service as '
+                                    'start-databases.sh does, the container of a job with start-build-container.sh.')
+
+    def test_the_rule_reads_every_place_of_an_image(self):
+        # No workflow has a `container:` of its own any more.
+        ghcr, ecr = 'ghcr.io/${{ github.repository }}/ci:1', 'public.ecr.aws/docker/library/ubuntu:26.04'
+        for job, expected in (({}, []),
+                              ({'container': ecr}, [ecr]),
+                              ({'container': 'ubuntu:26.04'}, ['ubuntu:26.04']),
+                              ({'container': {'image': ecr, 'options': '--privileged'}}, [ecr]),
+                              # Where it comes from cannot be read here.
+                              ({'container': '${{ matrix.image }}'}, ['${{ matrix.image }}']),
+                              ({'container': ghcr}, []),
+                              ({'container': {'image': ghcr}}, []),
+                              ({'services': {'redis': {'image': ecr}, 'minio': {'image': ghcr}}}, [ecr]),
+                              ({'container': 'ubuntu:26.04', 'services': {'redis': {'image': ecr}}},
+                               ['ubuntu:26.04', ecr])):
+            with self.subTest(job=job):
+                self.assertEqual(limited_images(job), expected)
 
     def test_rust_comes_from_rust_toolchain_toml(self):
         # An action's pin goes stale when its upstream branch is rebuilt, and
@@ -65,6 +91,66 @@ class WorkflowRulesTest(unittest.TestCase):
                  if RUST_ACTION.search(step.get('uses', '')) or channel in str(step)]
         self.assertEqual(found, [], 'Install Rust with `.github/workflows/scripts/rust-toolchain.sh '
                                     '[component...]`; it takes the version from rust-toolchain.toml.')
+
+
+# Notes the workflow it reads from stdin, if it is given the shellcheck that
+# reads the scripts; fails on the one FAULTY names.
+FAKE_ACTIONLINT = r'''#!/usr/bin/env python3
+import json, os, sys
+if sys.argv[-1] == '-' and '-shellcheck' in sys.argv:
+    name = sys.argv[sys.argv.index('-stdin-filename') + 1]
+    with open(os.environ['LOG'], 'a') as log:
+        log.write(json.dumps([os.path.basename(name), sys.stdin.read()]) + '\n')
+    sys.exit(os.path.basename(name) == os.environ['FAULTY'])
+'''
+
+
+def run_scripts(name, workflow):
+    """(workflow file, shell, script) of every `run:` step; the shell is None
+    where GitHub picks it."""
+    def shell(owner):
+        return owner.get('defaults', {}).get('run', {}).get('shell')
+    return [(name, step.get('shell') or shell(job) or shell(workflow), step['run'])
+            for job in workflow['jobs'].values() for step in job.get('steps', []) if 'run' in step]
+
+
+class ActionlintShells(unittest.TestCase):
+    """actionlint hands shellcheck the scripts of the shells it knows and
+    leaves out the others without a word, such as those that `docker exec`
+    runs in a container (GEL-757). ci.yml shows it these workflows again with
+    bash in that place."""
+
+    def lint(self, faulty=''):
+        step = next(step for step in workflow_data.load('ci.yml')['jobs']['deploy']['steps']
+                    if step.get('name') == 'Check workflows with actionlint')
+        with tempfile.TemporaryDirectory() as tmp:
+            tools, log = Path(tmp) / 'tools', Path(tmp) / 'log'
+            tools.mkdir()
+            for name, text in (('actionlint', FAKE_ACTIONLINT), ('shellcheck', '#!/bin/sh\n')):
+                (tools / name).write_text(text)
+                (tools / name).chmod(0o755)
+            log.touch()
+            result = subprocess.run(['bash', '-e', '-c', step['run']], cwd=workflow_data.ROOT, capture_output=True,
+                                    text=True, env={**os.environ, 'RUNNER_TEMP': tmp, 'LOG': str(log),
+                                                    'FAULTY': faulty})
+            return result, [json.loads(line) for line in log.read_text().splitlines()]
+
+    def test_the_scripts_of_every_custom_shell_are_checked_as_bash(self):
+        custom = {(name, script) for name in workflow_data.names()
+                  for _, shell, script in run_scripts(name, workflow_data.load(name)) if '{0}' in (shell or '')}
+        self.assertTrue(custom)
+        result, linted = self.lint()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        checked = {(name, script) for name, text in linted
+                   for _, shell, script in run_scripts(name, yaml.safe_load(text)) if shell == 'bash'}
+        self.assertEqual(custom - checked, set())
+
+    def test_a_fault_in_any_of_them_fails_the_step(self):
+        linted = self.lint()[1]
+        self.assertTrue(linted)
+        for name, _ in linted:
+            with self.subTest(workflow=name):
+                self.assertNotEqual(self.lint(faulty=name)[0].returncode, 0)
 
 
 # rustup as the runner has it: its own stable beside what is installed.

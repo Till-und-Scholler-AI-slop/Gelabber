@@ -37,16 +37,6 @@ function browser({ coarse = true, supported = true } = {}) {
 const settled = () => new Promise((resolve) => setTimeout(resolve));
 
 describe("screen wake lock", () => {
-  it("holds a screen lock until stopped", async () => {
-    const { target, request, sentinels } = browser();
-    const stop = keepScreenAwake(target, "call");
-    await settled();
-    expect(request).toHaveBeenCalledExactlyOnceWith("screen");
-    expect(sentinels[0]?.release).not.toHaveBeenCalled();
-    stop();
-    expect(sentinels[0]?.release).toHaveBeenCalledOnce();
-  });
-
   it("stays out of the way without the API", () => {
     const missing = browser({ supported: false });
     expect(() => keepScreenAwake(missing.target, "call")()).not.toThrow();

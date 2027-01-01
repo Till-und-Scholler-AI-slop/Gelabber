@@ -277,12 +277,10 @@ fn naming() -> serde_json::Value {
 }
 
 /// `named`: what the server says of it.
-fn mention(named: Option<bool>) -> GatewayEvent {
-    let mut frame =
-        serde_json::json!({"op": "mp", "s": SERVER, "c": FORUM, "t": "Grüße", "d": naming()});
-    if let Some(named) = named {
-        frame["p"] = named.into();
-    }
+fn mention(named: bool) -> GatewayEvent {
+    let frame = serde_json::json!({
+        "op": "mp", "s": SERVER, "c": FORUM, "t": "Grüße", "d": naming(), "p": named,
+    });
     GatewayEvent::Frame(serde_json::from_value(frame).unwrap())
 }
 
@@ -296,7 +294,7 @@ fn a_mention_in_a_post_not_followed_is_announced_with_its_place() {
     client.set_event_tap(Some(std::sync::Arc::new(move |event: &EventFrame| {
         taps.lock().push((event.c, event.personal));
     })));
-    client.on_gateway(mention(Some(true)));
+    client.on_gateway(mention(true));
     let notices = client.take_notices();
     assert!(
         matches!(
@@ -311,16 +309,11 @@ fn a_mention_in_a_post_not_followed_is_announced_with_its_place() {
     assert_eq!((place.forum, place.title.as_str()), (FORUM, "Grüße"));
 }
 
-/// Through `@here` in a followed post that was quiet. A v0.32 server does
-/// not say which it is (remove in v0.34).
+/// Through `@here` in a followed post that was quiet.
 #[test]
 fn a_mention_of_everyone_in_a_post_is_not_one_of_the_account() {
     let (url, _) = routes(posts);
-    for (named, said) in [
-        (Some(false), Personal::Reply),
-        (Some(true), Personal::Named),
-        (None, Personal::Named),
-    ] {
+    for (named, said) in [(false, Personal::Reply), (true, Personal::Named)] {
         let client = client(&url);
         client.on_gateway(mention(named));
         let notices = client.take_notices();
@@ -504,11 +497,8 @@ fn a_refused_close_or_pin_says_what_failed() {
         ..PostPatch::default()
     };
     client.update_post(POST, patch);
-    let mut notices = Vec::new();
-    let start = std::time::Instant::now();
-    while notices.is_empty() && start.elapsed() < std::time::Duration::from_secs(5) {
-        notices = client.take_notices();
-    }
+    wait("the refusal", || !client.inner.notices.lock().is_empty());
+    let notices = client.take_notices();
     assert!(
         matches!(&notices[..], [Notice::Failed { failed, error, .. }]
             if *failed == gelabber_i18n::forums::post_not_saved()
@@ -525,11 +515,11 @@ fn a_message_from_mp_and_from_the_posts_topic_is_announced_once() {
     let client = client(&url);
     let event = serde_json::json!({"t": "c", "s": SERVER, "c": POST, "n": 7, "d": naming()});
     let event = || GatewayEvent::Event(serde_json::from_value(event.clone()).unwrap());
-    client.on_gateway(mention(Some(true)));
+    client.on_gateway(mention(true));
     client.write(|s| s.apply_read_states(vec![followed(1, 1, 5)]));
     client.on_gateway(event());
     assert_eq!(client.take_notices().len(), 1);
-    client.on_gateway(mention(Some(true)));
+    client.on_gateway(mention(true));
     assert_eq!(client.take_notices(), []);
 }
 

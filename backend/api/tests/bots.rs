@@ -2,7 +2,8 @@
 //! opens and what stays closed, the gateway, their rate limits, and what is
 //! left once one is deleted.
 
-use crate::common;
+use crate::common::pictures::PNG;
+use crate::common::{self, expect, registered as person};
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -17,31 +18,8 @@ use uuid::Uuid;
 use common::ws::{self, Ws, until};
 use common::{Client, Response, SESSION};
 
-/// The head of a 64x64 PNG: all the server looks at.
-const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x40\0\0\0\x40\x08\x06\0\0\0\0\0\0\0";
-
-async fn person(state: &AppState, email: &str, name: &str) -> Client {
-    let mut client = Client::from_state(state.clone());
-    client.bootstrap().await;
-    let res = client.register(email, "test-pass-123", name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
-
 fn text(value: &Value) -> String {
     value.as_str().expect("a string").to_owned()
-}
-
-async fn expect(
-    client: &mut Client,
-    status: StatusCode,
-    method: Method,
-    path: &str,
-    body: Option<Value>,
-) -> Value {
-    let res = client.send(method.clone(), path, body).await;
-    assert_eq!(res.status, status, "{method} {path}: {}", res.body);
-    res.body
 }
 
 struct Place {
@@ -179,7 +157,7 @@ async fn bot(state: &AppState, owner: &mut Client, server: &str, name: &str) -> 
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_bot_is_created_changed_and_deleted_by_who_manages_the_server(pool: PgPool) {
     let state = common::state(pool.clone());
     let mut ada = person(&state, "ada@example.com", "Ada").await;
@@ -285,7 +263,7 @@ async fn a_bot_is_created_changed_and_deleted_by_who_manages_the_server(pool: Pg
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_server_has_ten_bots_at_most(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = person(&state, "ada@example.com", "Ada").await;
@@ -320,7 +298,7 @@ async fn a_server_has_ten_bots_at_most(pool: PgPool) {
 
 /// Bob manages the server with a role in the middle: he gives a bot no role
 /// from above it, and gets no token that does or reads more than he does.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn nobody_gains_rights_through_a_bot(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = person(&state, "ada@example.com", "Ada").await;
@@ -365,7 +343,7 @@ async fn nobody_gains_rights_through_a_bot(pool: PgPool) {
     expect(&mut ada, StatusCode::OK, Method::POST, &token, None).await;
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_bot_works_in_its_channels(pool: PgPool) {
     let state = common::state(pool.clone());
     let mut ada = person(&state, "ada@example.com", "Ada").await;
@@ -481,7 +459,7 @@ async fn a_bot_works_in_its_channels(pool: PgPool) {
 
 /// Every route a token opens answers a bot in another server, and in a
 /// channel its roles do not show, as it answers a person who is not in it.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_bot_reaches_nothing_outside_its_server_and_roles(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = person(&state, "ada@example.com", "Ada").await;
@@ -579,7 +557,7 @@ fn routes() -> BTreeSet<String> {
     found
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn every_other_route_answers_403_to_a_bot(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = person(&state, "ada@example.com", "Ada").await;
@@ -629,7 +607,7 @@ async fn every_other_route_answers_403_to_a_bot(pool: PgPool) {
     assert!(wrong.is_empty(), "open to bots: {wrong:#?}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_token_goes_alone_and_only_while_it_is_valid(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = person(&state, "ada@example.com", "Ada").await;
@@ -673,7 +651,7 @@ async fn a_token_goes_alone_and_only_while_it_is_valid(pool: PgPool) {
     assert_eq!(history["messages"][0]["author"]["bot"], true, "{history}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn nobody_befriends_messages_or_removes_a_bot_as_a_person(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = person(&state, "ada@example.com", "Ada").await;
@@ -713,7 +691,7 @@ async fn nobody_befriends_messages_or_removes_a_bot_as_a_person(pool: PgPool) {
 }
 
 /// The directory, invites and the account's own list count people.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn member_counts_leave_bots_out(pool: PgPool) {
     let state = crate::directory::directory_state(pool);
     let mut ada = person(&state, "ada@example.com", "Ada").await;
@@ -745,7 +723,7 @@ async fn member_counts_leave_bots_out(pool: PgPool) {
 
 /// The owner's statistics (GEL-288) count people: neither a bot nor what it
 /// wrote.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_statistics_leave_bots_out(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = person(&state, "ada@example.com", "Ada").await;
@@ -779,7 +757,7 @@ async fn the_statistics_leave_bots_out(pool: PgPool) {
     assert_eq!(stats["weeks"][0]["leaves"], 0, "{stats}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_bot_has_its_own_message_limit(pool: PgPool) {
     let state = common::state_with(pool, &[("API_RATE_MSG_PER_MIN", "2")]);
     let mut ada = person(&state, "ada@example.com", "Ada").await;
@@ -800,7 +778,7 @@ async fn a_bot_has_its_own_message_limit(pool: PgPool) {
     expect(&mut ada, StatusCode::CREATED, Method::POST, &messages, hers).await;
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_bot_hears_its_server_on_the_gateway_and_nothing_else(pool: PgPool) {
     let state = common::ws_state(pool);
     let addr = common::serve_ws_state(state.clone()).await;
@@ -815,11 +793,8 @@ async fn a_bot_hears_its_server_on_the_gateway_and_nothing_else(pool: PgPool) {
     let mut socket = bot.connect(addr).await;
     let scope = json!({ "op": "s", "s": home.server, "c": home.channel });
     ws::send(&mut socket, scope).await;
-    let frames = frames_until(&mut socket, |f| f["op"] == "ok").await;
-    assert!(
-        frames.iter().all(|f| f["op"] == "ok" || f["op"] == "h"),
-        "{frames:?}"
-    );
+    let (_, frames) = ws::until_skipping(&mut socket, |f| f["op"] == "ok").await;
+    assert!(frames.is_empty(), "{frames:?}");
     let (server, channel): (Uuid, Uuid) =
         (home.server.parse().unwrap(), home.channel.parse().unwrap());
     publish_channel(
@@ -867,11 +842,18 @@ async fn a_bot_hears_its_server_on_the_gateway_and_nothing_else(pool: PgPool) {
     })
     .await;
     assert_eq!(online, None);
+    // Nor does anyone see it go.
+    socket.close(None).await.ok();
+    let gone = ws::within(&mut hers, std::time::Duration::from_millis(300), |f| {
+        f["op"] == "p" && f.to_string().contains(&bot.id)
+    })
+    .await;
+    assert_eq!(gone, None);
 }
 
 /// A bot has no route to the events (GEL-280), so it hears nothing of them,
 /// live or on catching up.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_bot_hears_nothing_of_events(pool: PgPool) {
     let state = common::ws_state(pool);
     let addr = common::serve_ws_state(state.clone()).await;
@@ -904,14 +886,14 @@ async fn a_bot_hears_nothing_of_events(pool: PgPool) {
     let mut back = bot.connect(addr).await;
     let again = json!({ "op": "s", "s": place.server, "n": start["n"], "ep": start["ep"] });
     ws::send(&mut back, again).await;
-    let missed = frames_until(&mut back, |f| f["op"] == "ok").await;
+    let (_, missed) = ws::until_skipping(&mut back, |f| f["op"] == "ok").await;
     assert!(missed.iter().any(|f| f["op"] == "e"), "{missed:?}");
     assert!(missed.iter().all(|f| f["d"] != changed), "{missed:?}");
 }
 
 /// What `docs/native/bot-api.md` says about writing in a forum (GEL-272), a
 /// media channel (GEL-276), their posts and a channel the bot does not see.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_bot_writes_in_open_posts_it_sees_and_nowhere_else_in_a_forum(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = person(&state, "ada@example.com", "Ada").await;
@@ -973,19 +955,7 @@ async fn a_bot_writes_in_open_posts_it_sees_and_nowhere_else_in_a_forum(pool: Pg
     }
 }
 
-async fn frames_until(ws: &mut Ws, last: impl Fn(&Value) -> bool) -> Vec<Value> {
-    let mut frames = Vec::new();
-    loop {
-        let frame = ws::recv(ws).await;
-        let done = last(&frame);
-        frames.push(frame);
-        if done {
-            return frames;
-        }
-    }
-}
-
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_new_token_and_a_deletion_end_the_bots_sockets(pool: PgPool) {
     let state = common::ws_state(pool);
     let addr = common::serve_ws_state(state.clone()).await;

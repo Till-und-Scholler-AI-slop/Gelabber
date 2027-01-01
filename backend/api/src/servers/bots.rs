@@ -519,7 +519,7 @@ async fn remove(
         Entry::new(Action::ServerBotDelete).user(bot_id),
     )
     .await?;
-    moderation::after_removal(&state, &mut tx, server_id, bot_id, "not_found").await?;
+    moderation::after_removal(&state, &mut tx, server_id, &[bot_id], "not_found").await?;
     publish_left(&state, server_id, bot_id).await;
     session::end(&state, tx, &[token], EndReason::Deleted).await?;
     for key in &avatar {

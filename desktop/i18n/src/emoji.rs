@@ -7,13 +7,12 @@ use crate::{Locale, get};
 
 crate::strings! {
     picker_search = "Emoji suchen" | "Search emoji";
-    picker_groups = "Kategorien" | "Categories";
     picker_tone = "Hautfarbe" | "Skin tone";
-    picker_grid_label = "Emoji-Auswahl" | "Emoji picker";
     picker_server = "Emojis dieses Servers" | "This server’s emoji";
     picker_frequent = "Häufig verwendet" | "Frequently used";
-    picker_loading = "Emoji-Auswahl wird geladen…" | "Loading emoji picker…";
-    picker_load_failed = "Die Emoji-Auswahl konnte nicht geladen werden." | "Couldn’t load the emoji picker.";
+    picker_none = "Kein Emoji gefunden" | "No emoji found";
+    /// After a row of reactions, all of the emoji.
+    picker_more = "Mehr" | "More";
 }
 
 /// The skin tones: the default, then light to dark.
@@ -38,19 +37,10 @@ pub fn tones() -> [&'static str; 6] {
     }
 }
 
-/// "{count} Emojis gefunden" (one and other read the same in both).
-pub fn picker_found(count: u64) -> String {
-    let n = crate::intl::count(count);
-    match get() {
-        Locale::De => format!("{n} Emojis gefunden"),
-        Locale::En => format!("{n} emoji found"),
-    }
-}
-
-/// The licence link: "Unicode {version} / CLDR {cldr} – Lizenz".
+/// The licence link: "Lizenz von Unicode {version} und CLDR {cldr}".
 pub fn picker_licence(version: &str, cldr: &str) -> String {
     match get() {
-        Locale::De => format!("Unicode {version} / CLDR {cldr} – Lizenz"),
-        Locale::En => format!("Unicode {version} / CLDR {cldr} – licence"),
+        Locale::De => format!("Lizenz von Unicode {version} und CLDR {cldr}"),
+        Locale::En => format!("Licence of Unicode {version} and CLDR {cldr}"),
     }
 }

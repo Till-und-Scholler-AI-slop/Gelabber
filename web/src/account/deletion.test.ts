@@ -5,13 +5,13 @@ import { endAccount } from "../auth/session.ts";
 import type { Server } from "../servers/types.ts";
 import { leaveVoice } from "../voice/session.ts";
 import {
-  deletionRefusal,
   leaveAccount,
   onDeletionRefused,
   ownedServers,
   ownedServersOf,
   submitDeletion,
 } from "./deletion.ts";
+import { fakeServer } from "../servers/fixtures.testing.ts";
 
 vi.mock("../auth/session.ts", () => ({ endAccount: vi.fn() }));
 vi.mock("../voice/session.ts", () => ({ leaveVoice: vi.fn() }));
@@ -21,37 +21,15 @@ beforeEach(() => {
   vi.mocked(leaveVoice).mockReset();
 });
 
-const server = (id: string, role: Server["role"]): Server => ({
-  default_notify_level: "all",
-  afk_channel_id: null,
-  afk_timeout_s: 900,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
-  id,
-  name: `Server ${id}`,
-  owner_id: "owner",
-  created_at: "2026-10-01T10:00:00Z",
-  role,
-  permissions: [],
-  member_permissions: [],
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
-});
+const server = (id: string, role: Server["role"]): Server =>
+  fakeServer({
+    id,
+    name: `Server ${id}`,
+    owner_id: "owner",
+    created_at: "2026-10-01T10:00:00Z",
+    role,
+    permissions: [],
+  });
 
 describe("the servers in the way of a deletion", () => {
   it("are the ones the list says this account owns", () => {
@@ -169,41 +147,6 @@ describe("deleting the account", () => {
     expect(leaveVoice).not.toHaveBeenCalled();
     expect(navigate).not.toHaveBeenCalled();
   });
-
-  it("turns a refusal into what the dialog shows", () => {
-    expect(
-      deletionRefusal(
-        new ApiError("owns_servers", 409, "Servers.", {}, null, {
-          servers: [{ id: "a", name: "Wohnzimmer", member_count: 5 }],
-        }),
-      ),
-    ).toEqual({
-      kind: "owned",
-      servers: [{ id: "a", name: "Wohnzimmer", member_count: 5 }],
-    });
-    expect(
-      deletionRefusal(new ApiError("reauth_required", 403, "Sign in again.")),
-    ).toEqual({ kind: "reauth" });
-    expect(
-      deletionRefusal(
-        new ApiError("validation_failed", 422, "Invalid.", { email: "wrong" }),
-      ),
-    ).toEqual({ kind: "emailWrong" });
-    expect(
-      deletionRefusal(
-        new ApiError("validation_failed", 422, "Invalid.", {
-          email: "required",
-        }),
-      ),
-    ).toEqual({ kind: "other" });
-    expect(
-      deletionRefusal(
-        new ApiError("validation_failed", 422, "Invalid.", {
-          password: "wrong",
-        }),
-      ),
-    ).toEqual({ kind: "other" });
-  });
 });
 
 describe("the dialog Konto löschen", () => {
@@ -253,7 +196,11 @@ describe("the dialog Konto löschen", () => {
       password: "wrong",
     });
     onDeletionRefused(wrong, dialog);
-    expect(taken).toEqual(["emailWrong", ["other", wrong]]);
+    const missing = new ApiError("validation_failed", 422, "Invalid.", {
+      email: "required",
+    });
+    onDeletionRefused(missing, dialog);
+    expect(taken).toEqual(["emailWrong", ["other", wrong], ["other", missing]]);
   });
 
   /** Submits `value` and records what happened. */

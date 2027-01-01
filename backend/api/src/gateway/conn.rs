@@ -5,17 +5,18 @@ use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 use axum::extract::ws::{CloseFrame, Message, Utf8Bytes, WebSocket};
-use futures_util::{SinkExt, StreamExt};
+use futures_util::{FutureExt, SinkExt, StreamExt};
 use tokio::sync::mpsc;
 use tracing::{debug, warn};
 use uuid::Uuid;
 
 use super::budget::{Admit, Class, FrameBudget};
+use super::checks::Claim;
 use super::hub::ConnId;
 use super::live::Notifier;
 use super::protocol::{
-    CatchUp, ClientFrame, HistoryCut, PresenceMode, PresenceStatus, Roster, ServerFrame, SigKind,
-    Topic,
+    CallEntry, CatchUp, ClientFrame, Event, HistoryCut, PresenceEntry, PresenceMode,
+    PresenceStatus, Roster, ServerFrame, SigKind, Topic, VoiceEntry,
 };
 use super::whiteboard::{WhiteboardChange, WhiteboardCursor, WhiteboardFrame};
 use crate::auth::session::{CurrentSession, EndReason};
@@ -30,13 +31,14 @@ use crate::typing_style;
 /// layer, which refuses a bigger one before buffering it and ends the socket.
 pub(super) const MAX_CLIENT_BYTES: usize = 16 * 1024;
 
-/// How long a socket without a voice seat goes without a session and access
-/// check while it sends and receives nothing. Revocations reach it at once
-/// through [`super::hub::Recheck`]; this bounds a lost notice (Redis down
-/// included). A socket with a seat still checks every second: each check
-/// gates a 5 s lease renewal, and renewing on a lost notice would keep a
-/// revoked user in the roster for up to this backstop instead of one tick.
-/// Seat holders are the few sockets in a call, so that poll stays cheap.
+/// How long a socket without a voice seat goes without a check of its session
+/// and everything it follows. Frames out and in are checked on their own, by
+/// what they are about. Revocations reach it at once through
+/// [`super::hub::Recheck`]; this bounds a lost notice (Redis down included).
+/// A socket with a seat still checks every second: each check gates a 5 s
+/// lease renewal, and renewing on a lost notice would keep a revoked user in
+/// the roster for up to this backstop instead of one tick. Seat holders are
+/// the few sockets in a call, so that poll stays cheap.
 const SECURITY_BACKSTOP: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// A socket with a voice seat from which nothing arrived for this long, its
@@ -73,20 +75,46 @@ enum FrameEffect {
 #[derive(Default)]
 struct Reply {
     frames: Vec<ServerFrame>,
-    subscribed: Option<Subscribed>,
+    /// One per subscribe, in their order.
+    subscribes: Vec<Answer>,
 }
+
+/// `Err` holds the frame that refuses the subscribe.
+type Answer = Result<Subscribed, Box<ServerFrame>>;
+
+/// What a subscribe asks for besides its server: the channel, or the server
+/// topic, and where to resume.
+struct Wanted {
+    channel: Option<Uuid>,
+    n: Option<u64>,
+    ep: Option<Uuid>,
+}
+
+/// Most subscribes answered under one check. Queued events get their turn
+/// after each batch, so this also bounds how long they wait for it.
+const SUBSCRIBE_BATCH: usize = 16;
 
 /// A subscribe that passed its checks, with everything it sends read while
 /// they held.
 struct Subscribed {
-    server_id: Uuid,
     topic: Topic,
     current: u64,
     epoch: Uuid,
     /// Replay or gap, then `ok`.
     texts: Vec<String>,
+    /// It replays events the client missed.
+    replays: bool,
+    snapshots: Option<Snapshots>,
+}
+
+/// Presence and voice of a server, sent after an `ok` of one of its topics.
+struct Snapshots {
+    server_id: Uuid,
     presence: Option<ServerFrame>,
     roster: Option<Roster>,
+    /// The socket's first topic of that server, or the first since a
+    /// `resync`: the client knows no roster yet, whatever [`Rosters`] says.
+    first: bool,
 }
 
 /// A message read off the socket. Text is parsed as it is read, so the
@@ -114,6 +142,7 @@ impl Held {
             }
             Inbound::Text(Some(ClientFrame::Presence { .. })) => Class::Presence,
             Inbound::Text(Some(ClientFrame::WhiteboardCursor { .. })) => Class::Cursor,
+            Inbound::Text(Some(ClientFrame::Unsubscribe { .. })) => Class::Light,
             _ => Class::Frame,
         }
     }
@@ -174,6 +203,46 @@ async fn next_inbound(
     }
 }
 
+/// Takes the subscribes of `server_id` that have already arrived behind the
+/// one in `wanted`, until another frame, a topic asked for twice or the
+/// budget ends the run: that frame waits in `held`, its turn unchanged. Waits
+/// for nothing. The end of the stream is left to the next read, which finds
+/// it again.
+fn take_arrived_subscribes(
+    stream: &mut futures_util::stream::SplitStream<WebSocket>,
+    held: &mut Option<Held>,
+    budget: &mut FrameBudget,
+    server_id: Uuid,
+    wanted: &mut Vec<Wanted>,
+) {
+    while wanted.len() < SUBSCRIBE_BATCH {
+        let inbound = match stream.next().now_or_never() {
+            Some(Some(Ok(Message::Text(text)))) => Inbound::Text(serde_json::from_str(&text).ok()),
+            Some(Some(Ok(other @ (Message::Ping(_) | Message::Binary(_))))) => {
+                Inbound::Other(other)
+            }
+            _ => return,
+        };
+        match inbound {
+            Inbound::Text(Some(ClientFrame::Subscribe { s, c, n, ep }))
+                if s == server_id
+                    && c != Some(s)
+                    && wanted.iter().all(|other| other.channel != c)
+                    && budget.admit(Class::Light, Instant::now()) == Admit::Handle =>
+            {
+                wanted.push(Wanted { channel: c, n, ep });
+            }
+            inbound => {
+                *held = Some(Held {
+                    inbound,
+                    counted: false,
+                });
+                return;
+            }
+        }
+    }
+}
+
 pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
     let user = &session.user;
     // A bot (GEL-292) only reads its server: nobody sees it come online, it
@@ -195,7 +264,7 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
         Ok(blockers) => blockers,
         Err(err) => {
             warn!(error = err.code(), user_id = %user.id, "blockers not read");
-            return detach(&state, conn, user.id).await;
+            return state.gateway.leave(conn, None).await;
         }
     };
     // The upgrade itself just checked the session.
@@ -215,6 +284,10 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
     // client opens (GEL-164); the manual mode is back first (#590).
     if person {
         announce_everywhere(&state, conn, user.id).await;
+        // Back again: the socket it replaces no longer has a say in what the
+        // others see, such as when this one reports idle.
+        let back = super::hub::Recheck::Session(session.key());
+        state.gateway.connections.end_waits(&back);
     }
 
     let mut last_client = Instant::now();
@@ -251,8 +324,22 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
     let mut close = None;
     let mut budget = FrameBudget::new(&state.limits, Instant::now());
     let mut held = None;
+    // Waiting client frames and queued events take turns (GEL-848): a client
+    // that subscribes to hundreds of topics at once gets events meanwhile.
+    // A heartbeat hands the turn to the events and waits while it is theirs,
+    // also for a held `resync`: with slow checks one is always due, and would
+    // keep both from their turn.
+    let mut events_turn = false;
+    // A `resync` off the queue, held with all events behind it until no
+    // client frame waits. The client answers it with a new subscribe per
+    // topic: for one whose first answer it does not have yet that names no
+    // position, so events queued behind the second answer would be lost.
+    let mut resync = false;
+    // Typing stops held for the message they come with, and until when.
+    let mut stops: Vec<(ServerFrame, String)> = Vec::new();
+    let mut stops_until = tokio::time::Instant::now();
     if person && greet(&state, user.id, &mut sink).await.is_err() {
-        return detach(&state, conn, user.id).await;
+        return state.gateway.leave(conn, None).await;
     }
 
     loop {
@@ -317,9 +404,23 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
                     }
                 }
             }
+            // No message came with them.
+            _ = tokio::time::sleep_until(stops_until), if !stops.is_empty() => {
+                let held = std::mem::take(&mut stops);
+                match deliver(&state, &session, user.id, conn, &mut sink, held, &mut rosters).await {
+                    Ok(true) => checked = Instant::now(),
+                    Ok(false) => {}
+                    Err(ApiError::Unauthenticated) => {
+                        close = Some(ended(&state, &session).await);
+                        break;
+                    }
+                    Err(_) => break,
+                }
+            }
             // The budget comes before the session lock: a frame over it
             // costs no database or Redis work.
-            read = next_inbound(&mut stream, &mut held, &mut budget, &state.metrics) => {
+            read = next_inbound(&mut stream, &mut held, &mut budget, &state.metrics), if !events_turn || resync || rx.is_empty() => {
+                events_turn = true;
                 let incoming = match read {
                     Read::Frame(incoming) => incoming,
                     Read::Alive => {
@@ -339,6 +440,25 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
                     }
                     continue;
                 }
+                // A heartbeat reads and changes nothing the session or access
+                // guards. It must leave `checked` alone: moving it would put
+                // off the backstop for as long as the client sends them.
+                if let Inbound::Text(Some(ClientFrame::Heartbeat)) = incoming {
+                    last_client = Instant::now();
+                    let _ = state.gateway.touch_presence(conn).await;
+                    continue;
+                }
+                // Giving a topic up reads nothing and lets nobody see more. It
+                // leaves `checked` alone, as a heartbeat does. An idle
+                // client's goes on below, where it ends the idling.
+                if let Inbound::Text(Some(ClientFrame::Unsubscribe { s, c })) = &incoming
+                    && !idle
+                {
+                    last_client = Instant::now();
+                    last_activity = Instant::now();
+                    state.gateway.unsubscribe(conn, Topic::of(*s, *c)).await;
+                    continue;
+                }
                 let mut active = false;
                 let mut reply = Reply::default();
                 let mut pong = None;
@@ -352,7 +472,22 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
                 match incoming {
                     Inbound::Text(frame) => {
                         last_client = Instant::now();
-                        match handle_text(&state, &mut session_guard, (&session, &blockers), conn, frame, &mut reply).await {
+                        let viewer = (&session, &blockers);
+                        let handled = match frame {
+                            Some(ClientFrame::Subscribe { s, c, n, ep }) => {
+                                let mut wanted = vec![Wanted { channel: c, n, ep }];
+                                if c != Some(s) {
+                                    take_arrived_subscribes(&mut stream, &mut held, &mut budget, s, &mut wanted);
+                                }
+                                reply.subscribes = subscribe(&state, &mut session_guard, viewer, conn, s, &wanted).await;
+                                // The first has paid for a frame already.
+                                let replays = |answer: &&Answer| matches!(answer, Ok(sub) if sub.replays);
+                                budget.charge_replays(reply.subscribes.iter().skip(1).filter(replays).count());
+                                Ok(FrameEffect::Activity)
+                            }
+                            frame => handle_text(&state, &mut session_guard, viewer, conn, frame, &mut reply).await,
+                        };
+                        match handled {
                             Ok(FrameEffect::Liveness) => {
                                 let _ = state.gateway.touch_presence(conn).await;
                             }
@@ -423,7 +558,8 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
                     crate::auth::session::used(&state.db, session.user.id).await;
                 }
             }
-            _ = beat.tick() => {
+            _ = beat.tick(), if !events_turn || (rx.is_empty() && !resync) => {
+                events_turn = true;
                 let mut session_guard = match session.lock_live_within(&state.gateway_db, SESSION_LOCK_WAIT).await {
                     Ok(Some(guard)) => guard,
                     Ok(None) => { close = Some(ended(&state, &session).await); break; }
@@ -458,9 +594,17 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
                     break;
                 }
             }
-            frame = rx.recv() => {
+            // Last in order, so a held `resync` goes out only once no client
+            // frame is ready.
+            frame = next_event(&mut rx, resync) => {
+                events_turn = false;
                 let Some(frame) = frame else { break };
-                let Ok(mut batch) = take_batch(frame, &mut rx, user.id, &mut blockers) else { break };
+                if matches!(frame, ServerFrame::Resync) && !resync {
+                    resync = true;
+                    continue;
+                }
+                resync = false;
+                let Ok(mut batch) = take_batch(frame, &mut rx, user.id, &mut blockers, &mut resync) else { break };
                 // Redis lost its state (GEL-164) or notices were lost: read
                 // whom the account is blocked by again, since a lost `bb`
                 // frame is one of those notices (GEL-709), and announce the
@@ -468,6 +612,7 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
                 // `resync`. Without the blockers the socket ends, as at
                 // connect.
                 if batch.iter().any(|(frame, _)| matches!(frame, ServerFrame::Resync)) {
+                    state.gateway.connections.release_all_presence(conn).await;
                     blockers = match crate::blocks::blockers_of(&state.gateway_db, user.id).await {
                         Ok(blockers) => blockers,
                         Err(err) => {
@@ -488,6 +633,19 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
                     }
                     continue;
                 }
+                // "Stopped typing" comes right before the message. Alone it
+                // waits a moment, so that both leave under one check and the
+                // message does not wait for the stop's (GEL-1079).
+                if only_stops(&batch) && stops.len() < BATCH_FRAMES {
+                    if stops.is_empty() {
+                        stops_until = tokio::time::Instant::now() + state.ws_stop_wait;
+                    }
+                    stops.append(&mut batch);
+                    continue;
+                }
+                // In their order: the held ones came first.
+                stops.append(&mut batch);
+                let batch = std::mem::take(&mut stops);
                 match deliver(&state, &session, user.id, conn, &mut sink, batch, &mut rosters).await {
                     Ok(true) => checked = Instant::now(),
                     Ok(false) => {}
@@ -501,6 +659,14 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
         }
     }
 
+    // Whoever just lost the connection is mostly back in a moment. Not so
+    // after a close with a reason: the session ended, or the process does.
+    // Nobody sees a bot come or go.
+    let place = if person && close.is_none() {
+        state.gateway.wait_to_leave(conn, user.id, session.key())
+    } else {
+        None
+    };
     let _ = tokio::time::timeout(
         std::time::Duration::from_secs(1),
         sink.send(Message::Close(close)),
@@ -523,7 +689,13 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
             let _ = state.gateway.publish_notifiers(user.id).await;
         }
     }
-    detach(&state, conn, user.id).await;
+    if person {
+        let wait = place.map(|place| (place, state.ws_offline_wait));
+        state.gateway.leave(conn, wait).await;
+    } else {
+        state.gateway.detach(conn).await;
+    }
+    debug!(user_id = %user.id, "ws disconnected");
 }
 
 /// What the account's own sockets learn as they connect.
@@ -593,17 +765,6 @@ async fn announce_on_servers(
     state.gateway.announce_servers(conn, &servers).await?;
     tx.commit().await?;
     Ok(())
-}
-
-/// Lets the socket go: its presence, subscriptions and typing.
-async fn detach(state: &AppState, conn: ConnId, user_id: Uuid) {
-    if let Some((user_id, servers, typing)) = state.gateway.detach(conn).await {
-        state
-            .gateway
-            .clear_conn(conn, user_id, &servers, &typing)
-            .await;
-    }
-    debug!(%user_id, "ws disconnected");
 }
 
 /// The socket's own idle timer, each heartbeat: `true` when it goes idle
@@ -758,9 +919,10 @@ async fn renew(
 /// `false` ends the socket. A socket with a seat checks on every tick, since
 /// a renewal follows only a passed check; one without a seat only when
 /// `forced` (a [`super::hub::Recheck`] notice) or after `SECURITY_BACKSTOP`
-/// without any check. Every frame in and every delivered batch runs the same
-/// check anyway. The transaction is read-only and ends before the renewal,
-/// which does Redis I/O and waits on the process-wide `voice_ops` mutex.
+/// without this check, which every frame in but heartbeats, whiteboard
+/// cursors and unsubscribes runs too. The transaction is read-only and ends
+/// before the renewal, which does Redis I/O and waits on the process-wide
+/// `voice_ops` mutex.
 async fn security_tick(
     state: &AppState,
     session: &CurrentSession,
@@ -832,23 +994,13 @@ async fn handle_text(
 
     match frame {
         ClientFrame::Heartbeat => {
-            // Liveness only — `last_client` was already updated in `run`.
-            // Echoing would ping-pong with the browser client, which replies
-            // to every server `h`.
+            // `run` handles it before the session check. Echoing would
+            // ping-pong with the browser client, which replies to every
+            // server `h`.
             Ok(FrameEffect::Liveness)
         }
-        ClientFrame::Subscribe { s, c, n, ep } => {
-            // The scope tells the client which subscribe to retry. A database
-            // error also fails the frame's commit, which ends the socket.
-            if let Err(err) = subscribe(state, db, viewer, conn, (s, c), (n, ep), reply).await {
-                state.gateway.unsubscribe(conn, Topic::of(s, c)).await;
-                warn!(error = err.code(), user_id = %user.id, "ws subscribe failed");
-                reply
-                    .frames
-                    .push(ServerFrame::error("internal", Some(s), c));
-            }
-            Ok(FrameEffect::Activity)
-        }
+        // `run` answers it, with those that arrived behind it.
+        ClientFrame::Subscribe { .. } => Ok(FrameEffect::Activity),
         ClientFrame::Unsubscribe { s, c } => {
             state.gateway.unsubscribe(conn, Topic::of(s, c)).await;
             Ok(FrameEffect::Activity)
@@ -908,155 +1060,266 @@ async fn handle_text(
     }
 }
 
-/// Check and register a subscribe and read everything it sends, under the
-/// server row lock. Nothing is written here: [`write_reply`] does that once
-/// the frame's transaction has ended.
+/// The answers to subscribes of one server, one each and in their order. A
+/// database error refuses them all, and fails the frame's commit, which ends
+/// the socket.
 async fn subscribe(
+    state: &AppState,
+    db: &mut sqlx::PgConnection,
+    viewer: Viewer<'_>,
+    conn: ConnId,
+    server_id: Uuid,
+    wanted: &[Wanted],
+) -> Vec<Answer> {
+    match subscribe_checked(state, db, viewer, conn, server_id, wanted).await {
+        Ok(answers) => answers,
+        Err(err) => {
+            let mut answers = Vec::with_capacity(wanted.len());
+            for want in wanted {
+                let failed = failed(state, viewer.0.user.id, conn, server_id, want.channel, &err);
+                answers.push(Err(failed.await));
+            }
+            answers
+        }
+    }
+}
+
+/// Drops the topic again. The scope in the answer tells the client which
+/// subscribe to retry.
+async fn failed(
+    state: &AppState,
+    user_id: Uuid,
+    conn: ConnId,
+    server_id: Uuid,
+    channel: Option<Uuid>,
+    err: &ApiError,
+) -> Box<ServerFrame> {
+    warn!(error = err.code(), %user_id, "ws subscribe failed");
+    let topic = Topic::of(server_id, channel);
+    state.gateway.unsubscribe(conn, topic).await;
+    Box::new(ServerFrame::error("internal", Some(server_id), channel))
+}
+
+/// Check and register the subscribes and read everything they send, under one
+/// server row lock: whoever is let in here was so at one moment, and a
+/// removal comes before or after all of them. Nothing is written here:
+/// [`write_reply`] does that once the frame's transaction has ended.
+async fn subscribe_checked(
     state: &AppState,
     db: &mut sqlx::PgConnection,
     (session, blockers): Viewer<'_>,
     conn: ConnId,
-    scope: (Uuid, Option<Uuid>),
-    resume: (Option<u64>, Option<Uuid>),
-    reply: &mut Reply,
-) -> Result<(), ApiError> {
+    server_id: Uuid,
+    wanted: &[Wanted],
+) -> Result<Vec<Answer>, ApiError> {
     let user = &session.user;
-    let (server_id, channel_id) = scope;
-    let _guard = if channel_id.is_some_and(|cid| cid == server_id) {
-        None // DM authorization below still verifies participants.
-    } else {
+    let refused = |code, channel| {
+        let refusal = ServerFrame::error(code, Some(server_id), channel);
+        Answer::Err(Box::new(refusal))
+    };
+    // A DM comes alone, and the authorization below verifies participants.
+    let in_server = wanted.iter().all(|want| want.channel != Some(server_id));
+    if in_server {
         match membership::lock_server_conn(db, server_id, false).await {
-            Ok(()) => Some(()),
+            Ok(()) => {}
             Err(ApiError::NotFound) => {
-                reply
-                    .frames
-                    .push(ServerFrame::error("not_found", Some(server_id), channel_id));
-                return Ok(());
+                return Ok(wanted
+                    .iter()
+                    .map(|want| refused("not_found", want.channel))
+                    .collect());
             }
             Err(err) => return Err(err),
         }
-    };
-    match authorize(&mut *db, user.id, server_id, channel_id).await {
-        Ok(()) => {}
-        Err(err @ (ApiError::NotFound | ApiError::ServerBlocked)) => {
-            reply
-                .frames
-                .push(ServerFrame::error(err.code(), Some(server_id), channel_id));
-            return Ok(());
-        }
-        Err(other) => return Err(other),
     }
+    let channels: Vec<Option<Uuid>> = wanted.iter().map(|want| want.channel).collect();
+    let access = authorize_all(&mut *db, user.id, server_id, &channels).await?;
+    let admitted: Vec<&Wanted> = (wanted.iter().zip(&access))
+        .filter(|(_, access)| access.is_ok())
+        .map(|(want, _)| want)
+        .collect();
+    let mut subscribed = Vec::new();
+    if !admitted.is_empty() {
+        if in_server {
+            state
+                .gateway
+                .bind_server(conn, &mut *db, server_id, user.id)
+                .await?;
+        } else if let Some(joined_at) = group_joined_at(&mut *db, server_id, user.id).await? {
+            state.gateway.mark_group(conn, server_id, joined_at).await;
+        } else {
+            state.gateway.mark_dm(conn, server_id).await;
+        }
+        subscribed = catch_up(state, db, (session, blockers), conn, server_id, &admitted).await?;
+        if session.bot.is_none() {
+            // They follow the first `ok`, and hold for every topic after it.
+            if let Some(first) = subscribed.iter_mut().find_map(|sub| sub.as_mut().ok()) {
+                first.snapshots = Some(
+                    snapshots(state, db, (session, blockers), conn, server_id, in_server).await?,
+                );
+            }
+        }
+    }
+    let mut subscribed = subscribed.into_iter();
+    Ok(wanted
+        .iter()
+        .zip(access)
+        .map(|(want, access)| match access {
+            Ok(()) => subscribed.next().expect("one per admitted topic"),
+            Err(why) => refused(why.code(), want.channel),
+        })
+        .collect())
+}
 
-    if _guard.is_some() {
-        state
-            .gateway
-            .bind_server(conn, &mut *db, server_id, user.id)
-            .await?;
-    } else if let Some(joined_at) = group_joined_at(&mut *db, server_id, user.id).await? {
-        state.gateway.mark_group(conn, server_id, joined_at).await;
-    } else {
-        state.gateway.mark_dm(conn, server_id).await;
+/// Registers topics of one server that passed their check and reads what each
+/// missed. Live events wait in the socket's catch-up queue from here on. A
+/// topic whose log cannot be read fails alone.
+async fn catch_up(
+    state: &AppState,
+    db: &mut sqlx::PgConnection,
+    viewer: Viewer<'_>,
+    conn: ConnId,
+    server_id: Uuid,
+    wanted: &[&Wanted],
+) -> Result<Vec<Answer>, ApiError> {
+    for want in wanted {
+        let topic = Topic::of(server_id, want.channel);
+        state.gateway.watch_topic(conn, server_id, topic).await;
+        state.gateway.begin_catch_up(conn, topic).await;
     }
-    let topic = Topic::of(server_id, channel_id);
-    state.gateway.watch_topic(conn, server_id, topic).await;
-    state.gateway.begin_catch_up(conn, topic).await;
-
-    let (current, epoch, plan) = state
-        .gateway
-        .events
-        .catch_up_epoch(topic, resume.0, resume.1)
-        .await?;
-    let mut texts = Vec::new();
-    match plan {
-        CatchUp::None => {}
-        CatchUp::Replay(events) => {
-            let from = state.gateway.history_from(conn, server_id).await;
-            let mut frames: Vec<ServerFrame> = events
-                .into_iter()
-                .filter_map(|event| ServerFrame::event(event).for_user(user.id, blockers))
-                .collect();
-            let owners: Vec<Uuid> = frames.iter().filter_map(ServerFrame::card_owner).collect();
-            let whole = whole_cards(&mut *db, user.id, &owners).await?;
-            for frame in &mut frames {
-                if frame.card_owner().is_some_and(|id| !whole.contains(&id)) {
-                    frame.reduce_card();
-                }
+    let logs = futures_util::future::join_all(wanted.iter().map(|want| {
+        let topic = Topic::of(server_id, want.channel);
+        state.gateway.events.catch_up_epoch(topic, want.n, want.ep)
+    }))
+    .await;
+    let mut subscribed = Vec::with_capacity(wanted.len());
+    let mut missed = Vec::new();
+    for (index, (want, log)) in wanted.iter().zip(logs).enumerate() {
+        let (current, epoch, plan) = match log {
+            Ok(log) => log,
+            Err(err) => {
+                let user_id = viewer.0.user.id;
+                let failed = failed(state, user_id, conn, server_id, want.channel, &err);
+                subscribed.push(Err(failed.await));
+                continue;
             }
-            // A replayed poll carries the choice of whoever voted last; what
-            // this account chose meanwhile on another device is read anew.
-            let polls: Vec<Uuid> = frames.iter().filter_map(ServerFrame::poll).collect();
-            if !polls.is_empty() {
-                let votes = crate::messages::polls::own_votes(&mut *db, &polls, user.id).await?;
-                for frame in &mut frames {
-                    if let Some(id) = frame.poll() {
-                        frame.set_votes(votes.get(&id).map_or(&[], Vec::as_slice));
-                    }
-                }
+        };
+        let mut texts = Vec::new();
+        let replays = matches!(plan, CatchUp::Replay(_));
+        match plan {
+            CatchUp::None => {}
+            CatchUp::Replay(events) => {
+                missed.extend(events.into_iter().map(|event| (index, event)));
             }
-            let forwards: Vec<Uuid> = frames.iter().filter_map(ServerFrame::forward).collect();
-            if !forwards.is_empty() {
-                let origins =
-                    crate::messages::forwards::origins(&mut *db, &forwards, user.id).await?;
-                for frame in &mut frames {
-                    if let Some(origin) = frame.forward().and_then(|id| origins.get(&id)) {
-                        frame.set_origin(origin);
-                    }
-                }
-            }
-            for frame in frames {
-                if session.bot.is_some() && !frame.open_to_bots() {
-                    continue;
-                }
-                let json = to_json(&frame)?;
-                if let Some((_, json)) = read_from(frame, json, from)? {
-                    texts.push(json);
-                }
+            CatchUp::Gap => {
+                let gap = ServerFrame::gap(server_id, want.channel).with_epoch(epoch);
+                texts.push(to_json(&gap)?);
             }
         }
-        CatchUp::Gap => {
-            texts.push(to_json(
-                &ServerFrame::gap(server_id, channel_id).with_epoch(epoch),
-            )?);
-        }
-    }
-    texts.push(to_json(
-        &ServerFrame::subscribed(server_id, channel_id, current).with_epoch(epoch),
-    )?);
-    if session.bot.is_some() {
-        reply.subscribed = Some(Subscribed {
-            server_id,
-            topic,
+        subscribed.push(Ok(Subscribed {
+            topic: Topic::of(server_id, want.channel),
             current,
             epoch,
             texts,
-            presence: None,
-            roster: None,
-        });
-        return Ok(());
+            replays,
+            snapshots: None,
+        }));
     }
-
-    // Presence is ephemeral: its snapshot goes out after the sequenced `ok`
-    // so it never looks like catch-up and never bumps `n`. A failure here
-    // leaves the chat subscription standing; the roster pass and later
-    // presence frames fill in. The announce stays under the server row lock:
-    // once a kick has cleared this user's presence on the server, it must not
-    // put it back.
-    // After a Redis restart the sockets only subscribe again (`resync`):
-    // the manual mode has to be back before this one announces (#590).
-    crate::presence::restore(state, Some(&mut *db), user.id).await;
-    if let Err(err) = state.gateway.announce_server(conn, server_id).await {
-        warn!(error = err.code(), "presence announce on subscribe failed");
-    }
-    let presence = match state.gateway.presence_snapshot(server_id).await {
-        Ok(snap) => ServerFrame::presence_snap(server_id, snap).for_user(user.id, blockers),
-        Err(err) => {
-            warn!(error = err.code(), "presence snapshot on subscribe failed");
-            None
+    if !missed.is_empty() {
+        for (index, json) in replay(state, db, viewer, conn, server_id, missed).await? {
+            if let Ok(sub) = &mut subscribed[index] {
+                sub.texts.push(json);
+            }
         }
-    };
+    }
+    for (want, sub) in wanted.iter().zip(&mut subscribed) {
+        let Ok(sub) = sub else { continue };
+        let ok = ServerFrame::subscribed(server_id, want.channel, sub.current);
+        sub.texts.push(to_json(&ok.with_epoch(sub.epoch))?);
+    }
+    Ok(subscribed)
+}
+
+/// Missed events of topics of one server as this account reads them, each
+/// with the index it came with, without those not for it.
+async fn replay(
+    state: &AppState,
+    db: &mut sqlx::PgConnection,
+    (session, blockers): Viewer<'_>,
+    conn: ConnId,
+    server_id: Uuid,
+    events: Vec<(usize, Event)>,
+) -> Result<Vec<(usize, String)>, ApiError> {
+    let user = &session.user;
+    let from = state.gateway.history_from(conn, server_id).await;
+    let mut frames: Vec<(usize, ServerFrame)> = events
+        .into_iter()
+        .filter_map(|(index, event)| {
+            let frame = ServerFrame::event(event).for_user(user.id, blockers)?;
+            Some((index, frame))
+        })
+        .collect();
+    let owners: Vec<Uuid> = (frames.iter())
+        .filter_map(|(_, frame)| frame.card_owner())
+        .collect();
+    let whole = whole_cards(&mut *db, user.id, &owners).await?;
+    for (_, frame) in &mut frames {
+        if frame.card_owner().is_some_and(|id| !whole.contains(&id)) {
+            frame.reduce_card();
+        }
+    }
+    // A replayed poll carries the choice of whoever voted last; what
+    // this account chose meanwhile on another device is read anew.
+    let polls: Vec<Uuid> = (frames.iter())
+        .filter_map(|(_, frame)| frame.poll())
+        .collect();
+    if !polls.is_empty() {
+        let votes = crate::messages::polls::own_votes(&mut *db, &polls, user.id).await?;
+        for (_, frame) in &mut frames {
+            if let Some(id) = frame.poll() {
+                frame.set_votes(votes.get(&id).map_or(&[], Vec::as_slice));
+            }
+        }
+    }
+    let forwards: Vec<Uuid> = (frames.iter())
+        .filter_map(|(_, frame)| frame.forward())
+        .collect();
+    if !forwards.is_empty() {
+        let origins = crate::messages::forwards::origins(&mut *db, &forwards, user.id).await?;
+        for (_, frame) in &mut frames {
+            if let Some(origin) = frame.forward().and_then(|id| origins.get(&id)) {
+                frame.set_origin(origin);
+            }
+        }
+    }
+    let mut texts = Vec::with_capacity(frames.len());
+    for (index, frame) in frames {
+        if session.bot.is_some() && !frame.open_to_bots() {
+            continue;
+        }
+        let json = to_json(&frame)?;
+        if let Some((_, json)) = read_from(frame, json, from)? {
+            texts.push((index, json));
+        }
+    }
+    Ok(texts)
+}
+
+/// Who is on the server and in its voice channels, as this account sees them.
+async fn snapshots(
+    state: &AppState,
+    db: &mut sqlx::PgConnection,
+    (session, blockers): Viewer<'_>,
+    conn: ConnId,
+    server_id: Uuid,
+    in_server: bool,
+) -> Result<Snapshots, ApiError> {
+    let user = &session.user;
+    // Read for every subscribe: the topic may be a channel the user sees only
+    // now, whose seats the last roster left out. [`write_reply`] drops it
+    // when the socket already has that list.
     let roster = match state.gateway.voice_roster(server_id).await {
-        Ok(roster) => Some(if _guard.is_some() {
-            visible(roster, &hidden_rooms(&mut *db, server_id, user.id).await?)
+        Ok(roster) => Some(if in_server {
+            roster_seen_by(&mut *db, user.id, roster).await?
         } else {
             roster
         }),
@@ -1065,16 +1328,58 @@ async fn subscribe(
             None
         }
     };
-    reply.subscribed = Some(Subscribed {
+    // The announce and the snapshot come once per server and socket: the
+    // presence frames since keep both current.
+    let connections = &state.gateway.connections;
+    let first = connections.claim_presence(conn, server_id).await;
+    let presence = if first {
+        let (announced, snap) = first_presence(state, db, user.id, conn, server_id).await;
+        if !announced || snap.is_none() {
+            connections.release_presence(conn, server_id).await;
+        }
+        snap.and_then(|snap| {
+            ServerFrame::presence_snap(server_id, snap).for_user(user.id, blockers)
+        })
+    } else {
+        None
+    };
+    Ok(Snapshots {
         server_id,
-        topic,
-        current,
-        epoch,
-        texts,
         presence,
         roster,
-    });
-    Ok(())
+        first,
+    })
+}
+
+/// Announce the socket on `server_id` and read who is there: whether the
+/// announce worked, and the snapshot unless it failed. After a failure the
+/// chat subscription stands all the same, and the next subscribe of that
+/// server tries again.
+///
+/// Presence is ephemeral: its snapshot goes out after the sequenced `ok`, so
+/// it never looks like catch-up and never bumps `n`. The announce stays under
+/// the server row lock: once a kick has cleared this user's presence on the
+/// server, it must not put it back.
+async fn first_presence(
+    state: &AppState,
+    db: &mut sqlx::PgConnection,
+    user_id: Uuid,
+    conn: ConnId,
+    server_id: Uuid,
+) -> (bool, Option<Vec<PresenceEntry>>) {
+    // After a Redis restart the sockets only subscribe again (`resync`):
+    // the manual mode has to be back before this one announces (#590).
+    crate::presence::restore(state, Some(db), user_id).await;
+    // A DM's presence set is keyed by the DM and only filled here.
+    let announced = state.gateway.announce_servers(conn, &[server_id]).await;
+    if let Err(err) = &announced {
+        warn!(error = err.code(), "presence announce on subscribe failed");
+    }
+    let snap = state.gateway.presence_snapshot(server_id).await;
+    if let Err(err) = &snap {
+        warn!(error = err.code(), "presence snapshot on subscribe failed");
+    }
+    (announced.is_ok(), snap.ok())
 }
 
 /// Write a client frame's [`Reply`] once its transaction has ended. `Err`
@@ -1089,9 +1394,22 @@ async fn write_reply(
     for frame in reply.frames {
         send(sink, frame).await?;
     }
-    let Some(sub) = reply.subscribed else {
-        return Ok(());
-    };
+    for answer in reply.subscribes {
+        match answer {
+            Ok(subscribed) => write_subscribed(state, conn, sink, subscribed, rosters).await?,
+            Err(refusal) => send(sink, *refusal).await?,
+        }
+    }
+    Ok(())
+}
+
+async fn write_subscribed(
+    state: &AppState,
+    conn: ConnId,
+    sink: &mut futures_util::stream::SplitSink<WebSocket, Message>,
+    sub: Subscribed,
+    rosters: &mut Rosters,
+) -> Result<(), ApiError> {
     let written = async {
         // The whole replay shares one deadline rather than one per frame.
         send_texts_within(sink, sub.texts, state.ws_replay_deadline).await?;
@@ -1103,12 +1421,18 @@ async fn write_reply(
             .connections
             .finish_catch_up_epoch(conn, sub.topic, sub.current, Some(sub.epoch))
             .await;
-        if let Some(frame) = sub.presence {
+        let Some(snapshots) = sub.snapshots else {
+            return Ok(());
+        };
+        if let Some(frame) = snapshots.presence {
             send(sink, frame).await?;
         }
-        if let Some(roster) = sub.roster {
-            send(sink, ServerFrame::voice_snap(sub.server_id, roster.clone())).await?;
-            rosters.insert(sub.server_id, roster);
+        let server_id = snapshots.server_id;
+        if let Some(roster) = snapshots.roster
+            && (snapshots.first || rosters.get(&server_id) != Some(&roster))
+        {
+            send(sink, ServerFrame::voice_snap(server_id, roster.clone())).await?;
+            rosters.insert(server_id, roster);
         }
         Ok::<_, ApiError>(())
     }
@@ -1121,24 +1445,52 @@ async fn write_reply(
     Ok(())
 }
 
-/// The channels of `server_id` that `user_id` cannot see, open ones
-/// included without `view_channels` (GEL-103). Their seats and calls leave
-/// the voice roster, so nobody learns who sits or is live there.
+/// Those of `rooms` that `user_id` cannot see, open ones included without
+/// `view_channels` (GEL-103). Their seats and calls leave the voice roster,
+/// so nobody learns who sits or is live there.
 async fn hidden_rooms(
     db: &mut sqlx::PgConnection,
-    server_id: Uuid,
     user_id: Uuid,
+    rooms: HashSet<Uuid>,
 ) -> Result<HashSet<Uuid>, ApiError> {
-    Ok(sqlx::query_scalar(
-        "SELECT id FROM channels \
-         WHERE server_id = $1 AND parent_id IS NULL AND NOT channel_visible_to(id, $2)",
-    )
-    .bind(server_id)
-    .bind(user_id)
-    .fetch_all(db)
-    .await?
-    .into_iter()
-    .collect())
+    if rooms.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let rooms: Vec<Uuid> = rooms.into_iter().collect();
+    Ok(membership::channel_access(db, user_id, &rooms)
+        .await?
+        .into_iter()
+        .filter(|room| !room.sees)
+        .map(|room| room.id)
+        .collect())
+}
+
+fn snapshot_rooms(frame: &ServerFrame) -> Vec<Uuid> {
+    match frame {
+        ServerFrame::Sig {
+            t: SigKind::R,
+            snap: Some(seats),
+            calls,
+            ..
+        } => rooms_of(seats, calls.as_deref().unwrap_or_default()).collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn rooms_of(seats: &[VoiceEntry], calls: &[CallEntry]) -> impl Iterator<Item = Uuid> {
+    let seats = seats.iter().map(|seat| seat.c);
+    seats.chain(calls.iter().map(|call| call.c))
+}
+
+/// `roster` without the rooms `user_id` cannot see ([`hidden_rooms`]).
+pub(crate) async fn roster_seen_by(
+    db: &mut sqlx::PgConnection,
+    user_id: Uuid,
+    roster: Roster,
+) -> Result<Roster, ApiError> {
+    let rooms = rooms_of(&roster.seats, &roster.calls).collect();
+    let hidden = hidden_rooms(db, user_id, rooms).await?;
+    Ok(visible(roster, &hidden))
 }
 
 fn visible(mut roster: Roster, hidden: &HashSet<Uuid>) -> Roster {
@@ -1157,11 +1509,9 @@ async fn typing(
     out: &mut Vec<ServerFrame>,
 ) -> Result<(), ApiError> {
     let (server_id, channel_id) = scope;
-    let _guard = if channel_id == server_id {
-        None
-    } else {
+    if channel_id != server_id {
         match membership::lock_server_conn(db, server_id, false).await {
-            Ok(()) => Some(()),
+            Ok(()) => {}
             Err(ApiError::NotFound) => {
                 out.push(ServerFrame::error(
                     "not_found",
@@ -1172,7 +1522,7 @@ async fn typing(
             }
             Err(err) => return Err(err),
         }
-    };
+    }
     match authorize(&mut *db, user.id, server_id, Some(channel_id)).await {
         Ok(_) => {}
         Err(err @ (ApiError::NotFound | ApiError::ServerBlocked)) => {
@@ -1244,38 +1594,92 @@ async fn authorize(
     server_id: Uuid,
     channel_id: Option<Uuid>,
 ) -> Result<(), ApiError> {
-    let Some(channel_id) = channel_id else {
-        membership::load(&mut *db, server_id, user_id).await?;
-        return Ok(());
-    };
-    let channel = channel::get(&mut *db, channel_id)
-        .await?
-        .ok_or(ApiError::NotFound)?;
-    if channel.kind.is_conversation() {
-        if server_id != channel.id {
-            return Err(ApiError::NotFound);
+    let mut access = authorize_all(db, user_id, server_id, &[channel_id]).await?;
+    Ok(access.pop().expect("one answer per scope")?)
+}
+
+/// Why a scope stays closed to the caller.
+#[derive(Clone, Copy)]
+enum Refused {
+    NotFound,
+    ServerBlocked,
+}
+
+impl Refused {
+    fn code(self) -> &'static str {
+        ApiError::from(self).code()
+    }
+}
+
+impl From<Refused> for ApiError {
+    fn from(why: Refused) -> Self {
+        match why {
+            Refused::NotFound => Self::NotFound,
+            Refused::ServerBlocked => Self::ServerBlocked,
         }
-        let participant: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM channel_members WHERE channel_id = $1 AND user_id = $2)",
-        )
-        .bind(channel.id)
-        .bind(user_id)
-        .fetch_one(&mut *db)
-        .await?;
-        return if participant {
-            Ok(())
-        } else {
-            Err(ApiError::NotFound)
-        };
     }
-    if channel.server_id != Some(server_id) {
-        return Err(ApiError::NotFound);
+}
+
+/// [`authorize`] for several scopes of one server, one answer each and in
+/// their order. The caller's membership and the channels are read once.
+async fn authorize_all(
+    db: &mut sqlx::PgConnection,
+    user_id: Uuid,
+    server_id: Uuid,
+    channel_ids: &[Option<Uuid>],
+) -> Result<Vec<Result<(), Refused>>, ApiError> {
+    let asked: Vec<Uuid> = channel_ids.iter().flatten().copied().collect();
+    let channels = if asked.is_empty() {
+        HashMap::new()
+    } else {
+        channel::by_ids(&mut *db, &asked).await?
+    };
+    let mut member = None;
+    if channel_ids.iter().any(|id| *id != Some(server_id)) {
+        member = Some(match membership::load(&mut *db, server_id, user_id).await {
+            Ok(member) => Ok(member),
+            Err(ApiError::NotFound) => Err(Refused::NotFound),
+            Err(ApiError::ServerBlocked) => Err(Refused::ServerBlocked),
+            Err(err) => return Err(err),
+        });
     }
-    let member = membership::load(&mut *db, server_id, user_id).await?;
-    if !member.sees(&channel) {
-        return Err(ApiError::NotFound);
+    let mut access = Vec::with_capacity(channel_ids.len());
+    for channel_id in channel_ids {
+        let channel = channel_id.map(|id| channels.get(&id));
+        access.push(match (channel, &member) {
+            (Some(Some(channel)), _) if channel.kind.is_conversation() => {
+                if channel.id == server_id && participates(&mut *db, channel.id, user_id).await? {
+                    Ok(())
+                } else {
+                    Err(Refused::NotFound)
+                }
+            }
+            (Some(Some(channel)), Some(member)) if channel.server_id == Some(server_id) => {
+                match member {
+                    Ok(member) if member.sees(channel) => Ok(()),
+                    Ok(_) => Err(Refused::NotFound),
+                    Err(why) => Err(*why),
+                }
+            }
+            (None, Some(member)) => member.as_ref().map(|_| ()).map_err(|why| *why),
+            _ => Err(Refused::NotFound),
+        });
     }
-    Ok(())
+    Ok(access)
+}
+
+async fn participates(
+    db: &mut sqlx::PgConnection,
+    channel_id: Uuid,
+    user_id: Uuid,
+) -> Result<bool, ApiError> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM channel_members WHERE channel_id = $1 AND user_id = $2)",
+    )
+    .bind(channel_id)
+    .bind(user_id)
+    .fetch_one(db)
+    .await?)
 }
 
 /// Frames already queued behind `first` share its dequeue check: one session
@@ -1290,7 +1694,7 @@ const BATCH_FRAMES: usize = 64;
 const SESSION_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
 const BATCH_BYTES: usize = 16 * 1024;
 
-type Scope = (Uuid, Option<Uuid>);
+pub(super) type Scope = (Uuid, Option<Uuid>);
 
 /// The voice roster this socket last received per server, as filtered for
 /// its user. A roster pass that changes only a hidden room filters to the
@@ -1298,22 +1702,32 @@ type Scope = (Uuid, Option<Uuid>);
 /// something happened there.
 type Rosters = HashMap<Uuid, Roster>;
 
+/// The next queued frame, or at once the `resync` the socket holds.
+async fn next_event(rx: &mut mpsc::Receiver<ServerFrame>, resync: bool) -> Option<ServerFrame> {
+    if resync {
+        return Some(ServerFrame::Resync);
+    }
+    rx.recv().await
+}
+
 /// Frames queued for the socket of `user`, whom `blockers` block, each as
 /// they may read it, without those not for them ([`ServerFrame::for_user`]):
 /// possibly none. A block change updates `blockers` where it stands in the
-/// queue and adds the frames it brings. A `resync` ends the batch, so that
-/// the frames after it pass the blockers the caller reads again.
+/// queue and adds the frames it brings. A `resync` is a batch of its own, so
+/// that the frames after it pass the blockers the caller reads again: one
+/// behind `first` ends the batch and is left to the caller in `resync`.
 fn take_batch(
     first: ServerFrame,
     rx: &mut mpsc::Receiver<ServerFrame>,
     user: Uuid,
     blockers: &mut HashSet<Uuid>,
+    resync: &mut bool,
 ) -> Result<Vec<(ServerFrame, String)>, ApiError> {
     let mut batch = Vec::new();
     let mut bytes = 0;
     let mut next = Some(first);
     while let Some(frame) = next {
-        let resync = matches!(frame, ServerFrame::Resync);
+        let alone = matches!(frame, ServerFrame::Resync);
         let frames = match frame {
             ServerFrame::BlockedBy(change) => change.apply(blockers),
             frame => vec![frame],
@@ -1325,23 +1739,137 @@ fn take_batch(
                 batch.push((frame, json));
             }
         }
-        if resync || batch.len() >= BATCH_FRAMES || bytes >= BATCH_BYTES {
+        if alone || batch.len() >= BATCH_FRAMES || bytes >= BATCH_BYTES {
             break;
         }
         next = rx.try_recv().ok();
+        if matches!(next, Some(ServerFrame::Resync)) {
+            *resync = true;
+            break;
+        }
     }
     Ok(batch)
 }
 
-/// Write a batch as consecutive runs of frames for one server, each checked
-/// in its own live-session transaction: one `reconcile_access`, one
-/// authorization per scope, then end it and write. No transaction holds more
-/// than one server row, and none is open while the socket is written to: a
-/// client that stops reading must not hold off a kick or ban (GEL-42). Every
-/// frame of a run was queued before its check, so a removal that commits
-/// after the check only sees frames from before it go out; later frames are
-/// checked again. Unscoped frames join the current run; queue order is kept.
-/// `true` once a run passed its check.
+/// The voice room of a frame that says what one person in it does: joins,
+/// leaves, has a track more or less, is muted or deaf. It is the same for
+/// everyone who sees the room. `None` for a roster, which each reader gets
+/// without the rooms hidden from them, and for any other kind.
+fn voice_change(frame: &ServerFrame) -> Option<(Uuid, Uuid)> {
+    use SigKind::{D, J, L, M, P, U};
+    match frame {
+        ServerFrame::Sig {
+            t: J | L | P | U | M | D,
+            s,
+            c: Some(c),
+            ..
+        } => Some((*s, *c)),
+        _ => None,
+    }
+}
+
+/// The server and the channels of a run that a shared check covers
+/// ([`super::checks`]): message events, typing, presence, voice and whiteboard
+/// changes of one server. `None` for a run with any other frame, and for one
+/// of which the reader gets a part of their own, which takes more reads.
+/// Nothing but cursors is none either: the check of their own lets those of
+/// the next second pass ([`CURSOR_TRUST`]), which a shared one does not.
+fn plain_run(run: &[(ServerFrame, String)]) -> Option<(Uuid, Vec<Uuid>)> {
+    if only_cursors(run) {
+        return None;
+    }
+    let mut server = None;
+    let mut channels = Vec::new();
+    for (frame, _) in run {
+        let (s, c) = match frame {
+            ServerFrame::Event { s, c, .. }
+                if frame.card_owner().is_none() && frame.forward().is_none() =>
+            {
+                (*s, *c)
+            }
+            ServerFrame::Typing { s, c, .. } => (*s, Some(*c)),
+            ServerFrame::Presence { s, .. }
+            | ServerFrame::Whiteboard(WhiteboardFrame { s, .. })
+            | ServerFrame::WhiteboardCursor(WhiteboardCursor { s, .. }) => (*s, None),
+            _ if let Some((s, c)) = voice_change(frame) => (s, Some(c)),
+            _ => return None,
+        };
+        server = Some(s);
+        if let Some(c) = c
+            && !channels.contains(&c)
+        {
+            channels.push(c);
+        }
+    }
+    Some((server?, channels))
+}
+
+/// Whether the socket may write `run` by a check it shares with the others
+/// that wait for the same server. `false` also for what such a check does not
+/// cover. It reads only what the run needs, so it is no check of the whole
+/// socket and leaves [`SECURITY_BACKSTOP`] running.
+async fn passes_shared_check(
+    state: &AppState,
+    session: &CurrentSession,
+    conn: ConnId,
+    run: &[(ServerFrame, String)],
+) -> bool {
+    if !state.ws_shared_checks || session.bot.is_some() {
+        return false;
+    }
+    let Some((server_id, channels)) = plain_run(run) else {
+        return false;
+    };
+    // Who sits in a call loses a seat they may no longer hold by the first
+    // voice frame that reaches them, and only a check of their own does that.
+    if run.iter().any(|(frame, _)| voice_change(frame).is_some())
+        && state.gateway.holds_seat(conn).await
+    {
+        return false;
+    }
+    // A conversation has none.
+    let Some(revision) = state.gateway.held_revision(conn, server_id).await else {
+        return false;
+    };
+    let claim = Claim::new(session, revision, channels);
+    let checks = &state.gateway.checks;
+    checks.holds(&state.gateway_db, server_id, claim).await
+}
+
+/// The frames of a checked [`plain_run`] the socket still listens to, as the
+/// start of its history leaves them.
+async fn plain_texts(
+    state: &AppState,
+    conn: ConnId,
+    run: Vec<(ServerFrame, String)>,
+) -> Result<Vec<String>, ApiError> {
+    let mut texts = Vec::with_capacity(run.len());
+    for (frame, json) in run {
+        if !state.gateway.wants_frame(conn, &frame).await {
+            continue;
+        }
+        let from = match &frame {
+            ServerFrame::Event { s, c: Some(_), .. } => state.gateway.history_from(conn, *s).await,
+            _ => None,
+        };
+        texts.extend(read_from(frame, json, from)?.map(|(_, json)| json));
+    }
+    Ok(texts)
+}
+
+/// Write a batch as consecutive runs of frames for one server. A run of
+/// events, typing, presence, voice and whiteboard changes passes by a check
+/// shared with the other sockets that wait for that server
+/// ([`super::checks`]). Any other
+/// run, and one that did not pass, is checked in its own live-session
+/// transaction: one `reconcile_access`, one authorization per scope, then end
+/// it and write. No transaction holds more than one server row, and none is
+/// open while the socket is written to: a client that stops reading must not
+/// hold off a kick or ban (GEL-42). Every frame of a run was queued before its
+/// check, so a removal that commits after the check only sees frames from
+/// before it go out; later frames are checked again. Unscoped frames join the
+/// current run; queue order is kept.
+/// `true` once a run passed a check of its own, which covers the whole socket.
 async fn deliver(
     state: &AppState,
     session: &CurrentSession,
@@ -1354,6 +1882,10 @@ async fn deliver(
     let mut checked = false;
     let dms = state.gateway.socket_dms(conn).await;
     for run in server_runs(batch) {
+        if passes_shared_check(state, session, conn, &run).await {
+            send_texts(sink, plain_texts(state, conn, run).await?).await?;
+            continue;
+        }
         let mut db = session
             .lock_live_within(&state.gateway_db, SESSION_LOCK_WAIT)
             .await?
@@ -1361,7 +1893,8 @@ async fn deliver(
         state.gateway.reconcile_access(conn, &mut db).await?;
         checked = true;
         let mut allowed = HashMap::new();
-        let mut hidden: HashMap<Uuid, HashSet<Uuid>> = HashMap::new();
+        let rooms = run.iter().flat_map(|(frame, _)| snapshot_rooms(frame));
+        let hidden = hidden_rooms(&mut db, user_id, rooms.collect()).await?;
         let owners: Vec<Uuid> = run
             .iter()
             .filter_map(|(frame, _)| frame.card_owner())
@@ -1417,12 +1950,6 @@ async fn deliver(
                     calls,
                     ..
                 } => {
-                    let hidden = match hidden.entry(s) {
-                        std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
-                        std::collections::hash_map::Entry::Vacant(entry) => {
-                            entry.insert(hidden_rooms(&mut db, s, user_id).await?)
-                        }
-                    };
                     let roster = Roster {
                         seats,
                         calls: calls.unwrap_or_default(),
@@ -1430,7 +1957,7 @@ async fn deliver(
                     let (roster, json) = if hidden.is_empty() {
                         (roster, json)
                     } else {
-                        let roster = visible(roster, hidden);
+                        let roster = visible(roster, &hidden);
                         let json = to_json(&ServerFrame::voice_snap(s, roster.clone()))?;
                         (roster, json)
                     };
@@ -1453,6 +1980,12 @@ fn only_cursors(batch: &[(ServerFrame, String)]) -> bool {
     batch
         .iter()
         .all(|(frame, _)| matches!(frame, ServerFrame::WhiteboardCursor(_)))
+}
+
+fn only_stops(batch: &[(ServerFrame, String)]) -> bool {
+    batch
+        .iter()
+        .all(|(frame, _)| matches!(frame, ServerFrame::Typing { on: false, .. }))
 }
 
 async fn send_cursors(
@@ -1555,7 +2088,7 @@ fn dequeue_scope(frame: &ServerFrame, dms: &HashSet<Uuid>) -> Option<Scope> {
 /// Check at dequeue time too: already queued events cannot leak after removal.
 /// The server row lock stays held in `db`'s transaction until the run's
 /// check is done, so no removal commits in the middle of it.
-async fn scope_allowed(
+pub(super) async fn scope_allowed(
     db: &mut sqlx::PgConnection,
     user_id: Uuid,
     (sid, cid): Scope,
@@ -1624,6 +2157,7 @@ pub(super) async fn send(
 
 #[cfg(test)]
 mod tests {
+    use super::super::protocol::SigEvent;
     use super::*;
     use crate::typing_style::TypingStyle;
 
@@ -1660,6 +2194,58 @@ mod tests {
         assert_eq!(runs, expected);
     }
 
+    /// What one person in a call does may pass by a shared check. A roster
+    /// may not, nor what nobody showed to be the same for every reader.
+    #[test]
+    fn a_shared_check_covers_what_one_person_does_in_a_call() {
+        use SigKind::{D, J, L, M, P, Q, R, Sd, Seat, Sm, U, W};
+        let (s, c) = (Uuid::new_v4(), Uuid::new_v4());
+        let covered = |t: SigKind| {
+            let mut event = SigEvent::join_state(s, c, Uuid::new_v4(), false, false);
+            event.t = t;
+            plain_run(&[item(ServerFrame::sig(event))])
+        };
+        for t in [J, L, P, U, M, D] {
+            assert_eq!(covered(t), Some((s, vec![c])), "{t:?}");
+        }
+        for t in [R, W, Sm, Sd, Seat, Q] {
+            assert_eq!(covered(t), None, "{t:?}");
+        }
+        let roster = ServerFrame::voice_snap(s, Roster::default());
+        assert_eq!(plain_run(&[item(roster)]), None);
+    }
+
+    /// After a `resync` the socket reads again whom it is blocked by: a block
+    /// whose notice was lost must count for every frame queued behind it.
+    #[test]
+    fn frames_behind_a_resync_pass_the_blockers_read_after_it() {
+        let (server, blocker, user) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let shown = || ServerFrame::presence(server, blocker, PresenceStatus::Online);
+        let (tx, mut rx) = mpsc::channel(8);
+        for frame in [ServerFrame::Resync, shown()] {
+            tx.try_send(frame).unwrap();
+        }
+        let mut blockers = HashSet::new();
+        let mut resync = false;
+        let take = |first, rx: &mut _, blockers: &mut _, resync: &mut _| {
+            let batch = take_batch(first, rx, user, blockers, resync).unwrap();
+            batch.into_iter().map(|(_, json)| json).collect::<Vec<_>>()
+        };
+        let online = to_json(&shown()).unwrap();
+        let hidden = ServerFrame::presence(server, blocker, PresenceStatus::Offline);
+
+        let before = take(shown(), &mut rx, &mut blockers, &mut resync);
+        assert_eq!(before, [online]);
+        assert!(resync, "it is left to the caller");
+        resync = false;
+        let alone = take(ServerFrame::Resync, &mut rx, &mut blockers, &mut resync);
+        assert_eq!(alone, [to_json(&ServerFrame::Resync).unwrap()]);
+        blockers.insert(blocker);
+        let behind = rx.try_recv().unwrap();
+        let behind = take(behind, &mut rx, &mut blockers, &mut resync);
+        assert_eq!(behind, [to_json(&hidden).unwrap()]);
+    }
+
     /// The server's own idle timer leaves a socket in a call alone and
     /// starts counting when the call ends (#566).
     #[test]
@@ -1684,7 +2270,7 @@ mod tests {
 
     /// Socket activity renews a session that is due, through the frame's
     /// stale copy of the expiry, and leaves a fresh one alone.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::migrations::MIGRATOR")]
     async fn activity_renews_a_due_session_only(pool: sqlx::PgPool) {
         use std::time::Duration;
         let config = crate::Config::from_source(|key| match key {
@@ -1697,41 +2283,9 @@ mod tests {
         })
         .unwrap();
         let state = AppState::with_pool(&config, pool.clone()).unwrap();
-        let user = crate::auth::user::insert(
-            &pool,
-            "renew@example.test",
-            "renew",
-            "unused",
-            Default::default(),
-        )
-        .await
-        .unwrap();
-        let raw = crate::auth::session::create(
-            &pool,
-            user.id,
-            Duration::from_secs(120),
-            crate::auth::device::Device::UNKNOWN,
-        )
-        .await
-        .unwrap();
-        let hash = crate::token::hash(&raw);
-        let (created_at, expires_at): (
-            chrono::DateTime<chrono::Utc>,
-            chrono::DateTime<chrono::Utc>,
-        ) = sqlx::query_as("SELECT created_at, expires_at FROM sessions WHERE token_hash = $1")
-            .bind(&hash)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-        let session = CurrentSession {
-            user,
-            hash: hash.clone(),
-            created_at,
-            expires_at,
-            id: uuid::Uuid::nil(),
-            use_unrecorded: false,
-            bot: None,
-        };
+        let session =
+            crate::auth::session::signed_in(&pool, "renew", Duration::from_secs(120)).await;
+        let expires_at = session.expires_at;
 
         let renewed = renew(&state, &session, expires_at).await.expect("renewed");
         assert!(
@@ -1740,7 +2294,7 @@ mod tests {
         );
         let stored: chrono::DateTime<chrono::Utc> =
             sqlx::query_scalar("SELECT expires_at FROM sessions WHERE token_hash = $1")
-                .bind(&hash)
+                .bind(&session.hash)
                 .fetch_one(&pool)
                 .await
                 .unwrap();
@@ -1764,7 +2318,7 @@ mod tests {
 
     /// The tick waits on `voice_ops` while another voice operation holds it.
     /// On a one-connection pool, that wait must not keep the only connection.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::migrations::MIGRATOR")]
     async fn security_tick_returns_the_pool_connection_before_voice_renewal(pool: sqlx::PgPool) {
         use std::time::Duration;
         let config = crate::Config::from_source(|key| match key {
@@ -1781,39 +2335,8 @@ mod tests {
             .await
             .unwrap();
         let state = AppState::with_pool(&config, small.clone()).unwrap();
-        let user = crate::auth::user::insert(
-            &pool,
-            "tick@example.test",
-            "tick",
-            "unused",
-            Default::default(),
-        )
-        .await
-        .unwrap();
-        let raw = crate::auth::session::create(
-            &pool,
-            user.id,
-            Duration::from_secs(600),
-            crate::auth::device::Device::UNKNOWN,
-        )
-        .await
-        .unwrap();
-        let hash = crate::token::hash(&raw);
-        let (created_at, expires_at) =
-            sqlx::query_as("SELECT created_at, expires_at FROM sessions WHERE token_hash = $1")
-                .bind(&hash)
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        let session = CurrentSession {
-            user,
-            hash,
-            created_at,
-            expires_at,
-            id: uuid::Uuid::nil(),
-            use_unrecorded: false,
-            bot: None,
-        };
+        let session =
+            crate::auth::session::signed_in(&pool, "tick", Duration::from_secs(600)).await;
         let server: Uuid = sqlx::query_scalar(
             "INSERT INTO servers (name, owner_id) VALUES ('Tick', $1) RETURNING id",
         )
@@ -1910,7 +2433,7 @@ mod tests {
     /// #612: a socket's check waits for a busy pool (bounded by the pool's
     /// acquire timeout) instead of ending the socket after a second, but a
     /// session row held by a logout still ends it after `SESSION_LOCK_WAIT`.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::migrations::MIGRATOR")]
     async fn socket_check_waits_for_the_pool_but_not_for_a_held_session(pool: sqlx::PgPool) {
         use std::time::Duration;
         let small = sqlx::postgres::PgPoolOptions::new()
@@ -1919,39 +2442,8 @@ mod tests {
             .connect_with(pool.connect_options().as_ref().clone())
             .await
             .unwrap();
-        let user = crate::auth::user::insert(
-            &pool,
-            "wait@example.test",
-            "wait",
-            "unused",
-            Default::default(),
-        )
-        .await
-        .unwrap();
-        let raw = crate::auth::session::create(
-            &pool,
-            user.id,
-            Duration::from_secs(600),
-            crate::auth::device::Device::UNKNOWN,
-        )
-        .await
-        .unwrap();
-        let hash = crate::token::hash(&raw);
-        let (created_at, expires_at) =
-            sqlx::query_as("SELECT created_at, expires_at FROM sessions WHERE token_hash = $1")
-                .bind(&hash)
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        let session = CurrentSession {
-            user,
-            hash: hash.clone(),
-            created_at,
-            expires_at,
-            id: uuid::Uuid::nil(),
-            use_unrecorded: false,
-            bot: None,
-        };
+        let session =
+            crate::auth::session::signed_in(&pool, "wait", Duration::from_secs(600)).await;
 
         // The only connection is busy for longer than the row lock may wait.
         let busy = small.acquire().await.unwrap();
@@ -1972,7 +2464,7 @@ mod tests {
         // A logout holding the row ends the check after the lock wait.
         let mut logout = pool.begin().await.unwrap();
         sqlx::query("SELECT 1 FROM sessions WHERE token_hash = $1 FOR UPDATE")
-            .bind(&hash)
+            .bind(&session.hash)
             .execute(&mut *logout)
             .await
             .unwrap();

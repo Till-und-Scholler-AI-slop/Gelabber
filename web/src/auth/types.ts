@@ -132,16 +132,6 @@ export type CodeRequired = {
 /** What a sign-in comes to: the account, or the step that asks for a code. */
 export type SignInResult = User | CodeRequired;
 
-/**
- * `POST /api/auth/register` while the server sends account mail: nobody is
- * signed in until the mailed link is opened.
- */
-export type VerificationSentResponse = {
-  user: null;
-  csrf_token: string;
-  verification_sent: true;
-};
-
 export type LogoutResponse = {
   csrf_token: string;
 };

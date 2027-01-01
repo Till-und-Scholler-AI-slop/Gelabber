@@ -2,11 +2,13 @@
 //! shown in the JSON, thumbnails and placeholder from the media worker.
 //! Bytes go through the in-memory store.
 
-use crate::common;
+use crate::common::pictures::upload;
+use crate::common::{self, join, registered, text_channel_id};
 
 use std::time::Duration;
 
 use axum::http::{Method, StatusCode};
+use gelabber_api::Worker;
 use image::codecs::jpeg::JpegEncoder;
 use image::{ImageEncoder, Rgb, RgbImage};
 use serde_json::{Value, json};
@@ -19,18 +21,8 @@ async fn owner_and_member(pool: PgPool) -> (Client, Client, String) {
     let mut shared = common::state(pool);
     // The tests wait for the media worker; it looks every 2 s in production.
     shared.workers.pictures = Some(Duration::from_millis(50));
-    let mut owner = Client::from_state(shared.clone());
-    owner.bootstrap().await;
-    let res = owner
-        .register("owner@example.com", "test-pass-123", "Ada")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let mut member = Client::from_state(shared);
-    member.bootstrap().await;
-    let res = member
-        .register("member@example.com", "test-pass-123", "Bob")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let mut owner = registered(&shared, "owner@example.com", "Ada").await;
+    let mut member = registered(&shared, "member@example.com", "Bob").await;
 
     let server = owner
         .send(
@@ -41,34 +33,15 @@ async fn owner_and_member(pool: PgPool) -> (Client, Client, String) {
         .await
         .body;
     let id = server["id"].as_str().unwrap();
-    let invite = owner
-        .send(
-            Method::POST,
-            &format!("/api/servers/{id}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    let code = invite.body["code"].as_str().unwrap();
-    let joined = member
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
-    let channel = server["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|ch| ch["kind"] == "text")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    join(&mut owner, &mut member, &id).await;
+    let channel = text_channel_id(&server);
     (owner, member, channel)
 }
 
 /// A 1200×900 photo as a phone writes it: EXIF with orientation 6 (shown
 /// rotated, so 900×1200) and a GPS block, XMP, and a "motion photo" video
 /// appended after the picture.
-fn phone_photo() -> Vec<u8> {
+pub(crate) fn phone_photo() -> Vec<u8> {
     let picture = RgbImage::from_fn(1200, 900, |x, y| {
         Rgb([(x % 256) as u8, (y % 256) as u8, 90])
     });
@@ -100,30 +73,6 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
     haystack.windows(needle.len()).any(|w| w == needle)
 }
 
-async fn upload(
-    client: &mut Client,
-    channel: &str,
-    name: &str,
-    kind: &str,
-    bytes: &[u8],
-) -> String {
-    let res = client
-        .send(
-            Method::POST,
-            &format!("/api/channels/{channel}/attachments"),
-            Some(json!({ "filename": name, "content_type": kind, "size": bytes.len() })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let id = res.body["id"].as_str().unwrap().to_owned();
-    client
-        .store
-        .put(&format!("att/{id}"), kind, bytes.to_vec())
-        .await
-        .unwrap();
-    id
-}
-
 async fn post(client: &mut Client, channel: &str, ids: &[&str]) -> Value {
     let res = client
         .send(
@@ -137,7 +86,7 @@ async fn post(client: &mut Client, channel: &str, ids: &[&str]) -> Value {
 }
 
 /// Until the media worker (started with the app) has handled the picture.
-async fn wait_for_worker(pool: &PgPool, id: &str) {
+pub(crate) async fn wait_for_worker(pool: &PgPool, id: &str) {
     let id = Uuid::parse_str(id).unwrap();
     for _ in 0..200 {
         let done: i16 = sqlx::query_scalar("SELECT media_version FROM attachments WHERE id = $1")
@@ -153,7 +102,7 @@ async fn wait_for_worker(pool: &PgPool, id: &str) {
     panic!("media worker did not handle {id}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn phone_photo_loses_its_location_and_gets_thumbnails(pool: PgPool) {
     let (mut owner, mut member, channel) = owner_and_member(pool.clone()).await;
     let photo = phone_photo();
@@ -194,7 +143,7 @@ async fn phone_photo_loses_its_location_and_gets_thumbnails(pool: PgPool) {
             .await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(headers["content-type"], "image/jpeg");
-        assert_eq!(headers["cache-control"], "private, max-age=3600");
+        assert_eq!(headers["cache-control"], "private, max-age=1800");
         let thumb_picture = image::load_from_memory(&thumb).unwrap();
         // Upright: the orientation is applied to the pixels.
         assert_eq!(
@@ -227,7 +176,34 @@ async fn phone_photo_loses_its_location_and_gets_thumbnails(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+/// Everyone who reads along shows the original until the thumbnails are
+/// there, so a sent picture does not wait for the worker's next turn.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn a_sent_picture_wakes_the_worker(pool: PgPool) {
+    let mut shared = common::state(pool.clone());
+    shared.workers.pictures = Some(Duration::from_secs(3600));
+    let mut owner = registered(&shared, "owner@example.com", "Ada").await;
+    let server = owner
+        .send(
+            Method::POST,
+            "/api/servers",
+            Some(json!({ "name": "Team" })),
+        )
+        .await
+        .body;
+    let channel = text_channel_id(&server);
+    // The turn at the start is over; the next one is an hour away.
+    shared.worker_passes.first(Worker::Pictures).await;
+
+    let photo = phone_photo();
+    let first = upload(&mut owner, &channel, "1.jpg", "image/jpeg", &photo).await;
+    let second = upload(&mut owner, &channel, "2.jpg", "image/jpeg", &photo).await;
+    post(&mut owner, &channel, &[&first, &second]).await;
+    wait_for_worker(&pool, &first).await;
+    wait_for_worker(&pool, &second).await;
+}
+
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn thumbnail_link_serves_the_original_until_it_exists(pool: PgPool) {
     let (mut owner, mut member, channel) = owner_and_member(pool.clone()).await;
     // A size but no pixel data, so not decodable: the worker keeps it
@@ -258,7 +234,7 @@ async fn thumbnail_link_serves_the_original_until_it_exists(pool: PgPool) {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn thumbnails_need_membership_and_go_with_the_picture(pool: PgPool) {
     let (mut owner, _member, channel) = owner_and_member(pool.clone()).await;
     let id = upload(&mut owner, &channel, "p.jpg", "image/jpeg", &phone_photo()).await;
@@ -284,14 +260,13 @@ async fn thumbnails_need_membership_and_go_with_the_picture(pool: PgPool) {
         .send(Method::DELETE, &format!("/api/messages/{message_id}"), None)
         .await;
     assert!(deleted.status.is_success(), "{}", deleted.body);
-    let mut queued: Vec<String> = sqlx::query_scalar(
+    let queued: Vec<String> = sqlx::query_scalar(
         "SELECT object_key FROM storage_cleanup WHERE object_key LIKE $1 ORDER BY object_key",
     )
     .bind(format!("att/{id}%"))
     .fetch_all(&pool)
     .await
     .unwrap();
-    queued.sort();
     assert_eq!(
         queued,
         [
@@ -302,7 +277,7 @@ async fn thumbnails_need_membership_and_go_with_the_picture(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn existing_pictures_are_backfilled(pool: PgPool) {
     let (mut owner, mut member, channel) = owner_and_member(pool.clone()).await;
     let id = upload(
@@ -342,7 +317,7 @@ async fn existing_pictures_are_backfilled(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn clients_hear_when_the_thumbnails_are_there(pool: PgPool) {
     let (mut owner, _member, channel) = owner_and_member(pool.clone()).await;
     let id = upload(
@@ -380,7 +355,7 @@ async fn clients_hear_when_the_thumbnails_are_there(pool: PgPool) {
     assert_eq!(edited, None, "thumbnails are no edit");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_failed_strip_put_keeps_the_upload(pool: PgPool) {
     let (mut owner, _member, channel) = owner_and_member(pool.clone()).await;
     let photo = phone_photo();
@@ -420,7 +395,7 @@ async fn a_failed_strip_put_keeps_the_upload(pool: PgPool) {
     assert_eq!(sent["attachments"][0]["id"], id.as_str());
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_picture_that_keeps_killing_the_worker_is_given_up(pool: PgPool) {
     let (mut owner, mut member, channel) = owner_and_member(pool.clone()).await;
     let id = upload(
@@ -454,7 +429,7 @@ async fn a_picture_that_keeps_killing_the_worker_is_given_up(pool: PgPool) {
     assert!(attachment.get("thumbnail").is_none(), "{attachment}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_avif_is_a_plain_file_without_its_metadata(pool: PgPool) {
     let (mut owner, mut member, channel) = owner_and_member(pool.clone()).await;
     // 64x48 pixels written by libavif, with Exif (camera and position) and
@@ -481,7 +456,7 @@ async fn an_avif_is_a_plain_file_without_its_metadata(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn heic_from_android_is_a_plain_file(pool: PgPool) {
     let (mut owner, mut member, channel) = owner_and_member(pool.clone()).await;
     let heic = b"\0\0\0\x18ftypheic\0\0\0\0mif1heic....";

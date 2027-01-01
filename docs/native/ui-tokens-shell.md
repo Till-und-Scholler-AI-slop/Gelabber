@@ -114,20 +114,6 @@ defaults).
 | 7 | `#433663` | `#d2c8ea` |
 | 8 | `#633653` | `#eac8dd` |
 
-Tailwind neutral overrides (`model.ts:299-334`; used by any `*-neutral-*` utility):
-
-| Shade | Dark | Light |
-|---|---|---|
-| 50/100/200/300 | `#eef0ee` | 50 `#f8f5f0`, 100 `#f4f0e9`, 200 `#ece7df`, 300 `#dcd6cc` |
-| 400/500/600 | `#a4abb1` | `#5c646b` |
-| 700 | `#2c3032` | `#252829` |
-| 800 | `#272b2d` | `#252829` |
-| 900 | `#1d2021` | `#252829` |
-| 950 | `#17191a` | `#252829` |
-
-Static fallbacks in `index.css:6-18` (`@theme`) are overwritten at runtime by the
-values above; ignore them.
-
 ### 1.3 Colours computed by `color-mix()` in shell CSS (pre-resolved)
 
 `color-mix(in srgb, A p%, B)` = per-channel `A*p + B*(1-p)`.
@@ -187,11 +173,6 @@ Shorthand is `weight size / line-height`. All use `--lr-font` (Inter).
 | `--lr-type-page` | 700 | 28px | 1.15 | 32.2px |
 | `--lr-type-hero` | 700 | clamp(28px, 3vw, 36px) | 1.1 | 1280w: 36px (3vw=38.4→clamped); 1600w: 36px |
 | `--lr-type-input-touch` | – | 16px | – | touch only |
-
-Other viewport-dependent sizes in `index.css` (not shell, for reference):
-`.living-room-title` `clamp(32px,3.23vw,48px)` → 1280w: 41.34px, 1600w: 48px;
-`.living-room-subtitle` `clamp(18px,1.85vw,27px)` → 1280w: 23.68px, 1600w: 27px
-(`index.css:1560-1570`).
 
 ### 1.7 Spacing, controls, layout, motion (`index.css:108-160`)
 
@@ -932,7 +913,7 @@ opens the feedback dialog, ui-auth-settings-dialogs §6.9; while a reply is unre
 it ends with the `.unread-dot` and its name with ", neue Antwort auf dein Feedback"),
 "Tastenkürzel" (opens the shortcut sheet, ui-auth-settings-dialogs §4.4; on the web not
 on touch-only devices), "Hilfe" (the instance's help pages in the browser; in the desktop
-app only where `/public-pages.json` names them), "Betrieb" (operators), "Instanz wechseln …" (desktop app only, title
+app only where `/public-pages.json` names them), "Betrieb" (operators), "Adresse wechseln …" (desktop app only, title
 "Strg+Umschalt+S"), then another separator and "Abmelden" in `--lr-danger`.
 It asks "Von Gelabber abmelden?" (GEL-277): the message says what would be lost (a
 call, messages not sent yet, an open edit; on the web also a composer's text, which the
@@ -1027,7 +1008,7 @@ The file has 61 icons (`Icons.tsx:21-580`); the rest belong to other areas.
 | DM sidebar | Direktnachrichten, Springen zu …, Neue Nachricht, Noch keine Direktnachrichten., Unterhaltungen |
 | Header | Suchen, In dieser Unterhaltung suchen, Auf diesem Server suchen, In allen Direktnachrichten suchen, Wörter oder eine Phrase in Anführungszeichen, Strg F, Benachrichtigungen, Stummgeschaltet, `Benachrichtigungen für <x>`, `… (stumm)`, Mitgliederliste, Mitgliederliste einblenden, Mitgliederliste ausblenden, Live, Zuschauen, Zum Kanal |
 | Member panel | Mitglieder, Online, Abwesend, Offline, ` — ` (em dash between label and count), ` · Du`, `Profil von <Name>`, Live, `Live in <channel>`, einem Sprachkanal, Im Sprachkanal, `In <ch>`, `Stumm in <ch>`, `Taub in <ch>`, Stumm, Taub |
-| User panel | Online, Abwesend, Offline, `<presence> · <status>`, Einstellungen, Benutzermenü, Benutzerkonto, Profil bearbeiten, Feedback geben, Tastenkürzel, Hilfe, Benutzermenü, neue Antwort auf dein Feedback, Instanz wechseln …, Abmelden, Dein Status, Statustext, Speichern, Speichert…, Gespeichert., Nicht gespeichert – erneut versuchen |
+| User panel | Online, Abwesend, Offline, `<presence> · <status>`, Einstellungen, Benutzermenü, Benutzerkonto, Profil bearbeiten, Feedback geben, Tastenkürzel, Hilfe, Benutzermenü, neue Antwort auf dein Feedback, Adresse wechseln …, Abmelden, Dein Status, Statustext, Speichern, Speichert…, Gespeichert., Nicht gespeichert – erneut versuchen |
 
 ---------------------------------------------------------------------------------
 

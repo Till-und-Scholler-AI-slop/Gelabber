@@ -65,38 +65,16 @@ import { IDLE_VOICE, useVoice } from "../voice/voiceStore.ts";
 import { ServerList } from "./ServerRail.tsx";
 import { isMac } from "./shellShortcuts.ts";
 import "../index.css";
+import { fakeServer } from "../servers/fixtures.testing.ts";
 
-const server = (id: string, name: string): Server => ({
-  default_notify_level: "all",
-  afk_channel_id: null,
-  afk_timeout_s: 900,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  id,
-  name,
-  owner_id: "ada",
-  created_at: "2026-12-01T00:00:00Z",
-  role: "member",
-  permissions: [],
-  member_permissions: [],
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
-});
+const server = (id: string, name: string): Server =>
+  fakeServer({
+    id,
+    name,
+    owner_id: "ada",
+    role: "member",
+    permissions: [],
+  });
 const wohnzimmer = server("s-wohn", "Wohnzimmer");
 const spieleabend = server("s-spiel", "Spieleabend");
 const lesekreis = server("s-lese", "Lesekreis");
@@ -304,7 +282,12 @@ it("moves with the keyboard as one tile, and its servers inside it", async () =>
 
 it("gets a new folder from a server's menu, with a name and servers", async () => {
   await mountRail(three);
-  await choose(tile("Spieleabend")!, "Zu Ordner hinzufügen…", "Neuer Ordner");
+  await choose(
+    tile("Spieleabend")!,
+    "Mehr",
+    "Zu Ordner hinzufügen …",
+    "Neuer Ordner",
+  );
   const dialog = () =>
     document.querySelector<HTMLDialogElement>("dialog[open]")!;
   await expect.poll(dialog).not.toBeNull();
@@ -327,14 +310,14 @@ it("puts a server into a closed folder from its menu and keeps the focus on the 
   useClosedFolders.setState({ byUser: { me: ["f-1"] } });
   await mountRail(foldered);
   tile("Wohnzimmer")!.focus();
-  await choose(tile("Wohnzimmer")!, "Zu Ordner hinzufügen…", "Spiele");
+  await choose(tile("Wohnzimmer")!, "Mehr", "Zu Ordner hinzufügen …", "Spiele");
   await expect.poll(names).toEqual(["Spiele"]);
   await expect.poll(() => document.activeElement).toBe(folderTile());
 });
 
 it("takes a server out from its menu", async () => {
   await mountRail([...foldered, inFolder(werkbank)]);
-  await choose(tile("Spieleabend")!, "Aus Ordner entfernen");
+  await choose(tile("Spieleabend")!, "Mehr", "Aus Ordner entfernen");
   await expect
     .poll(names)
     .toEqual(["Wohnzimmer", "Spiele", "Lesekreis", "Werkbank", "Spieleabend"]);

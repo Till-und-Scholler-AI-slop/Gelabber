@@ -12,14 +12,13 @@ use uuid::Uuid;
 use super::mentions::{self, Channels};
 use super::pane::PaneState;
 use super::{markdown, poll, time};
-use crate::text::{BODY, TextStyle};
-use crate::theme::{Theme, corner};
+use crate::text::{BODY, META, TextStyle};
+use crate::theme::Theme;
 use crate::widgets::{Button, Modal, announce};
 
 /// Lines and characters of the message at most, as on the web.
 const LINES_MAX: usize = 3;
 const CHARS_MAX: usize = 200;
-const SMALL: TextStyle = TextStyle::new(12.0, 400.0, 1.5);
 
 /// The message's first lines as plain text, spoilers masked; what it is
 /// where it has no text, and empty for files alone.
@@ -51,13 +50,28 @@ pub(crate) fn excerpt(
     }
 }
 
-/// Asks about `pane.confirm_delete`. "Abbrechen" comes back to the editor
-/// where an emptied edit asked.
+/// Deletes the message: an own one at once, with "Rückgängig"; someone
+/// else's after the question, which `skip` (Umschalt) leaves out.
+pub(super) fn delete(client: &Client, pane: &mut PaneState, id: Uuid, skip: bool) {
+    let mine = client.with_state(|s| {
+        let me = s.me().map(|u| u.id);
+        s.find_message(id).is_some_and(|m| Some(m.author.id) == me)
+    });
+    if mine {
+        client.delete_with_undo(id, texts::delete_done().to_owned());
+        pane.editing.take_if(|(edited, _)| *edited == id);
+    } else if skip {
+        client.delete_message(id);
+    } else {
+        pane.confirm_delete = Some(id);
+    }
+}
+
+/// Asks about `pane.confirm_delete`, someone else's message.
 pub(super) fn show(
     ctx: &egui::Context,
     client: &Client,
     pane: &mut PaneState,
-    me: Uuid,
     names: &HashMap<String, String>,
     channels: &Channels,
 ) {
@@ -68,11 +82,7 @@ pub(super) fn show(
         pane.confirm_delete = None;
         return;
     };
-    let title = if message.author.id == me {
-        texts::delete_title_own().to_owned()
-    } else {
-        texts::delete_title_other(message.author.shown_name())
-    };
+    let title = texts::delete_title_other(message.author.shown_name());
     let text = excerpt(&message, names, channels);
     let now = client.http().server_now();
     let mut confirm = false;
@@ -84,26 +94,17 @@ pub(super) fn show(
             ui.spacing_mut().item_spacing.y = 10.0;
             message_box(ui, &message, &text, now);
             label(ui, texts::delete_message(), BODY, c.muted);
-            label(ui, texts::delete_skip_hint(), SMALL, c.muted);
         },
         Some(&mut |ui: &mut Ui| {
             confirm |= ui.add(Button::new(common::delete()).danger()).clicked();
-            cancel |= ui.add(Button::new(common::cancel())).clicked();
+            cancel |= ui.add(Button::new(common::cancel()).ghost()).clicked();
         }),
     );
-    let edited = pane
-        .editing
-        .as_ref()
-        .is_some_and(|(edited, _)| *edited == id);
     if confirm {
         client.delete_message(id);
+    }
+    if confirm || cancel || output.close_requested {
         pane.confirm_delete = None;
-        if edited {
-            pane.editing = None;
-        }
-    } else if cancel || output.close_requested {
-        pane.confirm_delete = None;
-        pane.edit_autofocus |= edited;
     }
 }
 
@@ -116,10 +117,11 @@ pub(super) fn label(ui: &mut Ui, text: &str, style: TextStyle, color: Color32) {
 /// Which message a question is about, `text` its excerpt.
 pub(super) fn message_box(ui: &mut Ui, message: &Message, text: &str, now: DateTime<Utc>) {
     let c = Theme::of(ui.ctx()).c;
-    egui::Frame::NONE
-        .fill(c.surface)
-        .corner_radius(corner(7.0))
-        .inner_margin(egui::Margin::symmetric(12, 10))
+    let quote = egui::Frame::NONE
+        .inner_margin(egui::Margin {
+            left: 12,
+            ..egui::Margin::ZERO
+        })
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 4.0;
             let who = crate::text::Rich::new(BODY).push(
@@ -130,7 +132,7 @@ pub(super) fn message_box(ui: &mut Ui, message: &Message, text: &str, now: DateT
             let who = crate::bot_label::push(ui, who, message.author.kind())
                 .push(
                     &format!("  {}", time::format_when(message.created_at, now)),
-                    SMALL,
+                    META,
                     c.muted,
                 )
                 .wrap(ui.available_width())
@@ -144,9 +146,15 @@ pub(super) fn message_box(ui: &mut Ui, message: &Message, text: &str, now: DateT
             let files = message.attachments.iter().filter(|f| f.voice.is_none());
             let files = files.count() as u64;
             if files > 0 {
-                label(ui, &texts::delete_attachments(files), SMALL, c.muted);
+                label(ui, &texts::delete_attachments(files), META, c.muted);
             }
         });
+    // The bar of a quote in the chat.
+    let bar = quote
+        .response
+        .rect
+        .with_max_x(quote.response.rect.left() + 2.0);
+    ui.painter().rect_filled(bar, 1.0, c.border_strong);
 }
 
 #[cfg(test)]

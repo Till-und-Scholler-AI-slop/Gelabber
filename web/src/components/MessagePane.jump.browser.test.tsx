@@ -15,12 +15,12 @@ vi.mock("../blocks/queries.ts", async (importOriginal) => ({
   useBlockedIds: () => new Set<string>(),
 }));
 
-import { useSession } from "../auth/store.ts";
 import { saveDraft } from "../messages/drafts.ts";
 import { MessageContextView } from "../messages/MessageContext.tsx";
 import type { Message } from "../messages/types.ts";
-import { MessagePane } from "./MessagePane.tsx";
 import "./chat.css";
+import { signIn } from "../auth/session.testing.ts";
+import { renderMessagePane } from "./messagePane.testing.tsx";
 
 // Tailwind does not run in these tests: what makes the panes scroll and the
 // list hide under an open context.
@@ -141,30 +141,14 @@ beforeEach(() => {
   all = full;
   reads = [];
   unread = [];
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "u1",
-      email: "ada@example.com",
-      name: "Ada",
-      username: "ada",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("u1", "Ada");
   vi.stubGlobal(
     "fetch",
     vi.fn((input: RequestInfo | URL) => {
       const url = new URL(String(input), location.href);
       if (url.pathname.startsWith("/api/channels/c1/messages"))
         reads.push(`${url.pathname}${url.search}`);
-      return Promise.resolve(
-        new Response(JSON.stringify(answer(url)), {
-          headers: { "Content-Type": "application/json" },
-        }),
-      );
+      return Promise.resolve(Response.json(answer(url)));
     }),
   );
 });
@@ -178,24 +162,10 @@ afterEach(() => {
 });
 
 async function renderPane(shown = "Nachricht 199") {
-  const screen = await render(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
-      <div style={{ height: 640, display: "flex", flexDirection: "column" }}>
-        <MessagePane
-          title={<h1>allgemein</h1>}
-          channelId="c1"
-          channelName="allgemein"
-          path="/servers/s1/c1"
-          canSend
-          canReact
-        />
-      </div>
-    </QueryClientProvider>,
-  );
+  const screen = await renderMessagePane({
+    channelName: "allgemein",
+    path: "/servers/s1/c1",
+  });
   await expect.element(screen.getByText(shown)).toBeVisible();
   return screen;
 }
@@ -545,6 +515,79 @@ describe("jumping in a conversation", () => {
     await expect.poll(contextShown).toBe(false);
     await expect.element(screen.getByText("Nachricht 199")).toBeVisible();
     await expect.element(backPill()).not.toBeInTheDocument();
+  });
+
+  it("takes the focus from a reply to its original in the list", async () => {
+    await renderPane();
+    page
+      .getByRole("button", { name: /Antwort auf \w+: Nachricht 170\./ })
+      .element()
+      .focus();
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => document.activeElement?.textContent)
+      .toContain("Nachricht 170");
+    expect(document.activeElement?.getAttribute("role")).toBe("article");
+    expect(contextShown()).toBe(false);
+  });
+
+  it("runs the messages on behind the pills (GEL-765)", async () => {
+    const screen = await renderPane();
+    const latest = page.getByRole("button", {
+      name: "Zu den neuesten Nachrichten",
+    });
+    const behind = (scroller: HTMLElement) =>
+      scroller.getBoundingClientRect().bottom -
+      latest.element().getBoundingClientRect().bottom;
+    // In the view around a message the list does not have.
+    await screen
+      .getByRole("button", { name: /Antwort auf Ada: Nachricht 40\./ })
+      .click();
+    await expect.poll(contextShown).toBe(true);
+    expect(behind(contextList()!)).toBeGreaterThan(0);
+    await backPill().click();
+    await expect.poll(contextShown).toBe(false);
+    // And in the list, away from its end.
+    const log = list();
+    await vi.waitFor(
+      async () => {
+        await scrollTo(log, log.scrollHeight - log.clientHeight - 1500);
+        expect(latest.query()).not.toBeNull();
+      },
+      { timeout: 5000 },
+    );
+    expect(behind(log)).toBeGreaterThan(0);
+  });
+
+  it("keeps a message the arrow keys go to clear of the pills (GEL-765)", async () => {
+    await renderPane();
+    const latest = page.getByRole("button", {
+      name: "Zu den neuesten Nachrichten",
+    });
+    const log = list();
+    await vi.waitFor(
+      async () => {
+        await scrollTo(log, log.scrollHeight - log.clientHeight - 1500);
+        expect(latest.query()).not.toBeNull();
+      },
+      { timeout: 5000 },
+    );
+    await rowsMeasured();
+    const pillTop = () => latest.element().getBoundingClientRect().top;
+    const bottom = (row: Element) => row.getBoundingClientRect().bottom;
+    // From the last message above the pill to the ones below it.
+    const from = [
+      ...log.querySelectorAll<HTMLElement>(".lr-message-row"),
+    ].findLast((row) => bottom(row) <= pillTop())!;
+    from.focus({ preventScroll: true });
+    const index = (row: Element | null) =>
+      Number(row?.closest<HTMLElement>("[data-index]")?.dataset.index);
+    const start = index(from);
+    for (let step = 1; step <= 4; step++) {
+      await userEvent.keyboard("{ArrowDown}");
+      await expect.poll(() => index(document.activeElement)).toBe(start + step);
+      expect(bottom(document.activeElement!)).toBeLessThanOrEqual(pillTop());
+    }
   });
 
   it("keeps the last message clear of the pills", async () => {

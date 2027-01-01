@@ -62,6 +62,25 @@ describe("profile card", () => {
     expect(card(true)).toContain(">Deactivated</p>");
   });
 
+  it("names the presence in both languages", () => {
+    const words = () =>
+      (["o", "i", "d", "x"] as const).map(
+        (presence) =>
+          /<p class="profile-card__presence">([^<]*)</.exec(
+            renderToStaticMarkup(
+              <ProfileCardView
+                id="u1"
+                person={{ name: "Ada", avatar_url: null }}
+                presence={presence}
+              />,
+            ),
+          )?.[1],
+      );
+    expect(words()).toEqual(["Online", "Abwesend", "Nicht stören", "Offline"]);
+    setLocale("en", { persist: false });
+    expect(words()).toEqual(["Online", "Away", "Do not disturb", "Offline"]);
+  });
+
   it("names each badge with what it means, in their order (GEL-106)", () => {
     const badges = (shown: readonly ProfileBadge[]) => {
       const html = renderToStaticMarkup(
@@ -86,7 +105,7 @@ describe("profile card", () => {
       { kind: "age", years: 2 },
     ];
     expect(badges(all)).toEqual([
-      "Betreiber: Betreibt diese Instanz.",
+      "Betreiber: Betreibt Gelabber für euch.",
       "Server-Inhaber: Inhaber dieses Servers.",
       "2 Jahre dabei: Das Konto ist mindestens 2 Jahre alt.",
     ]);
@@ -95,7 +114,7 @@ describe("profile card", () => {
     ]);
     setLocale("en", { persist: false });
     expect(badges(all)).toEqual([
-      "Operator: Runs this instance.",
+      "Operator: Runs Gelabber for you.",
       "Server owner: Owner of this server.",
       "2-year account: The account is at least 2 years old.",
     ]);

@@ -16,6 +16,7 @@ import { blockKeys } from "../blocks/queries.ts";
 import { applyTyping, pruneTyping, resetLiveStores } from "../ws/live.ts";
 import { DmRow } from "./DmSidebar.tsx";
 import "../index.css";
+import { signIn } from "../auth/session.testing.ts";
 
 /** Jonas's row in the list, in a router. */
 async function renderRow(client = new QueryClient()) {
@@ -66,7 +67,7 @@ describe("typing in a conversation's row", () => {
     const height = link().element().getBoundingClientRect().height;
     applyTyping("dm-2", "u-cy", true, 1_000);
     applyTyping("dm-1", "u-jonas", true, 1_000);
-    await expect.element(link()).toHaveAccessibleName(/Jonas tippt…/);
+    await expect.element(link()).toHaveAccessibleName(/Jonas tippt …/);
     expect(dots()).toHaveLength(3);
     expect(link().element().getBoundingClientRect().height).toBe(height);
     applyTyping("dm-1", "u-jonas", false, 2_000);
@@ -79,19 +80,7 @@ describe("typing in a conversation's row", () => {
   });
 
   it("does not show someone the user blocks", async () => {
-    useSession.setState({
-      status: "authenticated",
-      user: {
-        id: "u-me",
-        email: "ada@example.com",
-        name: "Ada",
-        username: "ada",
-        username_chosen: true,
-        avatar_url: null,
-        created_at: "2026-01-01T00:00:00.000Z",
-        locale: "de",
-      },
-    });
+    signIn("u-me", "Ada");
     const client = new QueryClient();
     const key = blockKeys.list("u-me", scopeGeneration());
     client.setQueryData(key, [{ id: "u-jonas" }]);

@@ -45,7 +45,10 @@ import { serverKeys } from "../servers/queries.ts";
 import { applyVoiceJoin, resetVoiceRoster } from "./roster.ts";
 import { useVoice } from "./session.ts";
 import { IDLE_VOICE } from "./voiceStore.ts";
+import { useRinging } from "./ringing.ts";
 import { VoiceRoom } from "./VoiceRoom.tsx";
+import { signIn } from "../auth/session.testing.ts";
+import { fakeUser } from "../auth/user.testing.ts";
 
 beforeEach(() => session.joinVoice.mockClear());
 
@@ -67,10 +70,16 @@ const server = (permissions: string[]) =>
     categories: [],
   }) as unknown as ServerDetail;
 
+/** The page of a channel, as tall as a window leaves it. */
+const PAGE = {
+  className: "lr-channel-content",
+  style: { display: "flex", flexDirection: "column", height: 600 },
+} as const;
+
 const room = (permissions: string[], width?: number) =>
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <div data-testid="page" style={{ width }}>
+      <div data-testid="page" {...PAGE} style={{ ...PAGE.style, width }}>
         <VoiceRoom
           server={server(permissions)}
           channelId="sofa"
@@ -80,75 +89,44 @@ const room = (permissions: string[], width?: number) =>
     </QueryClientProvider>,
   );
 
-const seats = (container: Element) => [
-  ...container.querySelectorAll<HTMLElement>(".voice-room-seat-join"),
-];
+/** The user's own free place on the stage. */
+const place = (container: Element) =>
+  container.querySelector<HTMLElement>(".voice-person.is-free button");
 
-describe("free seats of a voice channel", () => {
-  it('join as "Beitreten" does, anywhere on the seat', async () => {
+describe("the own place in a voice channel before joining", () => {
+  it('joins as "Beitreten" does', async () => {
     const screen = await room(["join_voice"]);
-    await expect
-      .element(screen.getByRole("button", { name: "Beitreten" }))
-      .toBeVisible();
-    // Nobody there: three seats, each saying what a click on it does.
-    const all = seats(screen.container);
-    expect(all.map((seat) => seat.textContent)).toEqual([
-      "Beitreten",
-      "Beitreten",
-      "Beitreten",
-    ]);
-
-    await userEvent.click(all[1]!);
+    await expect.element(screen.getByText("Dein Platz")).toBeVisible();
+    await userEvent.click(place(screen.container)!);
     expect(session.joinVoice.mock.calls).toEqual([
       [{ serverId: "s1", channelId: "sofa", channelName: "Sofa" }],
     ]);
-
-    // The whole seat is the target, its dashed circle too.
-    const seat = screen.container.querySelector(".voice-room-seat")!;
-    const circle = seat
-      .querySelector(".voice-room-seat-circle")!
-      .getBoundingClientRect();
-    const box = seat.getBoundingClientRect();
-    await userEvent.click(seat, {
-      position: {
-        x: circle.x - box.x + circle.width / 2,
-        y: circle.y - box.y + circle.height / 2,
-      },
-    });
-    expect(session.joinVoice).toHaveBeenCalledTimes(2);
   });
 
-  it("leave the keyboard and screen readers the one way in", async () => {
+  it("leaves the keyboard and screen readers the one way in", async () => {
     const screen = await room(["join_voice"]);
-    // One button of that name, not four (strict: more than one throws).
+    // One button of that name (strict: more than one throws).
     const join = screen.getByRole("button", { name: "Beitreten", exact: true });
     await expect.element(join).toBeVisible();
-    expect(join.elements()).toHaveLength(1);
-    expect(seats(screen.container)).not.toContain(join.element());
-    // Tab reaches that button, and on through the room never a seat.
-    await userEvent.keyboard("{Tab}");
-    expect(document.activeElement).toBe(join.element());
-    const reached: Element[] = [];
-    while (
-      document.activeElement &&
+    expect(place(screen.container)!.closest("[aria-hidden]")).not.toBeNull();
+    const reached: (Element | null)[] = [];
+    do {
+      await userEvent.keyboard("{Tab}");
+      reached.push(document.activeElement);
+    } while (
       screen.container.contains(document.activeElement) &&
       reached.length < 20
-    ) {
-      reached.push(document.activeElement);
-      await userEvent.keyboard("{Tab}");
-    }
-    expect(seats(screen.container).length).toBeGreaterThan(0);
-    for (const seat of seats(screen.container))
-      expect(reached).not.toContain(seat);
+    );
+    expect(reached).toContain(join.element());
+    expect(reached).not.toContain(place(screen.container));
   });
 
-  it("are not there without the permission to join", async () => {
+  it("is not there without the permission to join", async () => {
     const screen = await room([]);
     await expect
-      .element(screen.getByText("Keine Berechtigung für Sprachkanäle."))
+      .element(screen.getByText("Dir fehlt das Recht für Sprachkanäle."))
       .toBeVisible();
-    expect(seats(screen.container)).toEqual([]);
-    expect(screen.container.querySelector(".voice-room-seat")).toBeNull();
+    expect(place(screen.container)).toBeNull();
     expect(
       screen.getByRole("button", { name: "Beitreten" }).elements(),
     ).toEqual([]);
@@ -168,7 +146,7 @@ describe("joining a voice channel without speak", () => {
     await expect
       .element(mute)
       .toHaveAccessibleDescription(
-        "Du darfst in diesem Server nicht sprechen.",
+        "Du darfst auf diesem Server nicht sprechen.",
       );
   });
 
@@ -199,49 +177,28 @@ describe("joining a voice channel without speak", () => {
   });
 });
 
-// Design review F21 (GEL-512): opening the chat beside the stage made the
-// three free seats wrap, and "Beitreten" dropped by a card. The way in
-// comes before the seats, so it stays where it is.
+// Design review F21 (GEL-512): the way in stays where it is when the chat
+// opens beside the stage.
 describe("the way into an empty voice channel", () => {
   it("stays in place however narrow the stage", async () => {
     await page.viewport(1280, 800);
     const screen = await room(["join_voice"], 744);
     const join = screen.getByRole("button", { name: "Beitreten", exact: true });
     await expect.element(join).toBeVisible();
-    const seat = screen.container.querySelector(".voice-room-seat")!;
-    expect(join.element().getBoundingClientRect().bottom).toBeLessThan(
-      seat.getBoundingClientRect().top,
-    );
-    const wide = join.element().getBoundingClientRect().top;
-    // The stage at its minimum beside the chat: the seats wrap.
-    screen.getByTestId("page").element().setAttribute("style", "width: 468px");
-    const rows = () =>
-      new Set(
-        [...screen.container.querySelectorAll(".voice-room-seat")].map(
-          (element) => element.getBoundingClientRect().top,
-        ),
-      ).size;
-    await expect.poll(rows).toBe(2);
-    expect(join.element().getBoundingClientRect().top).toBe(wide);
+    const top = () => join.element().getBoundingClientRect().top;
+    const wide = top();
+    (screen.getByTestId("page").element() as HTMLElement).style.width = "468px";
+    await expect
+      .poll(() => join.element().getBoundingClientRect().right)
+      .toBeLessThanOrEqual(468);
+    expect(top()).toBe(wide);
   });
 });
 
 // GEL-304: the account already sits in a voice channel on another device.
 describe('"Beitreten" while the account is in a call on another device', () => {
   beforeEach(() => {
-    useSession.setState({
-      status: "authenticated",
-      user: {
-        id: "u-self",
-        email: "self@example.com",
-        name: "Self",
-        username: "self",
-        username_chosen: true,
-        avatar_url: null,
-        created_at: "2026-01-01T00:00:00.000Z",
-        locale: "de",
-      },
-    });
+    signIn("u-self", "Self");
     setQueryScope("u-self", scopeGeneration());
     queryClient.setQueryData(
       serverKeys.detail("u-self", scopeGeneration(), "s1"),
@@ -264,7 +221,7 @@ describe('"Beitreten" while the account is in a call on another device', () => {
 
   it("asks, then moves the call here, joins as well, or does nothing", async () => {
     for (const [choice, joins] of [
-      ["Hierher holen", [[{ ...SOFA, takeOver: true }]]],
+      ["Hierher wechseln", [[{ ...SOFA, takeOver: true }]]],
       ["Zusätzlich beitreten", [[{ ...SOFA, takeOver: false }]]],
       ["Abbrechen", []],
     ] as const) {
@@ -283,10 +240,14 @@ describe('"Beitreten" while the account is in a call on another device', () => {
         screen.getByRole("button", { name: "Beitreten", exact: true }),
       );
       const dialog = screen.getByRole("alertdialog", {
-        name: "Du bist auf einem anderen Gerät im Sprachkanal Lounge.",
+        name: "Anruf auf einem anderen Gerät: Lounge",
       });
       await expect.element(dialog).toBeVisible();
-      for (const name of ["Hierher holen", "Zusätzlich beitreten", "Abbrechen"])
+      for (const name of [
+        "Hierher wechseln",
+        "Zusätzlich beitreten",
+        "Abbrechen",
+      ])
         await expect
           .element(dialog.getByRole("button", { name }))
           .toBeVisible();
@@ -306,16 +267,7 @@ describe('"Beitreten" while the account is in a call on another device', () => {
 // GEL-145: a moderator acts on someone in the call from their menu, as far
 // as kick and ban reach: `moderate_members` and a rank above theirs.
 describe("a moderator's entries in a participant's menu", () => {
-  const SELF = {
-    id: "u-self",
-    email: "self@example.com",
-    name: "Self",
-    username: "self",
-    username_chosen: true,
-    avatar_url: null,
-    created_at: "2026-01-01T00:00:00.000Z",
-    locale: "de" as const,
-  };
+  const SELF = fakeUser("u-self", "Self");
   const person = (user_id: string, name: string, role_ids: string[]) => ({
     user_id,
     name,
@@ -345,11 +297,13 @@ describe("a moderator's entries in a participant's menu", () => {
   const inCall = (permissions: string[]) =>
     render(
       <QueryClientProvider client={new QueryClient()}>
-        <VoiceRoom
-          server={detail(permissions)}
-          channelId="sofa"
-          channelName="Sofa"
-        />
+        <div {...PAGE}>
+          <VoiceRoom
+            server={detail(permissions)}
+            channelId="sofa"
+            channelName="Sofa"
+          />
+        </div>
       </QueryClientProvider>,
     );
 
@@ -377,26 +331,30 @@ describe("a moderator's entries in a participant's menu", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "Optionen für Bob" }),
     );
-    const menu = screen.getByRole("dialog", { name: "Bob" });
+    const menu = screen.getByRole("menu", { name: "Bob" });
+    await userEvent.click(menu.getByRole("menuitem", { name: "Moderieren" }));
     for (const name of [
       "Für alle stummschalten",
       "Für alle taub schalten",
       "Trennen",
     ])
-      await expect.element(menu.getByRole("button", { name })).toBeVisible();
+      await expect.element(menu.getByRole("menuitem", { name })).toBeVisible();
     // The channels to move to, without the one Bob is in.
-    const move = menu.getByRole("group", { name: "Verschieben nach …" });
+    const move = menu.getByRole("menuitem", { name: "Verschieben nach …" });
+    await userEvent.click(move);
     await expect
-      .element(move.getByRole("button", { name: "Bühne" }))
+      .element(menu.getByRole("menuitem", { name: "Bühne" }))
       .toBeVisible();
-    expect(move.getByRole("button", { name: "Sofa" }).elements()).toEqual([]);
+    expect(menu.getByRole("menuitem", { name: "Sofa" }).elements()).toEqual([]);
     expect(moderation.voiceDestinations.mock.calls[0]?.slice(0, 2)).toEqual([
       "s1",
       "bob",
     ]);
 
+    // The head of the second level leads back.
+    await userEvent.click(move);
     await userEvent.click(
-      menu.getByRole("button", { name: "Für alle stummschalten" }),
+      menu.getByRole("menuitem", { name: "Für alle stummschalten" }),
     );
     expect(moderation.muteVoice.mock.calls).toEqual([
       ["s1", "bob", { muted: true }],
@@ -412,17 +370,14 @@ describe("a moderator's entries in a participant's menu", () => {
       await userEvent.click(
         screen.getByRole("button", { name: `Optionen für ${name}` }),
       );
-      const menu = screen.getByRole("dialog", { name });
+      const menu = screen.getByRole("menu", { name });
       await expect
-        .element(menu.getByRole("button", { name: "Profil", exact: true }))
+        .element(menu.getByRole("menuitem", { name: "Profil", exact: true }))
         .toBeVisible();
       expect(
-        menu.getByRole("button", { name: "Für alle stummschalten" }).elements(),
+        menu.getByRole("menuitem", { name: "Moderieren" }).elements(),
         `${name} with ${permissions.join(", ")}`,
       ).toEqual([]);
-      expect(menu.getByRole("button", { name: "Trennen" }).elements()).toEqual(
-        [],
-      );
       // The own card has no menu at all.
       expect(
         screen.getByRole("button", { name: "Optionen für Self" }).elements(),
@@ -433,7 +388,7 @@ describe("a moderator's entries in a participant's menu", () => {
   });
 });
 
-describe('"Leute holen" in the call (GEL-202)', () => {
+describe('"Mitglieder anrufen" in the call (GEL-202)', () => {
   const member = (user_id: string, name: string) => ({
     user_id,
     name,
@@ -467,7 +422,35 @@ describe('"Leute holen" in the call (GEL-202)', () => {
   });
   afterEach(() => {
     useVoice.setState({ ...IDLE_VOICE });
+    useRinging.setState({ channelId: null });
     resetVoiceRoster();
+  });
+
+  it("finds José for a search without the accent (GEL-961)", async () => {
+    ringing.ringCandidates.mockResolvedValue({
+      members: [{ user_id: "pepe" }, { user_id: "bob" }],
+    });
+    const jose = { ...member("pepe", "José"), username: "pepe" };
+    const screen = await render(
+      <QueryClientProvider client={new QueryClient()}>
+        <div {...PAGE}>
+          <VoiceRoom
+            server={{ ...lounge, members: [...lounge.members, jose] } as never}
+            channelId="sofa"
+            channelName="Sofa"
+          />
+        </div>
+      </QueryClientProvider>,
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Mitglieder anrufen" }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Mitglieder anrufen" });
+    const options = dialog.getByRole("option");
+    await expect.poll(() => options.elements()).toHaveLength(2);
+    await userEvent.fill(dialog.getByRole("combobox"), "jose");
+    await expect.poll(() => options.elements()).toHaveLength(1);
+    await expect.element(options).toHaveTextContent("JJosé");
   });
 
   it("lists whom the server names, and shows who was asked", async () => {
@@ -485,11 +468,15 @@ describe('"Leute holen" in the call (GEL-202)', () => {
     });
     const screen = await render(
       <QueryClientProvider client={new QueryClient()}>
-        <VoiceRoom server={lounge} channelId="sofa" channelName="Sofa" />
+        <div {...PAGE}>
+          <VoiceRoom server={lounge} channelId="sofa" channelName="Sofa" />
+        </div>
       </QueryClientProvider>,
     );
-    await userEvent.click(screen.getByRole("button", { name: "Leute holen" }));
-    const dialog = screen.getByRole("dialog", { name: "Leute holen" });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Mitglieder anrufen" }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Mitglieder anrufen" });
     const options = dialog.getByRole("option");
     await expect.poll(() => options.elements()).toHaveLength(2);
     expect(options.elements().map((row) => row.textContent)).toEqual([

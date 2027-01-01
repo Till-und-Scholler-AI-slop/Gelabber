@@ -55,7 +55,7 @@ describe("putPresigned", () => {
       putPresigned("https://minio.example/upload", file(), {
         "Content-Type": "image/png",
       }),
-    ).rejects.toThrow("Der Upload wurde abgebrochen.");
+    ).rejects.toThrow("Hochladen abgebrochen.");
   });
 
   it("says when the upload times out", async () => {
@@ -69,9 +69,7 @@ describe("putPresigned", () => {
       putPresigned("https://minio.example/upload", file(), {
         "Content-Type": "image/webp",
       }),
-    ).rejects.toThrow(
-      "Der Upload hat zu lange gedauert und wurde abgebrochen.",
-    );
+    ).rejects.toThrow("Hochladen hat zu lange gedauert.");
   });
 
   it("says when the object store rejects the PUT", async () => {
@@ -85,7 +83,7 @@ describe("putPresigned", () => {
       putPresigned("https://minio.example/upload", file(), {
         "Content-Type": "image/jpeg",
       }),
-    ).rejects.toThrow("Der Upload ist fehlgeschlagen.");
+    ).rejects.toThrow("Nicht hochgeladen.");
   });
 
   it("keeps a network failure as a network error", async () => {

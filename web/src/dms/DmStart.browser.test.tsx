@@ -1,19 +1,18 @@
 // The start of a DM (GEL-289) in the real message pane: how the viewer
 // stands to the person, the fitting action, and the 👋 of an empty
 // conversation that the viewer may write in.
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
-import { render } from "vitest-browser-react";
 
 import { useSession } from "../auth/store.ts";
-import { MessagePane } from "../components/MessagePane.tsx";
 import "../components/chat.css";
 import type { FriendList } from "../friends/types.ts";
 import { resetPendingMessages } from "../messages/pending.ts";
 import type { Message } from "../messages/types.ts";
 import { DmStart } from "./DmStart.tsx";
 import type { DirectMessage } from "./types.ts";
+import { signIn } from "../auth/session.testing.ts";
+import { renderMessagePane } from "../components/messagePane.testing.tsx";
 
 const bea = { id: "u2", name: "Bea", username: "bea", avatar_url: null };
 const NOBODY: FriendList = { friends: [], incoming: [], outgoing: [] };
@@ -24,19 +23,7 @@ let blocks: { id: string }[] = [];
 let calls: { method: string; path: string; body: unknown }[] = [];
 
 beforeEach(() => {
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "u1",
-      email: "ada@example.com",
-      name: "Ada",
-      username: "ada",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("u1", "Ada");
   vi.stubGlobal(
     "fetch",
     vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
@@ -61,11 +48,7 @@ beforeEach(() => {
             : url.pathname === "/api/users/me/blocks"
               ? blocks
               : [];
-      return Promise.resolve(
-        new Response(JSON.stringify(body), {
-          headers: { "Content-Type": "application/json" },
-        }),
-      );
+      return Promise.resolve(Response.json(body));
     }),
   );
 });
@@ -92,33 +75,19 @@ function renderDm(dm: Partial<DirectMessage> = {}) {
     peer: { id: bea.id, name: bea.name, avatar_url: null },
     ...dm,
   };
-  return render(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
-      <div style={{ height: 640, display: "flex", flexDirection: "column" }}>
-        <MessagePane
-          title={<h1>Bea</h1>}
-          channelId="d1"
-          channelName="Bea"
-          path="/d/d1"
-          canSend
-          canReact
-          mention="@"
-          peer={shown.peer}
-          start={(empty) => (
-            <DmStart dm={shown} empty={empty} onProfile={onProfile} />
-          )}
-        />
-      </div>
-    </QueryClientProvider>,
-  );
+  return renderMessagePane({
+    channelId: "d1",
+    channelName: "Bea",
+    path: "/d/d1",
+    mention: "@",
+    peer: shown.peer,
+    start: (empty) => (
+      <DmStart dm={shown} empty={empty} onProfile={onProfile} />
+    ),
+  });
 }
 
-const start = () =>
-  page.getByText("Anfang der Unterhaltung.").element().parentElement!;
+const start = () => document.querySelector<HTMLElement>(".lr-history-start")!;
 const buttons = () =>
   [...start().querySelectorAll("button")].map((b) => b.textContent);
 const button = (name: string) => page.getByRole("button", { name });
@@ -154,6 +123,9 @@ describe("the relation", () => {
   });
 
   it("says since when friends are friends, with no friendship action", async () => {
+    // Not their anniversary, which has a line of its own.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2027, 2, 15, 9));
     friends = {
       ...NOBODY,
       friends: [{ user: bea, since: "2025-03-14T12:00:00Z" }],
@@ -266,11 +238,9 @@ describe("the relation", () => {
     await renderDm({
       peer: { id: "u2", name: "", avatar_url: null, deleted: true },
     });
-    await expect
-      .element(page.getByText("Anfang der Unterhaltung."))
-      .toBeVisible();
+    await expect.poll(start).not.toBeNull();
     expect(buttons()).toEqual([]);
-    expect(start().querySelectorAll("p")).toHaveLength(1);
+    expect(start().querySelectorAll("p")).toHaveLength(0);
   });
 });
 

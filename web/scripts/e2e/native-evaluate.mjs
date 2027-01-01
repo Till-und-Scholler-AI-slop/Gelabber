@@ -111,7 +111,7 @@ export async function nativeEvaluate(actor, fn, arg, deadlineMs = 5_000) {
   const context = budgets.getStore();
   context?.cancel.add(invalidate);
   try {
-    const result = await bounded(
+    return await bounded(
       () =>
         actor.page.evaluate(
           fn,
@@ -121,14 +121,6 @@ export async function nativeEvaluate(actor, fn, arg, deadlineMs = 5_000) {
       "outer-page-evaluate",
       invalidate,
     );
-    if (Date.now() > deadline) {
-      invalidate();
-      throw new NativeInterfaceFailure({
-        stage: "outer-page-evaluate-late",
-        nativeDataAvailable: false,
-      });
-    }
-    return result;
   } catch (error) {
     if (error instanceof NativeInterfaceFailure) throw error;
     if (error?.message?.includes("E2E_NATIVE_STATS_DEADLINE")) {

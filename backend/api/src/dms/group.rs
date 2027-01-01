@@ -30,6 +30,7 @@ use crate::directory::tags::ServerTag;
 use crate::error::{ApiError, FieldErrors};
 use crate::gateway::{Recheck, delivery};
 use crate::json::Body;
+use crate::limits;
 use crate::messages::system::{Named, SystemMessage};
 use crate::path::Id;
 use crate::servers::channel::ChannelKind;
@@ -543,18 +544,7 @@ fn named(user: &User) -> Named {
 /// Creating groups and adding people, per account: a few a day is the use,
 /// a loop is not. In memory, so with several API nodes it counts per node.
 fn limit(state: &AppState, user: Uuid) -> Result<(), ApiError> {
-    state
-        .limiter
-        .hit(
-            "group",
-            &user.to_string(),
-            CHANGES_PER_HOUR,
-            std::time::Duration::from_secs(60 * 60),
-        )
-        .map_err(|retry_after| {
-            state.metrics.rate_limited("group");
-            ApiError::RateLimited { retry_after }
-        })
+    limits::account_hit(state, "group", user, CHANGES_PER_HOUR, limits::HOUR)
 }
 
 #[cfg(test)]

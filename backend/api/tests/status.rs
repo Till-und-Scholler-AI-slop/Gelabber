@@ -2,7 +2,7 @@
 //! `PATCH /api/me`, unset for every reader once it ended, and cleared and
 //! announced by the presence worker.
 
-use crate::common;
+use crate::common::{self, create_server, join, registered as signed_in};
 
 use std::time::Duration;
 
@@ -23,14 +23,6 @@ fn state(pool: PgPool) -> AppState {
     state
 }
 
-async fn signed_in(state: &AppState, email: &str, name: &str) -> Client {
-    let mut client = Client::from_state(state.clone());
-    client.bootstrap().await;
-    let res = client.register(email, "test-pass-123", name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
-
 async fn patch_me(client: &mut Client, body: Value) -> common::Response {
     client.send(Method::PATCH, "/api/me", Some(body)).await
 }
@@ -49,27 +41,9 @@ fn in_an_hour() -> DateTime<Utc> {
 
 /// Ada's server with `member` in it.
 async fn server_with(owner: &mut Client, member: &mut Client) -> String {
-    let res = owner
-        .send(
-            Method::POST,
-            "/api/servers",
-            Some(json!({ "name": "Team" })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let server = res.body["id"].as_str().unwrap().to_owned();
-    let invite = owner
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    let code = invite.body["code"].as_str().unwrap();
-    let res = member
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let res = create_server(owner, "Team").await;
+    let server = res["id"].as_str().unwrap().to_owned();
+    join(owner, member, &server).await;
     server
 }
 
@@ -130,7 +104,7 @@ async fn stored(pool: &PgPool, user: &str) -> Stored {
         .unwrap()
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_status_is_replaced_as_one_unit(pool: PgPool) {
     let state = state(pool);
     let mut ada = signed_in(&state, "ada@example.com", "Ada").await;
@@ -193,7 +167,7 @@ async fn the_status_is_replaced_as_one_unit(pool: PgPool) {
     assert_eq!(stored(&state.db, &ada_id).await, (None, None, None));
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_bad_emoji_or_end_is_refused(pool: PgPool) {
     let state = state(pool);
     let mut ada = signed_in(&state, "ada@example.com", "Ada").await;
@@ -233,7 +207,7 @@ async fn a_bad_emoji_or_end_is_refused(pool: PgPool) {
 }
 
 /// The end passes: every reader sees no status at once, before any sweep.
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_ended_status_is_unset_for_every_reader_at_once(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = signed_in(&state, "ada@example.com", "Ada").await;
@@ -272,7 +246,7 @@ async fn an_ended_status_is_unset_for_every_reader_at_once(pool: PgPool) {
 
 /// Someone Ada blocks sees neither her status text nor its emoji
 /// (GEL-316).
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_blocked_viewer_sees_no_status(pool: PgPool) {
     let state = state(pool);
     let mut ada = signed_in(&state, "ada@example.com", "Ada").await;
@@ -303,7 +277,7 @@ async fn a_blocked_viewer_sees_no_status(pool: PgPool) {
 
 /// A status set again while the sweep looks at it stays: the sweep skips
 /// the row a change holds and checks the end again when it writes.
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_sweep_leaves_a_status_set_again(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = signed_in(&state, "ada@example.com", "Ada").await;
@@ -347,7 +321,7 @@ async fn the_sweep_leaves_a_status_set_again(pool: PgPool) {
 
 /// A status set on one device reaches the account's other ones with its
 /// end, also without any server or DM; a DM peer hears of no end.
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_new_status_reaches_the_accounts_other_devices_with_its_end(pool: PgPool) {
     let state = common::ws_state(pool);
     let addr = common::serve_ws_state(state.clone()).await;
@@ -391,7 +365,7 @@ async fn watch(addr: std::net::SocketAddr, client: &Client, server: &str) -> Ws 
 /// The worker's pass clears an ended status and tells the open clients:
 /// the server event `m` to the members, `pf` to the DM peers and to the
 /// account's own sockets. A status that has not ended stays.
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_worker_clears_an_ended_status_and_announces_it(pool: PgPool) {
     let mut state = common::ws_state(pool.clone());
     state.workers.presence_modes = None;

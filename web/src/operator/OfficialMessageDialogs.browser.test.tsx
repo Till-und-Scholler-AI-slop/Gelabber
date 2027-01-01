@@ -2,8 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { cleanup, render } from "vitest-browser-react";
 
-type Request = { method: string; path: string; body: unknown };
-
 const fixture = vi.hoisted(() => ({
   notify: vi.fn(),
   requests: [] as Request[],
@@ -19,19 +17,16 @@ vi.mock("./queries.ts", () => ({
 }));
 
 import "../components/ui/ui.css";
+import { formatDate } from "../i18n/format.ts";
 import {
   SendOfficialMessageDialog,
   SentOfficialMessagesDialog,
 } from "./OfficialMessageDialogs.tsx";
+import { stubRequests, type Request } from "./requests.testing.ts";
 
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
+const json = (body: unknown, status = 200) => Response.json(body, { status });
 
 beforeEach(() => {
-  fixture.requests = [];
   fixture.answer = () =>
     json(
       {
@@ -42,18 +37,7 @@ beforeEach(() => {
       },
       201,
     );
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
-      const request = {
-        method: init.method ?? "GET",
-        path: new URL(String(input), location.origin).pathname,
-        body: typeof init.body === "string" ? JSON.parse(init.body) : null,
-      };
-      fixture.requests.push(request);
-      return fixture.answer(request);
-    }),
-  );
+  stubRequests(fixture);
 });
 afterEach(() => {
   cleanup();
@@ -176,6 +160,12 @@ describe("the official messages sent", () => {
     const items = list.getByRole("listitem");
     expect(items.all()).toHaveLength(2);
     expect(items.first().element().textContent).toContain("von automatisch");
+    expect(items.first().element().textContent).toContain(
+      formatDate("2026-12-16T10:00:00Z", {
+        dateStyle: "medium",
+        timeStyle: "short",
+      }),
+    );
     // Markdown, as in messages.
     expect(items.first().getByText("gesperrt").element().tagName).toBe(
       "STRONG",

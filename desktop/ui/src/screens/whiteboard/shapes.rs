@@ -22,7 +22,8 @@ pub const NOTE_TEXT: Vec2 = vec2(14.0, 8.0);
 pub const NOTE_TEXT_WIDTH: f32 = NOTE_WIDTH - 14.0 - 10.0;
 pub const NOTE_RADIUS: f32 = 6.0;
 const NOTE_BAR: f32 = 4.0;
-pub const NOTE_FONT: TextStyle = TextStyle::new(14.0, 400.0, 20.0 / 14.0);
+// Every client breaks a note in the same lines.
+pub const NOTE_FONT: TextStyle = crate::text::BODY.line_height(20.0 / 14.0);
 /// Two points of a stroke closer than this on the screen are drawn as one.
 const DRAWN_GAP: f32 = 0.75;
 

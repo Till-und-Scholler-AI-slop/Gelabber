@@ -55,16 +55,18 @@ describe("a card in the accent colour", () => {
     expect(white.border).not.toBe(border);
   });
 
-  // The values card_style.rs expects of the desktop app.
   it.each([
     ["dark", "#ffffff", "#3d3f40", "#808384"],
     ["dark", "#ff5500", "#4a2b1a", "#803f1e"],
     ["light", "#ffffff", "#f6f3ed", "#eae6e0"],
-    ["rose-pine", "#7c6cf2", "#e2dbe3", "#b7aee3"],
-  ])("has the desktop app's colours: %s, %s", (id, accent, background, border) => {
-    const theme = BUILTIN_THEMES.find((preset) => preset.id === id)!;
-    expect(tintedCard(theme, accent, PLAIN)).toEqual({ background, border });
-  });
+    ["rose-pine", "#7c6cf2", "#dad2e4", "#b7aee3"],
+  ])(
+    "is a share of the accent colour over the panel: %s, %s",
+    (id, accent, background, border) => {
+      const theme = BUILTIN_THEMES.find((preset) => preset.id === id)!;
+      expect(tintedCard(theme, accent, PLAIN)).toEqual({ background, border });
+    },
+  );
 
   it("leaves a high-contrast theme its own colours", () => {
     for (const id of ["high-contrast-light", "high-contrast-dark"])

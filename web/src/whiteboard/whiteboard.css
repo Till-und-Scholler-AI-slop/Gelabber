@@ -6,6 +6,30 @@
   background: var(--lr-page, var(--lr-bg));
   container: whiteboard / inline-size;
 }
+/* On the stage of a call. */
+.whiteboard-on-stage {
+  position: relative;
+  display: flex;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border: 1px solid var(--lr-border);
+  border-radius: var(--lr-radius-lg);
+  container: whiteboard-stage / size;
+}
+/* A low board keeps its room for drawing; the wheel and two fingers zoom. */
+@container whiteboard-stage (max-height: 320px) {
+  .whiteboard-bars > .whiteboard-bar {
+    display: none;
+  }
+}
+.whiteboard-corner {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: flex;
+  gap: 4px;
+}
 .whiteboard-surface {
   position: absolute;
   inset: 0;
@@ -108,6 +132,27 @@
   color: var(--lr-bg);
   font-weight: inherit;
 }
+/* More of the board is on its way. A fast one is whole before this shows. */
+.whiteboard-more {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--lr-border);
+  border-radius: var(--lr-radius-full);
+  background: var(--lr-elevated);
+  color: var(--lr-muted);
+  pointer-events: none;
+  animation: whiteboard-more 1ms 400ms both;
+}
+@keyframes whiteboard-more {
+  from {
+    opacity: 0;
+  }
+}
 .whiteboard-bars {
   position: absolute;
   right: 12px;
@@ -173,8 +218,8 @@
 /* A tapped button keeps the hover look on a phone; the tool in use has to
    stay the marked one. */
 .whiteboard-bar [aria-pressed="true"] {
-  background: var(--lr-accent-image, var(--lr-accent));
-  color: var(--lr-accent-ink);
+  background: var(--lr-selected);
+  color: var(--lr-text);
 }
 .whiteboard-swatch[aria-pressed="true"],
 .whiteboard-stroke[aria-pressed="true"] {

@@ -43,7 +43,7 @@
   outline: 2px solid var(--lr-accent);
   outline-offset: -2px;
 }
-/* A phone: the name opens the details, which start with the topic. */
+/* A phone: the look-up starts with the topic. */
 @container app (max-width: 800px) {
   .channel-topic-slot {
     display: none;

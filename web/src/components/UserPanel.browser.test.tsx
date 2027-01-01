@@ -58,7 +58,6 @@ vi.mock("../presence/mode.ts", async (importOriginal) => ({
   setPresenceMode: () => Promise.reject(new Error("Server nicht erreichbar.")),
 }));
 
-import { useSession } from "../auth/store.ts";
 import type { ProfilePatch, User } from "../auth/types.ts";
 import {
   rememberSettingsArea,
@@ -77,6 +76,7 @@ import {
 } from "./shortcutSheetOpen.ts";
 import { clearToasts, useToasts } from "./toasts.ts";
 import { UserPanel } from "./UserPanel.tsx";
+import { signIn } from "../auth/session.testing.ts";
 
 // The sidebar while it loads and once it has loaded, each with a panel of
 // its own (SidebarPlaceholder, ChannelSidebar).
@@ -109,19 +109,7 @@ const signOut = () => page.getByRole("menuitem", { name: "Abmelden" });
 const profile = () => page.getByRole("button", { name: /^Lena/ });
 
 beforeEach(() => {
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "lena",
-      email: "lena@example.com",
-      name: "Lena",
-      username: "lena",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("lena", "Lena");
   // It is kept in the storage, which test files share.
   useLastSettingsArea.setState({ byUser: {} });
 });
@@ -138,14 +126,14 @@ afterEach(() => {
 
 // GEL-210.
 describe("the gear", () => {
-  it("leads to Audio in a call, else to the last area, first to Appearance", async () => {
+  it("leads to sound and video in a call, else to the last area, first to Appearance", async () => {
     await render(<Sidebar loaded />);
     const gear = page.getByRole("link", { name: "Einstellungen" });
     await expect.element(gear).toHaveAttribute("href", "#appearance");
     rememberSettingsArea("lena", "security");
     await expect.element(gear).toHaveAttribute("href", "#security");
     useVoice.setState({ status: "joined" });
-    await expect.element(gear).toHaveAttribute("href", "#audio");
+    await expect.element(gear).toHaveAttribute("href", "#media");
     useVoice.setState({ status: "idle" });
   });
 });
@@ -153,15 +141,6 @@ describe("the gear", () => {
 // GEL-528: after a reload the placeholder's panel shows first; the
 // sidebar's own takes its place once the server has loaded.
 describe("the account menu", () => {
-  // GEL-720: the emoji button stands before the field.
-  it("opens in the status field, so typing starts at once", async () => {
-    await render(<Sidebar loaded />);
-    await profile().click();
-    await expect
-      .element(page.getByLabelText("Statustext", { exact: true }))
-      .toHaveFocus();
-  });
-
   it("stays open when the loaded sidebar's panel takes the placeholder's place", async () => {
     const screen = await render(<Sidebar loaded={false} />);
     await profile().click();
@@ -186,6 +165,7 @@ describe("the account menu", () => {
 
 // GEL-206: the sheet Strg/⌘+/ opens, without knowing the key.
 describe("the keyboard shortcuts", () => {
+  const help = () => page.getByRole("menuitem", { name: "Hilfe und Feedback" });
   const entry = () => page.getByRole("menuitem", { name: "Tastenkürzel" });
   const sheet = () => page.getByRole("dialog", { name: "Tastenkürzel" });
   function Sheet() {
@@ -205,6 +185,7 @@ describe("the keyboard shortcuts", () => {
       </>,
     );
     await profile().click();
+    await help().click();
     await entry().click();
     await expect.element(sheet()).toBeVisible();
     await expect.element(entry()).not.toBeInTheDocument();
@@ -221,6 +202,7 @@ describe("the keyboard shortcuts", () => {
     );
     await render(<Sidebar loaded />);
     await profile().click();
+    await help().click();
     await expect
       .element(page.getByRole("menuitem", { name: "Hilfe" }))
       .toBeVisible();
@@ -236,7 +218,7 @@ describe("signing out", () => {
     question().getByRole("button", { name, exact: true });
   const dontAsk = () =>
     question().getByRole("checkbox", {
-      name: "Auf diesem Gerät nicht mehr fragen",
+      name: "Nicht mehr fragen",
     });
   const choose = async () => {
     await profile().click();
@@ -280,37 +262,6 @@ describe("signing out", () => {
 
 // GEL-250: the modes are "Anwesenheit", the free text is the status.
 describe("the presence modes", () => {
-  it("stand under a visible heading that names their group", async () => {
-    await render(<Sidebar loaded={true} />);
-    await profile().click();
-    await expect
-      .element(page.getByText("Anwesenheit", { exact: true }))
-      .toBeVisible();
-    await expect
-      .element(page.getByRole("group", { name: "Anwesenheit" }))
-      .toBeVisible();
-  });
-
-  // GEL-199: the same lengths and words as a mute.
-  it("ask how long with the lengths a mute offers", async () => {
-    await render(<Sidebar loaded={true} />);
-    await profile().click();
-    await page.getByRole("menuitemradio", { name: "Nicht stören" }).click();
-    const lengths = page
-      .getByRole("group", { name: "Wie lange?" })
-      .getByRole("menuitem");
-    await expect.element(lengths.first()).toBeVisible();
-    expect(lengths.elements().map((item) => item.textContent)).toEqual([
-      "15 Minuten",
-      "1 Stunde",
-      "3 Stunden",
-      "8 Stunden",
-      "24 Stunden",
-      "3 Tage",
-      "Bis ich es wieder einschalte",
-    ]);
-  });
-
   it("show in the bar until when a mode lasts", async () => {
     const until = new Date(Date.now() + 60 * 60_000).toISOString();
     usePresenceMode.setState({ mode: "dnd", until });
@@ -323,6 +274,7 @@ describe("the presence modes", () => {
   it("say so when the server refuses a change", async () => {
     await render(<Sidebar loaded={true} />);
     await profile().click();
+    await page.getByRole("menuitem", { name: /^Anwesenheit/ }).click();
     await page.getByRole("menuitemradio", { name: "Automatisch" }).click();
     await expect
       .poll(() => useToasts.getState().toasts.map((toast) => toast.message))
@@ -330,24 +282,31 @@ describe("the presence modes", () => {
   });
 });
 
-// GEL-111: the status has an emoji and an end, set in the account menu.
-describe("the status card", () => {
+// GEL-111: the status has an emoji and an end, set from the account menu.
+describe("the status dialog", () => {
+  const open = async () => {
+    await profile().click();
+    await page.getByRole("menuitem", { name: "Status setzen" }).click();
+  };
+  const text = () => page.getByRole("textbox", { name: "Statustext" });
   const picker = page.getByRole("dialog", { name: "Emoji für deinen Status" });
 
   it("saves text, emoji and end together, ending today unless changed", async () => {
     await render(<Sidebar loaded={true} />);
-    await profile().click();
-    const end = page.getByRole("combobox", { name: "Löschen nach" });
+    await open();
+    // So typing starts at once.
+    await expect.element(text()).toHaveFocus();
+    const end = page.getByRole("combobox", { name: "Status entfernen" });
     await expect.element(end).toHaveDisplayValue("Heute");
     expect(
       [...end.element().querySelectorAll("option")].map((o) => o.textContent),
     ).toEqual([
       "Heute",
-      "15 Minuten",
-      "1 Stunde",
-      "3 Stunden",
-      "8 Stunden",
-      "24 Stunden",
+      "15 Min.",
+      "1 Std.",
+      "3 Std.",
+      "8 Std.",
+      "1 Tag",
       "3 Tage",
       "Nicht löschen",
     ]);
@@ -368,7 +327,7 @@ describe("the status card", () => {
       .toBeVisible();
     const before = new Date();
     await userEvent.click(page.getByRole("button", { name: "Speichern" }));
-    await expect.element(page.getByText("Gespeichert.")).toBeVisible();
+    await expect.element(text()).not.toBeInTheDocument();
     const midnight = new Date(before);
     midnight.setHours(24, 0, 0, 0);
     expect(account.patches).toEqual([
@@ -380,51 +339,18 @@ describe("the status card", () => {
     ]);
     await expect
       .poll(() => profile().element().textContent)
-      .toContain("Online · 😀 Im Zug");
-    // Saved to end tonight, it still says so.
-    await expect.element(end).toHaveDisplayValue("Heute");
-    await expect
-      .element(page.getByRole("button", { name: "Speichern" }))
-      .toBeDisabled();
+      .toContain("Online, 😀 Im Zug");
   });
 
-  it("has nothing to save once the saved status ends while it is open", async () => {
-    const user = useSession.getState().user!;
-    useSession.setState({
-      user: {
-        ...user,
-        status_text: "Im Zug",
-        status_emoji: "🚆",
-        status_until: new Date(Date.now() + 90 * 60_000).toISOString(),
-      },
-    });
+  it("closes the emoji picker on Esc and stays open", async () => {
     await render(<Sidebar loaded={true} />);
-    await profile().click();
-    const text = page.getByRole("textbox", { name: "Statustext" });
-    await expect.element(text).toHaveValue("Im Zug");
-    useSession.setState({
-      user: {
-        ...user,
-        status_text: null,
-        status_emoji: null,
-        status_until: null,
-      },
-    });
-    await expect.element(text).toHaveValue("");
-    await expect
-      .element(page.getByRole("button", { name: "Speichern" }))
-      .toBeDisabled();
-  });
-
-  it("closes the emoji picker on Esc and keeps the menu open", async () => {
-    await render(<Sidebar loaded={true} />);
-    await profile().click();
+    await open();
     await userEvent.click(page.getByRole("button", { name: "Emoji wählen" }));
     await expect
       .element(page.getByRole("searchbox", { name: "Emoji suchen" }))
       .toBeVisible();
     await userEvent.keyboard("{Escape}");
     await expect.element(picker).not.toBeInTheDocument();
-    await expect.element(signOut()).toBeVisible();
+    await expect.element(text()).toBeVisible();
   });
 });

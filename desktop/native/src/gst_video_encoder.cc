@@ -221,21 +221,7 @@ namespace gelabber
 				running = false;
 				if (puller.joinable())
 					puller.join();
-				const auto& gst = Gst();
-				if (pipeline)
-					gst.element_set_state(pipeline, kStateNull);
-				for (GstElement** element : { &src, &encoder, &sink })
-				{
-					if (*element)
-						gst.object_unref(*element);
-					*element = nullptr;
-				}
-				if (bus)
-					gst.object_unref(bus);
-				bus = nullptr;
-				if (pipeline)
-					gst.object_unref(pipeline);
-				pipeline = nullptr;
+				Teardown(pipeline, bus, { &src, &encoder, &sink });
 				std::lock_guard lock(mutex);
 				pending.clear();
 				firstUs.reset();
@@ -424,7 +410,7 @@ namespace gelabber
 				ConfigureEncoder(encoder, element);
 				SetBitrate(encoder, element, bitrate.load());
 				appliedBitrate = bitrate.load();
-				if (gst.element_set_state(pipeline, kStatePlaying) == kStateChangeFailure || CheckBus())
+				if (gst.element_set_state(pipeline, kStatePlaying) == kStateChangeFailure || PopErrors(bus, element))
 				{
 					RTC_LOG(LS_WARNING) << "GStreamer " << element << " did not start";
 					Release();
@@ -451,19 +437,13 @@ namespace gelabber
 				return Start();
 			}
 
-			// True when the pipeline reported an error.
-			bool CheckBus()
-			{
-				return PopErrors(bus, element);
-			}
-
 			void Pull()
 			{
 				const auto& gst = Gst();
 				webrtc::H264BitstreamParser parser;
 				while (running)
 				{
-					if (CheckBus())
+					if (PopErrors(bus, element))
 					{
 						// Encode() hands over to the software encoder.
 						failed = true;
@@ -609,14 +589,6 @@ namespace gelabber
 				return false;
 			}
 			return true;
-		}
-
-		std::string FirstElement(std::initializer_list<const char*> candidates)
-		{
-			for (const char* candidate : candidates)
-				if (HasElement(candidate))
-					return candidate;
-			return {};
 		}
 
 		const char* Override(SystemCodec codec)

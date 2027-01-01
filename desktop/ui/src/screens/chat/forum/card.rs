@@ -1,31 +1,34 @@
-//! A post in its forum's list (web forums/ForumCard.tsx): all of it is one
-//! link to the post.
+//! A post in its forum's list: two lines, all of them one link to the post.
+//! How much was answered is at its end.
 
 use std::collections::HashMap;
 
-use egui::{Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
+use egui::{Rect, Sense, Ui, Vec2, pos2, vec2};
 use gelabber_client::{ForumTag, PostCard, State, Timestamp};
 use gelabber_i18n::forums as texts;
 
-use super::chips::{self, Chip};
+use super::chips;
 use crate::icons::{self, Icon};
 use crate::images::Images;
 use crate::screens::chat::{markdown, mentions, time};
 use crate::text::{self, Block, TextStyle};
-use crate::theme::{Theme, corner};
+use crate::theme::{Theme, corner, space};
 use crate::widgets::tooltip::{Side, Tooltip};
 use crate::widgets::{Avatar, announce, badge};
 
-const PAD: Vec2 = vec2(15.0, 13.0);
+const PAD: Vec2 = vec2(space::S3, 10.0);
 const AVATAR: f32 = 32.0;
-const GAP: f32 = 12.0;
-/// In the lines of the 16px text around it.
-const TITLE: TextStyle = TextStyle::new(15.0, 600.0, 24.5 / 15.0);
-const TEXT: TextStyle = TextStyle::new(14.0, 400.0, 1.5);
-const FACT: TextStyle = TextStyle::new(13.0, 400.0, 1.5);
+const GAP: f32 = space::S3;
+const TITLE: TextStyle = text::BODY.weight(600.0);
+const TEXT: TextStyle = text::UI.weight(400.0);
+const FACT: TextStyle = text::META;
 const MARK: f32 = 14.0;
-/// Between the lines of a card.
-const LINE_GAP: f32 = 4.0;
+/// A mark and what is free after it.
+const MARK_WIDTH: f32 = MARK + space::S1_5;
+/// Less room than this is the title's alone.
+const TAGS_FROM: f32 = 280.0;
+/// Where a row's text starts, and the line between two of them.
+pub const TEXT_LEFT: f32 = PAD.x + AVATAR + GAP;
 
 /// What a card shows of a post, as this reader sees it.
 pub struct Shown {
@@ -78,20 +81,27 @@ impl Shown {
     }
 }
 
-/// The card at the cursor, as wide as there is room; whether it was pressed.
+/// The row at the cursor, as wide as there is room; whether it was pressed.
 pub fn show(ui: &mut Ui, images: &Images, post: &PostCard, shown: &Shown, now: Timestamp) -> bool {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let width = ui.available_width();
     let unread = shown.unread > 0;
     let count = u32::try_from(shown.unread).unwrap_or(u32::MAX);
-    let badge = if unread {
-        badge::count_width(ui, count) + GAP
-    } else {
-        0.0
-    };
-    let body = (width - 2.0 * PAD.x - AVATAR - GAP - badge).max(40.0);
 
+    // The end: when something was last written, and how much was answered.
+    let replies = texts::card_replies(post.reply_count);
+    let when = time::show_from_now(ui.ctx(), post.last_activity_at, now);
+    let stamp = Block::single(ui, &when, FACT, c.muted);
+    let answers = Block::single(ui, &post.reply_count.to_string(), FACT, c.muted);
+    let below = if unread {
+        badge::count_width(ui, count)
+    } else {
+        MARK_WIDTH + answers.width()
+    };
+    let end = stamp.width().max(below);
+
+    let body = (width - TEXT_LEFT - PAD.x - end - GAP).max(40.0);
     let marks: Vec<(Icon, &str)> = [
         (post.pinned, Icon::Pin, texts::card_pinned()),
         (post.closed, Icon::Lock, texts::card_closed()),
@@ -100,39 +110,20 @@ pub fn show(ui: &mut Ui, images: &Images, post: &PostCard, shown: &Shown, now: T
     .filter(|(set, ..)| *set)
     .map(|(_, icon, label)| (icon, label))
     .collect();
-    let marks_width = marks.len() as f32 * (MARK + 6.0);
-    let weight = if unread { 750.0 } else { 600.0 };
-    let title = Block::wrapped(
-        ui,
-        &shown.name,
-        TITLE.weight(weight),
-        c.text,
-        body - marks_width,
-    );
-    let excerpt = (!shown.text.is_empty()).then(|| {
-        let mut job = text::job(&shown.text, TEXT, c.muted, Some(body));
-        job.wrap.max_rows = 2;
-        Block::new(ui, job, TEXT)
-    });
-    let replies = texts::card_replies(post.reply_count);
-    let when = time::format_from_now(post.last_activity_at, now);
-    let facts: Vec<Block> = [shown.author.as_str(), &replies, &when]
-        .into_iter()
-        .map(|fact| text::line(ui, fact, FACT, c.muted, body))
-        .collect();
-    let tags: Vec<Chip> = shown
-        .tags
-        .iter()
-        .map(|tag| Chip::new(ui, tag, body))
-        .collect();
-    let sizes = facts
-        .iter()
-        .map(|fact| (fact.size(), GAP))
-        .chain(tags.iter().map(|tag| (tag.size(), chips::GAP)));
-    let (spots, facts_height) = flow(sizes, body);
+    let marks_width = marks.len() as f32 * MARK_WIDTH;
+    let tags = if body < TAGS_FROM { 0.0 } else { body * 0.4 };
+    let tags = chips::width(ui, &shown.tags).min(tags);
+    let weight = if unread { 700.0 } else { 600.0 };
+    let room = body - marks_width - tags;
+    let title = text::line(ui, &shown.name, TITLE.weight(weight), c.text, room);
+    let said = if shown.text.is_empty() {
+        shown.author.clone()
+    } else {
+        format!("{}: {}", shown.author, shown.text.replace('\n', " "))
+    };
+    let said = text::line(ui, &said, TEXT, c.muted, body);
 
-    let excerpt_height = excerpt.as_ref().map_or(0.0, |e| e.height() + LINE_GAP);
-    let inner = title.height() + LINE_GAP + excerpt_height + facts_height;
+    let inner = title.height() + 2.0 + said.height();
     let size = vec2(width, inner.max(AVATAR) + 2.0 * PAD.y);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let id = egui::Id::unique(("gelabber-post-card", post.id));
@@ -152,78 +143,48 @@ pub fn show(ui: &mut Ui, images: &Images, post: &PostCard, shown: &Shown, now: T
     if !ui.is_rect_visible(rect) {
         return response.clicked();
     }
-    let (fill, border) = if response.hovered() {
-        (c.hover, c.border_strong)
-    } else {
-        (c.panel, c.border)
-    };
-    let round = theme.radius.lg;
-    let painter = ui.painter();
-    painter.rect(
-        rect,
-        corner(round),
-        fill,
-        Stroke::new(1.0, border),
-        StrokeKind::Inside,
-    );
-    if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
-        crate::widgets::focus_ring(painter, rect, round, &theme);
+    let round = theme.radius.sm;
+    if response.hovered() {
+        ui.painter().rect_filled(rect, corner(round), c.hover);
     }
-    let at = rect.min + PAD;
+    if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
+        crate::widgets::focus_ring_inset(ui.painter(), rect, round, &theme);
+    }
+    let face = pos2(rect.left() + PAD.x, rect.center().y - AVATAR / 2.0);
     Avatar::new(Some(post.author.id), &shown.author)
         .image(shown.avatar.as_deref(), images)
-        .paint(ui, Rect::from_min_size(at, Vec2::splat(AVATAR)));
-    let left = at.x + AVATAR + GAP;
+        .paint(ui, Rect::from_min_size(face, Vec2::splat(AVATAR)));
+    let left = rect.left() + TEXT_LEFT;
+    let top = rect.center().y - inner / 2.0;
+    let mid = top + title.height() / 2.0;
     let mut x = left;
     for (i, (icon, label)) in marks.iter().enumerate() {
-        let mark = Rect::from_min_size(
-            pos2(x, at.y + (TITLE.line_px() - MARK) / 2.0),
-            Vec2::splat(MARK),
-        );
+        let mark = Rect::from_min_size(pos2(x, mid - MARK / 2.0), Vec2::splat(MARK));
         icons::paint(ui.painter(), *icon, mark.min, MARK, c.muted);
         let named = ui.interact(mark, id.with(("mark", i)), Sense::hover());
         announce(&named, egui::Role::Image, label);
         Tooltip::new(label).on_hover(&named, Side::Above);
-        x += MARK + 6.0;
+        x += MARK_WIDTH;
     }
-    title.paint(ui.painter(), pos2(x, at.y + 1.0));
-    let mut y = at.y + title.height() + LINE_GAP;
-    if let Some(excerpt) = &excerpt {
-        excerpt.paint(ui.painter(), pos2(left, y));
-        y += excerpt.height() + LINE_GAP;
+    title.paint(ui.painter(), pos2(x, top));
+    if tags > 0.0 {
+        let from = x + title.width() + space::S2;
+        chips::line(ui, &shown.tags, (from, left + body), mid, id);
     }
-    let (fact_spots, tag_spots) = spots.split_at(facts.len());
-    for (fact, spot) in facts.iter().zip(fact_spots) {
-        fact.paint(ui.painter(), pos2(left, y) + *spot);
-    }
-    for (tag, spot) in tags.iter().zip(tag_spots) {
-        tag.paint(ui, pos2(left, y) + *spot);
-    }
+    let second = top + title.height() + 2.0;
+    said.paint(ui.painter(), pos2(left, second));
+
+    let right = rect.right() - PAD.x;
+    let at = pos2(right - stamp.width(), mid - stamp.height() / 2.0);
+    stamp.paint(ui.painter(), at);
+    let mid = second + said.height() / 2.0;
     if unread {
-        let corner = pos2(rect.right() - PAD.x, at.y + 18.0);
-        badge::count_badge(ui.painter(), ui, corner, count, None);
+        badge::count_badge(ui.painter(), ui, pos2(right, mid + 9.0), count, None);
+    } else {
+        let at = pos2(right - answers.width(), mid - answers.height() / 2.0);
+        answers.paint(ui.painter(), at);
+        let icon = pos2(at.x - MARK_WIDTH, mid - MARK / 2.0);
+        icons::paint(ui.painter(), Icon::Chat, icon, MARK, c.muted);
     }
     response.clicked()
-}
-
-/// Where items of these sizes go in lines `width` wide, each with the gap
-/// after it, centred in its line, and how tall the lines are together.
-fn flow(items: impl Iterator<Item = (Vec2, f32)>, width: f32) -> (Vec<Vec2>, f32) {
-    let line = FACT.line_px().max(chips::HEIGHT);
-    let mut at = Vec2::ZERO;
-    let mut gap = 0.0;
-    let spots = items
-        .map(|(size, after)| {
-            if at.x > 0.0 && at.x + gap + size.x > width {
-                at = vec2(0.0, at.y + line + LINE_GAP);
-            } else {
-                at.x += gap;
-            }
-            let spot = vec2(at.x, at.y + (line - size.y) / 2.0);
-            at.x += size.x;
-            gap = after;
-            spot
-        })
-        .collect();
-    (spots, at.y + line)
 }

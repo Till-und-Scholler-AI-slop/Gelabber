@@ -15,24 +15,13 @@ import {
   usePlaceTitle,
   useUnreadIndicators,
 } from "./unreadIndicators.ts";
+import { signIn } from "../auth/session.testing.ts";
 
 const before = document.title;
 
 beforeEach(() => {
   document.title = "Gelabber";
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "lena",
-      email: "lena@example.com",
-      name: "Lena",
-      username: "lena",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("lena", "Lena");
 });
 
 afterEach(() => {

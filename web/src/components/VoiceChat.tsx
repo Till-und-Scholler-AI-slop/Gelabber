@@ -29,7 +29,7 @@ import {
   CloseIcon,
   SpeakerIcon,
 } from "./Icons.tsx";
-import { DetailsTitle } from "./DetailsTitle.tsx";
+import { ConversationName } from "./ConversationName.tsx";
 import { MemberPanelToggle } from "./MemberPanel.tsx";
 import { Button } from "./ui/Button.tsx";
 import { IconButton } from "./ui/IconButton.tsx";
@@ -83,7 +83,7 @@ export function VoiceChatFrame({
 }) {
   const view = useVoiceChat(channelId, wanted, conversation);
   const panel = view.layout.mode === "panel";
-  // C shows and hides the chat, in Kino too (design review F8).
+  // C shows and hides the chat (design review F8).
   const onChatKey = useEffectEvent((event: globalThis.KeyboardEvent) => {
     const settings = useMediaSettings.getState();
     if (
@@ -158,11 +158,11 @@ function VoiceChatToggle({
       aria-label={t("chat.title")}
       aria-describedby={view.shown ? undefined : badgeId}
       aria-keyshortcuts="C"
-      title={view.shown ? t("chat.hide") : t("chat.show")}
+      title={t(view.shown ? "chat.hide" : "chat.show", { key: "C" })}
       onClick={() => view.setShown(!view.shown)}
     >
       <ChatLinesIcon size={18} />
-      {/* Shown where the members button beside it shows its word (F18). */}
+      {/* Shown where the header has room for it (stage.css). */}
       <span className="voice-chat-toggle-label" aria-hidden="true">
         {t("chat.title")}
       </span>
@@ -258,16 +258,18 @@ export function VoiceChatTitle({
     return (
       <h2 className="voice-chat-title">
         <ChatLinesIcon size={18} />
-        <span>{t("chat.title")}</span>
+        <span className="voice-chat-title-text">{t("chat.title")}</span>
       </h2>
     );
   return (
     <h2 className="voice-chat-title is-named">
       {conversation ? null : <SpeakerIcon size={18} />}
-      <span className="voice-chat-title-name">
-        <DetailsTitle name={channelName} />
+      <span className="voice-chat-title-text voice-chat-title-name">
+        <ConversationName name={channelName} />
       </span>
-      <span className="voice-chat-title-chat">{t("chat.title")}</span>
+      <span className="voice-chat-title-text voice-chat-title-chat">
+        {t("chat.title")}
+      </span>
     </h2>
   );
 }

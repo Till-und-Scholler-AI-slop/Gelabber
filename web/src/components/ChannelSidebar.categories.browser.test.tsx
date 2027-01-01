@@ -9,7 +9,7 @@ import { scopeGeneration } from "../auth/scope.ts";
 import type { Badge } from "../messages/notifyLevel.ts";
 import type { NotificationSetting } from "../messages/notificationSettings.ts";
 import { useCollapsedCategories } from "../servers/collapsedCategories.ts";
-import type { Channel, ServerDetail } from "../servers/types.ts";
+import type { Channel } from "../servers/types.ts";
 import { useVoiceRoster } from "../voice/roster.ts";
 import { IDLE_VOICE, useVoice } from "../voice/voiceStore.ts";
 
@@ -21,18 +21,7 @@ const fixture = vi.hoisted(() => ({
 
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-router")>()),
-  // A plain link with the row's attributes, without the router.
-  Link: (props: Record<string, unknown>) => (
-    <a
-      href="#channel"
-      {...Object.fromEntries(
-        Object.entries(props).filter(
-          ([name]) => name !== "to" && name !== "params",
-        ),
-      )}
-    />
-  ),
-  useNavigate: () => () => Promise.resolve(),
+  ...(await import("./plainLink.testing.ts")),
 }));
 vi.mock("../messages/useBadge.ts", () => ({
   useBadge: ({ channelId }: { channelId?: string }) =>
@@ -54,52 +43,19 @@ vi.mock("../servers/queries.ts", async (importOriginal) => ({
 import { settingsKey } from "../messages/notificationSettings.ts";
 import { ChannelList } from "./ChannelSidebar.tsx";
 import { useSidebarRows } from "./voiceRows.ts";
+import { fakeChannel, fakeServerDetail } from "../servers/fixtures.testing.ts";
+import { quietList } from "./channelList.testing.tsx";
 
 const created_at = "2026-12-22T00:00:00Z";
-const channel = (id: string, kind: Channel["kind"] = "text"): Channel => ({
-  id,
-  server_id: "s1",
-  category_id: "cat",
-  name: id,
-  kind,
-  created_at,
-  limited: false,
-  role_ids: [],
-  user_limit: null,
-  audio_quality: "standard",
-  topic: null,
-  content_warning: null,
-});
-const server: ServerDetail = {
-  default_notify_level: "all",
-  afk_channel_id: null,
-  afk_timeout_s: 900,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
+const channel = (id: string, kind: Channel["kind"] = "text"): Channel =>
+  fakeChannel(id, { category_id: "cat", kind, created_at });
+const server = fakeServerDetail({
   id: "s1",
   name: "Spieleabend",
   owner_id: "u1",
   created_at,
   role: "member",
   permissions: [],
-  member_permissions: [],
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
   categories: [
     {
       id: "cat",
@@ -119,34 +75,17 @@ const server: ServerDetail = {
     channel("lounge", "voice"),
     channel("werkstatt", "voice"),
   ],
-  members: [],
-  roles: [],
-  emoji: [],
-  welcome: null,
-  directory_join_mode: null,
-  channel_notices: [],
-  forums: true,
-  rules: null,
-};
+});
 
 const onCategoryNotifications = vi.fn();
 function Sidebar({ active }: { active?: string }) {
-  const noop = () => {};
   return (
     <ChannelList
       server={server}
       rows={useSidebarRows(server, active)}
       activeChannelId={active}
       voiceChannelId={null}
-      liveChannels={{}}
-      manageChannels={false}
-      onEditChannel={noop}
-      onDuplicateChannel={() => {}}
-      onCreateChannel={noop}
-      onEditCategory={noop}
-      onOpenProfile={noop}
-      onSetStatus={noop}
-      onChannelNotifications={noop}
+      {...quietList}
       onCategoryNotifications={onCategoryNotifications}
     />
   );
@@ -237,7 +176,7 @@ describe("a category's menu", () => {
     await expect
       .element(page.getByRole("menuitem", { name: "Als gelesen markieren" }))
       .toBeInTheDocument();
-    expect(items()).toHaveLength(4);
+    expect(items()).toEqual(["Als gelesen markieren", "Benachrichtigungen"]);
     // The right click opened the menu and folded nothing.
     expect(channels()).toEqual(ALL);
     await page.getByRole("menuitem", { name: "Als gelesen markieren" }).click();
@@ -250,9 +189,8 @@ describe("a category's menu", () => {
     await show();
     category().element().focus();
     await userEvent.keyboard("{Shift>}{F10}{/Shift}");
-    await page
-      .getByRole("menuitem", { name: "Benachrichtigungseinstellungen…" })
-      .click();
+    await page.getByRole("menuitem", { name: "Benachrichtigungen" }).click();
+    await page.getByRole("menuitem", { name: "Mehr", exact: true }).click();
     expect(onCategoryNotifications).toHaveBeenCalledExactlyOnceWith(
       server.categories[0],
     );

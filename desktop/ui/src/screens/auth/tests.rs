@@ -61,7 +61,7 @@ pub(crate) fn wait_for_painted(
 
 /// The message, and the submit button waiting the seconds out.
 fn assert_cooldown(harness: &mut egui_kittest::Harness<'_, crate::Launcher>) {
-    wait_for_text(harness, "Zu viele Versuche. Bitte 30 Sekunden warten.");
+    wait_for_text(harness, "Zu viele Versuche. Warte 30 Sekunden.");
     let button = harness.get_by_label_contains("Erneut versuchen in");
     assert_eq!(button.accesskit_node().role(), Role::Button);
     assert!(button.accesskit_node().is_disabled());
@@ -98,11 +98,8 @@ fn register_waits_out_a_rate_limit() {
     let _config = TempConfig::new("auth-register-limit");
     let api = limited("/auth/register");
     let mut harness = launcher(&api, "/register");
-    wait_for_label(&mut harness, "Name");
-    type_into(&mut harness, "Name", "Lena");
-    type_into(&mut harness, "E-Mail-Adresse", "lena@example.test");
-    type_into(&mut harness, "Passwort", "parity-pass-123");
-    click_role(&mut harness, Role::Button, "Registrieren");
+    fill_account(&mut harness);
+    click_role(&mut harness, Role::Button, "Konto anlegen");
     assert_cooldown(&mut harness);
 }
 
@@ -121,15 +118,13 @@ fn register_says_an_operator_name_is_reserved() {
         })
     });
     let mut harness = launcher(&api, "/register");
-    wait_for_label(&mut harness, "Name");
-    type_into(&mut harness, "Name", "gelabber.example.org (Operator)");
-    type_into(&mut harness, "E-Mail-Adresse", "lena@example.test");
-    type_into(&mut harness, "Passwort", "parity-pass-123");
-    click_role(&mut harness, Role::Button, "Registrieren");
+    fill_account(&mut harness);
+    type_into(&mut harness, "Name", " (Operator)");
+    click_role(&mut harness, Role::Button, "Konto anlegen");
     // The field's description says why.
     wait_for(&mut harness, "the reserved name", |h| {
         input(h, "Name").accesskit_node().description().as_deref()
-            == Some("Namen, die auf „(Operator)“ enden, sind den Betreibern vorbehalten.")
+            == Some("Auf „(Operator)“ enden nur Namen der Betreiber.")
     });
 }
 
@@ -144,7 +139,7 @@ fn forgot_password_waits_out_a_rate_limit() {
     assert_cooldown(&mut harness);
 }
 
-const RESET_NEEDS_OPERATOR: &str = "Diese Instanz verschickt keine E-Mails. Bitte die Person, die sie betreibt, dein Passwort zurückzusetzen.";
+const RESET_NEEDS_OPERATOR: &str = "Bitte deinen Betreiber, das Passwort zurückzusetzen.";
 
 /// The card without mail (GEL-219): the heading, who resets the password
 /// and the way back, no form that can only fail.
@@ -197,10 +192,7 @@ fn a_rate_limit_without_a_wait_says_so_generically() {
     type_into(&mut harness, "E-Mail-Adresse", "lena@example.test");
     type_into(&mut harness, "Passwort", "parity-pass-123");
     click_role(&mut harness, Role::Button, "Anmelden");
-    wait_for_text(
-        &mut harness,
-        "Zu viele Anfragen. Bitte kurz warten und noch einmal versuchen.",
-    );
+    wait_for_text(&mut harness, "Zu viele Anfragen. Warte kurz.");
     assert!(
         harness
             .query_by_label_contains("Erneut versuchen in")
@@ -394,11 +386,16 @@ fn login_speaks_english() {
     let api = limited("/auth/login");
     let mut harness = launcher(&api, "/login");
     wait_for_label(&mut harness, "Email address");
-    assert!(harness.query_all_by_label("Register").next().is_some());
+    assert!(
+        harness
+            .query_all_by_label("Create account")
+            .next()
+            .is_some()
+    );
     type_into(&mut harness, "Email address", "lena@example.test");
     type_into(&mut harness, "Password", "parity-pass-123");
     click_role(&mut harness, Role::Button, "Sign in");
-    wait_for_text(&mut harness, "Too many attempts. Please wait 30 seconds.");
+    wait_for_text(&mut harness, "Too many attempts. Wait 30 seconds.");
     harness.get_by_label_contains("Try again in");
 }
 
@@ -546,7 +543,13 @@ fn the_setup_screen_shows_no_legal_links() {
         .with_size(egui::vec2(1280.0, 800.0))
         .with_max_steps(10_000)
         .build_eframe(move |cc| {
-            crate::Launcher::setup(cc, Some(origin.clone()), None, Box::new(|_| {}))
+            crate::Launcher::setup(
+                cc,
+                crate::setup::Hosted::GELABBER,
+                Some(origin.clone()),
+                None,
+                Box::new(|_| {}),
+            )
         });
     harness.run();
     assert!(harness.query_by_label("Verbinden").is_some());
@@ -554,7 +557,7 @@ fn the_setup_screen_shows_no_legal_links() {
     assert!(harness.query_by_label("Rechtliches").is_none());
 }
 
-/// The column centres itself with the link row (the language switch at its
+/// The column centres itself with the link row (the language menu at its
 /// end) and the Google button counted in, as the web's `.auth-shell` with
 /// both: as much room above the brand as below the switch, and it stays
 /// put.
@@ -575,7 +578,7 @@ fn the_column_is_centred_with_the_legal_links() {
             .bounding_box()
             .expect("placed");
         let last = harness
-            .get_by_role_and_label(Role::Button, "English")
+            .get_by_role_and_label(Role::Button, "Sprache: Deutsch")
             .accesskit_node()
             .bounding_box()
             .expect("placed");
@@ -629,7 +632,13 @@ fn the_first_page_draws_before_its_artwork_is_decoded() {
         .with_max_steps(4)
         .build_eframe(move |cc| {
             cc.egui_ctx.add_plugin(DrawnTextures(recorder.clone()));
-            crate::Launcher::setup(cc, None, None, Box::new(|_| {}))
+            crate::Launcher::setup(
+                cc,
+                crate::setup::Hosted::GELABBER,
+                None,
+                None,
+                Box::new(|_| {}),
+            )
         });
     crate::app::testkit::wait_until_idle(&mut harness);
     let artwork = harness
@@ -660,10 +669,27 @@ fn google(method: &str, at: &str) -> Option<Reply> {
     })
 }
 
+/// A failed `/auth/providers` (server restarting, offline) is not "no
+/// providers": it is asked again, and the buttons come.
+#[test]
+fn a_failed_question_for_the_providers_is_asked_again() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let _config = TempConfig::new("auth-providers-retry");
+    let down = AtomicBool::new(true);
+    let api = FakeApi::start(false, move |method, at, _| {
+        if (method, at) == ("GET", "/auth/providers") && down.swap(false, Ordering::SeqCst) {
+            return Some(Reply::error(503, "unavailable"));
+        }
+        google(method, at)
+    });
+    let mut harness = launcher(&api, "/login");
+    wait_for_label(&mut harness, "Über Google anmelden");
+}
+
 /// A stand-in for the system browser: it notes the provider's page and,
 /// when `follow`, goes to it on a thread of its own (the app's loopback
 /// receiver accepts only once `open` has returned).
-fn browser(
+pub(crate) fn browser(
     harness: &egui_kittest::Harness<'_, crate::Launcher>,
     follow: bool,
 ) -> std::sync::Arc<parking_lot::Mutex<Vec<String>>> {
@@ -697,7 +723,7 @@ fn get(url: &str) {
 
 /// `start`'s answer: the "provider" sends the browser straight back to the
 /// app's loopback port with `code`, as the API's callback would.
-fn back_to_the_app(body: &str, code: &str) -> Reply {
+pub(crate) fn back_to_the_app(body: &str, code: &str) -> Reply {
     let start: serde_json::Value = serde_json::from_str(body).expect("start body");
     let desktop = &start["desktop"];
     let url = format!(
@@ -831,13 +857,7 @@ fn a_provider_sign_in_signs_in() {
                 "result": "signed_in", "user": crate::app::testkit::lena(), "csrf_token": "c2", "operator": false
             })))
         }
-        ("GET", "/auth/session") if flag.load(Ordering::SeqCst) => Some(Reply::json(
-            serde_json::json!({"user": crate::app::testkit::lena(), "csrf_token": "c2", "operator": false}),
-        )),
-        ("GET", "/me") if flag.load(Ordering::SeqCst) => {
-            Some(Reply::json(crate::app::testkit::lena()))
-        }
-        _ => google(method, at),
+        _ => lena_once(&flag, method, at).or_else(|| google(method, at)),
     });
     let mut harness = launcher(&api, "/login?redirect=%2Fsettings%2Fprofile");
     browser(&harness, true);
@@ -866,18 +886,18 @@ fn passkeys(method: &str, at: &str) -> Option<Reply> {
 }
 
 /// "Mit Passkey anmelden" shows on /login once the server takes passkeys,
-/// not on /register, and not from a server that says nothing of them.
+/// not on /register, and not from a server that has them off.
 #[test]
 fn the_passkey_button_shows_when_the_server_takes_passkeys() {
     let _config = TempConfig::new("auth-passkey-button");
-    let older = FakeApi::start(false, |method, at, _| {
+    let without = FakeApi::start(false, |method, at, _| {
         (method == "GET" && at == "/auth/providers")
             .then(|| Reply::json(serde_json::json!({"providers": [], "passkeys": false})))
     });
-    let mut harness = launcher(&older, "/login");
+    let mut harness = launcher(&without, "/login");
     wait_for_label(&mut harness, "E-Mail-Adresse");
     wait_for(&mut harness, "the question for the providers", |_| {
-        older.saw("GET /auth/providers")
+        without.saw("GET /auth/providers")
     });
     wait_until_idle(&mut harness);
     assert!(harness.query_by_label("Mit Passkey anmelden").is_none());
@@ -921,13 +941,7 @@ fn a_passkey_sign_in_runs_through_the_browser() {
                 "result": "signed_in", "user": crate::app::testkit::lena(), "csrf_token": "c2", "operator": false
             })))
         }
-        ("GET", "/auth/session") if flag.load(Ordering::SeqCst) => Some(Reply::json(
-            serde_json::json!({"user": crate::app::testkit::lena(), "csrf_token": "c2", "operator": false}),
-        )),
-        ("GET", "/me") if flag.load(Ordering::SeqCst) => {
-            Some(Reply::json(crate::app::testkit::lena()))
-        }
-        _ => passkeys(method, at),
+        _ => lena_once(&flag, method, at).or_else(|| passkeys(method, at)),
     });
     let mut harness = launcher(&api, "/login?redirect=%2Fsettings%2Fprofile");
     let opened: std::sync::Arc<parking_lot::Mutex<Vec<String>>> = std::sync::Arc::default();
@@ -1080,7 +1094,7 @@ fn a_refused_provider_sign_in_says_why() {
     click(&mut harness, "Über Google anmelden");
     wait_for_text(
         &mut harness,
-        "Dein Konto beim Anbieter hat keine bestätigte E-Mail-Adresse, damit kann Gelabber dich nicht anmelden.",
+        "Dein Anbieter hat deine E-Mail-Adresse nicht bestätigt.",
     );
     // The button is back for another try.
     harness.get_by_label("Über Google anmelden");
@@ -1088,7 +1102,7 @@ fn a_refused_provider_sign_in_says_why() {
     let mut harness = launcher(&api, "/login?oidc_error=cancelled");
     wait_for_text(&mut harness, "Anmeldung abgebrochen.");
     let mut harness = launcher(&api, "/register?oidc_error=invitation_required");
-    wait_for_text(&mut harness, "Zum Registrieren brauchst du eine Einladung.");
+    wait_for_text(&mut harness, "Ohne Einladung kannst du kein Konto anlegen.");
     // An unknown code is not read.
     let mut harness = launcher(&api, "/login?oidc_error=registration_closed");
     wait_for_label(&mut harness, "E-Mail-Adresse");
@@ -1130,7 +1144,7 @@ fn a_provider_sign_in_without_an_invitation_goes_to_register() {
         browser(&harness, true);
         wait_for_label(&mut harness, button);
         click(&mut harness, button);
-        wait_for_text(&mut harness, "Zum Registrieren brauchst du eine Einladung.");
+        wait_for_text(&mut harness, "Ohne Einladung kannst du kein Konto anlegen.");
         let href = harness
             .state_mut()
             .app()
@@ -1207,13 +1221,13 @@ fn a_first_provider_sign_in_picks_its_name() {
     wait_for_label(&mut harness, "Über Google registrieren");
     click(&mut harness, "Über Google registrieren");
     // The provider's name for the person is the suggestion, in the field
-    // "Name" with the hint of /register.
+    // "Name".
     wait_for(&mut harness, "the name step", |h| painted(h, "Name wählen"));
     assert_eq!(
         input(&harness, "Name").accesskit_node().value().as_deref(),
         Some("Neu Ling")
     );
-    assert!(painted(&harness, "Für andere sichtbar."));
+    assert!(painted(&harness, "So sehen dich andere."));
     assert_eq!(value(&harness, "Benutzername"), "neu.ling");
     let path = harness
         .state_mut()
@@ -1240,7 +1254,7 @@ fn register_suggests_a_username_until_it_is_edited() {
     assert_eq!(value(&harness, "Benutzername"), "mira");
     type_into(&mut harness, "Name", " Groß");
     assert_eq!(value(&harness, "Benutzername"), "mira.gross");
-    click_role(&mut harness, Role::Button, "Registrieren");
+    click_role(&mut harness, Role::Button, "Konto anlegen");
     wait_for_label(&mut harness, "Andere Adresse verwenden");
     assert_eq!(bodies.lock()[0]["name"], "Mira Groß");
     assert_eq!(bodies.lock()[0]["username"], "mira.gross");
@@ -1250,12 +1264,13 @@ fn register_suggests_a_username_until_it_is_edited() {
     type_into(&mut harness, "Benutzername", "_87");
     type_into(&mut harness, "Name", " Groß");
     assert_eq!(value(&harness, "Benutzername"), "mira_87");
-    click_role(&mut harness, Role::Button, "Registrieren");
+    click_role(&mut harness, Role::Button, "Konto anlegen");
     wait_for_label(&mut harness, "Andere Adresse verwenden");
     assert_eq!(bodies.lock()[1]["username"], "mira_87");
 
     let mut harness = launcher(&api, "/register");
-    wait_for_label(&mut harness, "Name");
+    fill_first_step(&mut harness);
+    to_the_name(&mut harness);
     type_into(&mut harness, "Benutzername", "x");
     harness.key_press(egui::Key::Backspace);
     harness.run_steps(2);
@@ -1281,17 +1296,14 @@ fn register_says_what_is_wrong_with_a_username() {
     };
     let mut harness = launcher(&api, "/register");
     fill_account(&mut harness);
-    click_role(&mut harness, Role::Button, "Registrieren");
+    click_role(&mut harness, Role::Button, "Konto anlegen");
     wait_for(&mut harness, "the taken username", |h| {
         error(h, "Dieser Benutzername ist vergeben.")
     });
     type_into(&mut harness, "Benutzername", "..b");
-    click_role(&mut harness, Role::Button, "Registrieren");
+    click_role(&mut harness, Role::Button, "Konto anlegen");
     wait_for(&mut harness, "the two dots", |h| {
-        error(
-            h,
-            "Erlaubt sind a–z, 0–9, _ und . (keine zwei Punkte hintereinander).",
-        )
+        error(h, "Nur a–z, 0–9, _ und einzelne Punkte.")
     });
     assert_eq!(bodies.lock().len(), 1, "nothing more was sent");
 }
@@ -1344,11 +1356,84 @@ fn mailed() -> Reply {
     )
 }
 
+/// Both steps of "Konto anlegen" filled in; "Konto anlegen" sends them.
 fn fill_account(harness: &mut egui_kittest::Harness<'_, crate::Launcher>) {
-    wait_for_label(harness, "Name");
+    fill_first_step(harness);
+    to_the_name(harness);
     type_into(harness, "Name", "Mira");
+}
+
+fn fill_first_step(harness: &mut egui_kittest::Harness<'_, crate::Launcher>) {
+    wait_for_label(harness, "E-Mail-Adresse");
     type_into(harness, "E-Mail-Adresse", "mira@example.test");
     type_into(harness, "Passwort", "parity-pass-123");
+}
+
+fn to_the_name(harness: &mut egui_kittest::Harness<'_, crate::Launcher>) {
+    click_role(harness, Role::Button, "Weiter");
+    wait_for_label(harness, "Name");
+}
+
+/// The account is made in two steps: the first one says what is wrong with
+/// its fields before the second shows, "Zurück" keeps what was typed, and a
+/// refused address leads back to its field.
+#[test]
+fn register_asks_in_two_steps() {
+    let _config = TempConfig::new("auth-register-steps");
+    let (api, bodies) = registration("open", || {
+        Reply::status(
+            422,
+            serde_json::json!({"error": "validation_failed", "message": "validation_failed",
+                               "fields": {"email": "taken"}}),
+        )
+    });
+    let mut harness = launcher(&api, "/register");
+    wait_for_label(&mut harness, "E-Mail-Adresse");
+    click_role(&mut harness, Role::Button, "Weiter");
+    wait_for(&mut harness, "the missing address", |h| {
+        let said = input(h, "E-Mail-Adresse").accesskit_node().description();
+        said.as_deref() == Some("Gib deine E-Mail-Adresse ein.")
+    });
+    fill_account(&mut harness);
+    click_role(&mut harness, Role::Button, "Zurück");
+    wait_for_label(&mut harness, "E-Mail-Adresse");
+    assert_eq!(value(&harness, "E-Mail-Adresse"), "mira@example.test");
+    assert!(bodies.lock().is_empty());
+    to_the_name(&mut harness);
+    assert_eq!(value(&harness, "Name"), "Mira");
+    click_role(&mut harness, Role::Button, "Konto anlegen");
+    wait_for_label(&mut harness, "E-Mail-Adresse");
+    assert!(
+        input(&harness, "E-Mail-Adresse")
+            .accesskit_node()
+            .description()
+            .is_some(),
+        "why the address was refused"
+    );
+}
+
+/// Each step's fields and its button are inside the smallest window.
+#[test]
+fn register_fits_the_smallest_window() {
+    let _config = TempConfig::new("auth-register-small");
+    let (api, _) = registration("open", mailed);
+    let mut harness = launcher(&api, "/register");
+    harness.set_size(egui::vec2(480.0, 360.0));
+    let inside = |h: &egui_kittest::Harness<'_, crate::Launcher>, fields: [&str; 2], button| {
+        let window = h.ctx.content_rect();
+        for name in fields {
+            let at = input(h, name).rect();
+            assert!(window.contains_rect(at), "{name}: {at:?}");
+        }
+        let at = h.get_by_role_and_label(Role::Button, button).rect();
+        assert!(window.contains_rect(at), "{button}: {at:?}");
+    };
+    fill_first_step(&mut harness);
+    wait_until_idle(&mut harness);
+    inside(&harness, ["E-Mail-Adresse", "Passwort"], "Weiter");
+    to_the_name(&mut harness);
+    wait_until_idle(&mut harness);
+    inside(&harness, ["Name", "Benutzername"], "Konto anlegen");
 }
 
 /// `/register?invitation=`: the field shows, pre-filled, and the code goes
@@ -1358,7 +1443,7 @@ fn an_invitation_link_fills_the_code_and_sends_it() {
     let _config = TempConfig::new("auth-invitation-link");
     let (api, bodies) = registration("open", mailed);
     let mut harness = launcher(&api, "/register?invitation=k7m2p9qrs4tx");
-    fill_account(&mut harness);
+    fill_first_step(&mut harness);
     assert_eq!(
         input(&harness, "Einladungscode")
             .accesskit_node()
@@ -1371,7 +1456,9 @@ fn an_invitation_link_fills_the_code_and_sends_it() {
             .query_by_label("Gelabber ist gerade nur mit Einladung offen.")
             .is_none()
     );
-    click_role(&mut harness, Role::Button, "Registrieren");
+    to_the_name(&mut harness);
+    type_into(&mut harness, "Name", "Mira");
+    click_role(&mut harness, Role::Button, "Konto anlegen");
     wait_for_label(&mut harness, "Andere Adresse verwenden");
     let body = bodies.lock()[0].clone();
     assert_eq!(body["invitation"], "k7m2p9qrs4tx");
@@ -1441,14 +1528,14 @@ fn register_asks_for_the_minimum_age_and_accepts_the_published_pages() {
     let status = serde_json::json!({"mode": "open", "min_age": 16});
     let (api, bodies) = consenting(status.clone(), status, true, mailed);
     let mut harness = launcher(&api, "/register");
-    wait_for_label(&mut harness, AGE);
     fill_account(&mut harness);
+    wait_for_label(&mut harness, AGE);
     wait_for(&mut harness, "the accepted pages", |h| painted(h, ACCEPTS));
     click_role(&mut harness, Role::Link, "Datenschutzerklärung");
     harness.run_steps(2);
     assert_eq!(opened.opened(), [format!("{}/de/datenschutz", api.origin)]);
 
-    click_role(&mut harness, Role::Button, "Registrieren");
+    click_role(&mut harness, Role::Button, "Konto anlegen");
     wait_for(&mut harness, "the box's error", |h| {
         age_error(h).as_deref() == Some(AGE_UNCONFIRMED)
     });
@@ -1466,7 +1553,7 @@ fn register_asks_for_the_minimum_age_and_accepts_the_published_pages() {
             == Some(egui::accesskit::Toggled::True)
             && age_error(h).is_none()
     });
-    click_role(&mut harness, Role::Button, "Registrieren");
+    click_role(&mut harness, Role::Button, "Konto anlegen");
     wait_for_label(&mut harness, "Andere Adresse verwenden");
     let body = bodies.lock()[0].clone();
     assert_eq!(body["accept_terms"], true, "{body}");
@@ -1488,7 +1575,7 @@ fn register_without_pages_or_age_asks_nothing() {
     harness.run_steps(5);
     assert!(!painted(&harness, ACCEPTS));
     assert!(harness.query_by_role(Role::CheckBox).is_none());
-    click_role(&mut harness, Role::Button, "Registrieren");
+    click_role(&mut harness, Role::Button, "Konto anlegen");
     wait_for_label(&mut harness, "Andere Adresse verwenden");
     let body = bodies.lock()[0].clone();
     assert_eq!(body["accept_terms"], false, "{body}");
@@ -1520,7 +1607,7 @@ fn a_minimum_age_set_since_brings_the_box_up() {
         api.saw("GET /auth/registration")
     });
     harness.run_steps(5);
-    click_role(&mut harness, Role::Button, "Registrieren");
+    click_role(&mut harness, Role::Button, "Konto anlegen");
     wait_for(&mut harness, "the box with its error", |h| {
         age_error(h).as_deref() == Some(AGE_UNCONFIRMED)
     });
@@ -1559,15 +1646,17 @@ fn an_invitation_only_instance_asks_for_a_code() {
     let (api, bodies) = registration("invitation", mailed);
     let mut harness = launcher(&api, "/register");
     wait_for_label(&mut harness, "Gelabber ist gerade nur mit Einladung offen.");
-    fill_account(&mut harness);
-    click_role(&mut harness, Role::Button, "Registrieren");
+    fill_first_step(&mut harness);
+    click_role(&mut harness, Role::Button, "Weiter");
     // The field's own error takes the focus (its copy: rules.rs tests).
     wait_for(&mut harness, "the code field's error", |h| {
         crate::app::testkit::focused_label(h).as_deref() == Some("Einladungscode")
     });
     assert!(bodies.lock().is_empty());
     type_into(&mut harness, "Einladungscode", " abc123 ");
-    click_role(&mut harness, Role::Button, "Registrieren");
+    to_the_name(&mut harness);
+    type_into(&mut harness, "Name", "Mira");
+    click_role(&mut harness, Role::Button, "Konto anlegen");
     wait_for_label(&mut harness, "Andere Adresse verwenden");
     assert_eq!(bodies.lock()[0]["invitation"], "abc123");
 }
@@ -1585,7 +1674,7 @@ fn a_server_invite_admits_without_the_field() {
         )
     });
     let mut harness = launcher(&api, "/register?redirect=%2Finvite%2Fabc123");
-    fill_account(&mut harness);
+    fill_first_step(&mut harness);
     harness.run_steps(5);
     assert!(
         harness
@@ -1598,7 +1687,9 @@ fn a_server_invite_admits_without_the_field() {
             .query_by_label("Gelabber ist gerade nur mit Einladung offen.")
             .is_none()
     );
-    click_role(&mut harness, Role::Button, "Registrieren");
+    to_the_name(&mut harness);
+    type_into(&mut harness, "Name", "Mira");
+    click_role(&mut harness, Role::Button, "Konto anlegen");
     wait_for_text(
         &mut harness,
         "Diese Einladung ist unbekannt, abgelaufen oder schon benutzt.",
@@ -1627,14 +1718,16 @@ fn a_refusal_for_a_code_brings_the_field_up() {
         )
     });
     let mut harness = launcher(&api, "/register");
-    fill_account(&mut harness);
+    fill_first_step(&mut harness);
     assert!(
         harness
             .query_all_by_label("Einladungscode")
             .next()
             .is_none()
     );
-    click_role(&mut harness, Role::Button, "Registrieren");
+    to_the_name(&mut harness);
+    type_into(&mut harness, "Name", "Mira");
+    click_role(&mut harness, Role::Button, "Konto anlegen");
     wait_for_label(&mut harness, "Einladungscode");
     wait_for(&mut harness, "the code field's error", |h| {
         crate::app::testkit::focused_label(h).as_deref() == Some("Einladungscode")
@@ -1647,20 +1740,20 @@ fn the_login_page_says_why_the_session_ended() {
     let _config = TempConfig::new("auth-session-ended");
     let api = FakeApi::start(false, |_, _, _| None);
     for (reason, text) in [
-        ("expired", "Sitzung abgelaufen. Melde dich erneut an."),
+        ("expired", "Sitzung abgelaufen. Melde dich noch einmal an."),
         (
             "signed_out",
-            "Du wurdest auf einem anderen Gerät abgemeldet. Melde dich erneut an.",
+            "Du wurdest abgemeldet. Melde dich noch einmal an.",
         ),
         (
             "password_changed",
-            "Dein Passwort wurde geändert. Melde dich mit dem neuen Passwort an.",
+            "Passwort geändert. Melde dich noch einmal an.",
         ),
         ("disabled", "Dein Konto wurde vom Betreiber gesperrt."),
         ("deleted", "Dein Konto wurde gelöscht."),
         (
             "deactivated",
-            "Dein Konto ist deaktiviert. Melde dich an, um es wiederherzustellen.",
+            "Konto deaktiviert. Anmelden stellt es wieder her.",
         ),
     ] {
         let mut harness = launcher(&api, &format!("/login?reason={reason}"));
@@ -1719,7 +1812,7 @@ fn a_disabled_account_reads_the_reason_the_end_and_whom_to_contact() {
         "Grund: Spam in vielen Servern",
         end.as_str(),
         "Wende dich an den Betreiber: abuse@example.org",
-        "Um eine Überprüfung zu bitten, antworte auf die E-Mail, die du dazu bekommen hast.",
+        "Einspruch: Antworte auf die E-Mail dazu.",
     ] {
         harness.get_by_label(line);
     }
@@ -1823,30 +1916,27 @@ fn an_unconfirmed_address_gets_its_link_after_a_provider_refused() {
     let mut harness = launcher(&api, "/login?oidc_error=account_unverified");
     wait_for_text(
         &mut harness,
-        "Bestätige sie, dann klappt auch die Anmeldung über den Anbieter.",
+        "Bestätige zuerst die E-Mail-Adresse deines Kontos.",
     );
     assert!(
         harness
             .query_by_label_contains("Einstellungen → Sicherheit")
             .is_none()
     );
-    wait_for_text(
-        &mut harness,
-        "Wir schicken dir einen Bestätigungslink an die Adresse oben.",
-    );
+    wait_for_text(&mut harness, "Wir schicken dir einen Bestätigungslink.");
 
     // Without an address focus moves to the field and nothing is sent.
-    click_role(&mut harness, Role::Button, "Bestätigungsmail senden");
+    click_role(&mut harness, Role::Button, "Bestätigungslink senden");
     wait_for(&mut harness, "focus on the address", |h| {
         crate::app::testkit::focused_label(h).as_deref() == Some("E-Mail-Adresse")
     });
     assert!(!api.saw("POST /auth/verify-email/resend"));
 
     type_into(&mut harness, "E-Mail-Adresse", "lena@example.test");
-    click_role(&mut harness, Role::Button, "Bestätigungsmail senden");
+    click_role(&mut harness, Role::Button, "Bestätigungslink senden");
     wait_for_text(
         &mut harness,
-        "Falls zu dieser Adresse ein unbestätigtes Konto gehört, ist ein Link unterwegs.",
+        "Falls das Konto existiert, ist ein Link unterwegs.",
     );
     let sent: serde_json::Value = serde_json::from_str(&bodies.lock()[0]).expect("body");
     assert_eq!(sent, serde_json::json!({"email": "lena@example.test"}));
@@ -1855,7 +1945,7 @@ fn an_unconfirmed_address_gets_its_link_after_a_provider_refused() {
     assert!(button.accesskit_node().is_disabled());
 
     // The way to a new password, with the address.
-    click_role(&mut harness, Role::Button, "Passwort vergessen?");
+    click_role(&mut harness, Role::Link, "Passwort vergessen?");
     wait_for(&mut harness, "the reset page", |h| {
         h.query_by_label("Link schicken").is_some()
     });
@@ -1872,11 +1962,8 @@ fn a_refused_password_sign_in_offers_the_link_again() {
     type_into(&mut harness, "E-Mail-Adresse", "lena@example.test");
     type_into(&mut harness, "Passwort", "parity-pass-123");
     click_role(&mut harness, Role::Button, "Anmelden");
-    wait_for_text(&mut harness, "Bitte bestätige zuerst deine E-Mail-Adresse.");
-    wait_for_text(
-        &mut harness,
-        "Keine Mail erhalten? Prüfe den Spam-Ordner oder sende den Link erneut.",
-    );
+    wait_for_text(&mut harness, "Bestätige zuerst deine E-Mail-Adresse.");
+    wait_for_text(&mut harness, "Keine E-Mail? Schau im Spam-Ordner nach.");
     let button = harness.get_by_label_contains("Erneut senden (");
     assert_eq!(button.accesskit_node().role(), Role::Button);
     assert!(button.accesskit_node().is_disabled());
@@ -1887,26 +1974,10 @@ fn a_refused_password_sign_in_offers_the_link_again() {
     );
 }
 
-/// The invite page of a signed-in Lena on `api` whose preview answers
-/// `preview` and whose join answers `join`.
-fn invite_page(
-    preview: impl Fn() -> Reply + Send + Sync + 'static,
-    join: impl Fn() -> Reply + Send + Sync + 'static,
-) -> FakeApi {
-    FakeApi::start(true, move |method, at, _| match (method, at) {
-        ("GET", "/invites/k7xm2pqrstuv") => Some(preview()),
-        ("POST", "/invites/k7xm2pqrstuv/join") => Some(join()),
-        _ => None,
-    })
-}
-
-fn blocked() -> Reply {
-    Reply::error(403, "server_blocked")
-}
-
 /// Whether the last frame painted a text that contains `text`: the result
-/// lines of the auth cards are painted, not in the accessibility tree.
-pub(crate) fn painted(harness: &egui_kittest::Harness<'_, crate::Launcher>, text: &str) -> bool {
+/// lines of the auth cards and tooltips are painted, not in the
+/// accessibility tree.
+pub(crate) fn painted<S>(harness: &egui_kittest::Harness<'_, S>, text: &str) -> bool {
     fn walk(shape: &egui::Shape, text: &str) -> bool {
         match shape {
             egui::Shape::Text(t) => t.galley.text().contains(text),
@@ -1919,213 +1990,6 @@ pub(crate) fn painted(harness: &egui_kittest::Harness<'_, crate::Launcher>, text
         .shapes
         .iter()
         .any(|clipped| walk(&clipped.shape, text))
-}
-
-/// `DeadInvite` for a server the operator blocked: its reason, the way to
-/// the servers, and neither a retry nor a new link to ask for.
-fn assert_blocked_invite(harness: &mut egui_kittest::Harness<'_, crate::Launcher>) {
-    wait_for(harness, "the dead invite", |h| {
-        painted(h, "Dieser Server wurde vom Betreiber gesperrt.")
-            && h.query_by_label("Beitreten").is_none()
-    });
-    assert!(painted(harness, "Einladung nicht nutzbar"));
-    assert!(!painted(harness, "Frag nach einem neuen Link."));
-    assert!(
-        harness
-            .query_by_role_and_label(Role::Button, "Zu deinen Servern")
-            .is_some()
-    );
-    assert!(harness.query_by_label("Erneut versuchen").is_none());
-}
-
-/// A blocked server is a dead invite when the preview says so (GEL-86).
-#[test]
-fn a_blocked_server_on_preview_is_a_dead_invite() {
-    let _config = TempConfig::new("auth-invite-blocked-preview");
-    let api = invite_page(blocked, blocked);
-    let mut harness = launcher(&api, "/invite/k7xm2pqrstuv");
-    assert_blocked_invite(&mut harness);
-}
-
-/// … and when the block lands between the preview and the join.
-#[test]
-fn a_blocked_server_on_join_is_a_dead_invite() {
-    let _config = TempConfig::new("auth-invite-blocked-join");
-    let api = invite_page(
-        || {
-            Reply::json(serde_json::json!({
-                "code": "k7xm2pqrstuv",
-                "server": {"id": "s1", "name": "Spieleabend", "member_count": 3},
-                "expires_at": null,
-                "member": false,
-            }))
-        },
-        blocked,
-    );
-    let mut harness = launcher(&api, "/invite/k7xm2pqrstuv");
-    wait_for_label(&mut harness, "Beitreten");
-    click_role(&mut harness, Role::Button, "Beitreten");
-    assert_blocked_invite(&mut harness);
-}
-
-/// The other dead answers keep no retry either.
-#[test]
-fn a_dead_invite_offers_no_retry() {
-    for (code, status) in [("not_found", 404), ("invite_invalid", 410), ("banned", 403)] {
-        let _config = TempConfig::new(&format!("auth-invite-dead-{code}"));
-        let answer = move || Reply::error(status, code);
-        let api = invite_page(answer, answer);
-        let mut harness = launcher(&api, "/invite/k7xm2pqrstuv");
-        wait_for(&mut harness, "the dead invite", |h| {
-            painted(h, "Einladung nicht nutzbar") || painted(h, "Kein Zutritt")
-        });
-        assert!(
-            harness.query_by_label("Erneut versuchen").is_none(),
-            "{code}"
-        );
-    }
-}
-
-/// GEL-157: a server that pauses joins says so on the invite page, and
-/// "Erneut versuchen" stays: the pause ends.
-#[test]
-fn a_paused_server_says_it_takes_no_one_now() {
-    let _config = TempConfig::new("auth-invite-joins-paused");
-    let answer = || Reply::error(403, "joins_paused");
-    let api = invite_page(answer, answer);
-    let mut harness = launcher(&api, "/invite/k7xm2pqrstuv");
-    wait_for(&mut harness, "the paused invite", |h| {
-        painted(h, "Beitritt gerade pausiert")
-    });
-    assert!(painted(
-        &harness,
-        "Dieser Server nimmt gerade keine neuen Mitglieder auf."
-    ));
-    assert!(harness.query_by_label("Erneut versuchen").is_some());
-}
-
-/// A banned account sees why, when the ban has a reason, and that only
-/// the server's moderators can lift it; no new link to ask for (GEL-118).
-#[test]
-fn a_banned_account_sees_the_reason_and_who_can_lift_the_ban() {
-    for reason in [Some("Spam im Chat"), None] {
-        let _config = TempConfig::new("auth-invite-banned-reason");
-        let answer = move || {
-            let mut body = serde_json::json!({"error": "banned", "message": "banned"});
-            if let Some(reason) = reason {
-                body["reason"] = reason.into();
-            }
-            Reply::status(403, body)
-        };
-        let api = invite_page(answer, answer);
-        let mut harness = launcher(&api, "/invite/k7xm2pqrstuv");
-        let lift = "Nur die Moderatoren dieses Servers können die Sperre aufheben.";
-        wait_for(&mut harness, "the banned invite", |h| painted(h, lift));
-        assert!(painted(&harness, "Kein Zutritt"));
-        assert!(painted(&harness, "Du bist auf diesem Server gesperrt."));
-        assert!(!painted(&harness, "Frag nach einem neuen Link."));
-        match reason {
-            Some(_) => assert!(painted(&harness, "Grund: Spam im Chat")),
-            None => assert!(!painted(&harness, "Grund:")),
-        }
-    }
-}
-
-/// GEL-153: a link into a server that approves new members leads to a
-/// request with the server's question, which can be withdrawn; a decline
-/// says when to ask again, and an acceptance leads to the server.
-#[test]
-fn an_invite_that_needs_approval_sends_a_request() {
-    use serde_json::{Value, json};
-    const ASK: &str = "Beitritt anfragen";
-    const QUESTION: &str = "Woher kennst du uns?";
-    const SERVER: &str = "00000000-0000-4000-8000-0000000000e1";
-    let _config = TempConfig::new("auth-invite-approval");
-    let state = std::sync::Arc::new(parking_lot::Mutex::new((Value::Null, false)));
-    let sent = std::sync::Arc::new(parking_lot::Mutex::new(Vec::<String>::new()));
-    let (held, log) = (state.clone(), sent.clone());
-    let api = FakeApi::start(true, move |method, at, body| {
-        let mut held = held.lock();
-        match (method, at) {
-            ("GET", "/invites/k7xm2pqrstuv") => {
-                let approval = json!({"request_prompt": QUESTION, "message_required": true,
-                    "request": held.0, "retry_at": "2026-12-29T12:00:00Z"});
-                Some(Reply::json(json!({
-                    "code": "k7xm2pqrstuv",
-                    "server": {"id": SERVER, "name": "Spieleabend", "member_count": 3},
-                    "expires_at": null, "member": held.1,
-                    "approval": if held.1 { Value::Null } else { approval },
-                })))
-            }
-            ("POST", "/invites/k7xm2pqrstuv/request") => {
-                log.lock().push(body.to_owned());
-                held.0 = json!("pending");
-                Some(Reply::status(201, json!({"request": "pending"})))
-            }
-            ("DELETE", at) if at == format!("/users/me/join-requests/{SERVER}") => {
-                held.0 = Value::Null;
-                Some(Reply::status(204, Value::Null))
-            }
-            _ => None,
-        }
-    });
-    let mut harness = launcher(&api, "/invite/k7xm2pqrstuv");
-    wait_for_label(&mut harness, ASK);
-    assert!(harness.query_by_label("Beitreten").is_none());
-    // The question wants an answer.
-    click_role(&mut harness, Role::Button, ASK);
-    harness.run_steps(2);
-    assert!(sent.lock().is_empty());
-    input(&harness, QUESTION).focus();
-    harness.run_steps(2);
-    input(&harness, QUESTION).type_text(" Von Mia. ");
-    harness.run_steps(2);
-    click_role(&mut harness, Role::Button, ASK);
-    wait_for_label(&mut harness, "Deine Anfrage wartet auf eine Antwort.");
-    assert_eq!(*sent.lock(), [r#"{"message":"Von Mia."}"#]);
-    assert!(!api.saw("POST /invites/k7xm2pqrstuv/join"));
-
-    click_role(&mut harness, Role::Button, "Anfrage zurückziehen");
-    wait_for_label(&mut harness, ASK);
-
-    // What the gateway's `jd` and `jn` do.
-    state.lock().0 = json!("declined");
-    crate::screens::discover::requests_changed(&harness.ctx);
-    wait_for_text(&mut harness, "Nicht angenommen. Du kannst ab dem 29.");
-    assert!(harness.query_by_label(ASK).is_none());
-    state.lock().1 = true;
-    crate::screens::discover::requests_changed(&harness.ctx);
-    wait_for_label(&mut harness, "Zum Server");
-}
-
-/// GEL-153: the approval was switched on after the page was opened.
-#[test]
-fn a_join_that_needs_approval_by_now_turns_into_a_request() {
-    let _config = TempConfig::new("auth-invite-approval-since");
-    let on = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let (now, set) = (on.clone(), on);
-    let api = invite_page(
-        move || {
-            let on = now.load(std::sync::atomic::Ordering::SeqCst);
-            let approval = serde_json::json!({"request_prompt": null, "message_required": false,
-                "request": null, "retry_at": null});
-            Reply::json(serde_json::json!({
-                "code": "k7xm2pqrstuv",
-                "server": {"id": "s1", "name": "Spieleabend", "member_count": 3},
-                "expires_at": null,
-                "member": false,
-                "approval": on.then_some(approval),
-            }))
-        },
-        move || {
-            set.store(true, std::sync::atomic::Ordering::SeqCst);
-            Reply::error(409, "join_request_required")
-        },
-    );
-    let mut harness = launcher(&api, "/invite/k7xm2pqrstuv");
-    wait_for_label(&mut harness, "Beitreten");
-    click_role(&mut harness, Role::Button, "Beitreten");
-    wait_for_label(&mut harness, "Beitritt anfragen");
 }
 
 /// The invite page without a session (GEL-123), whose public preview
@@ -2188,7 +2052,7 @@ fn a_signed_out_invite_says_that_it_needs_approval() {
         }))
     });
     wait_for_label(&mut harness, "Konto anlegen und Beitritt anfragen");
-    assert!(painted(&harness, "Neue Mitglieder brauchen eine Freigabe."));
+    assert!(painted(&harness, "Der Beitritt braucht eine Freigabe."));
 }
 
 /// GEL-130: the banner, read through the invite's own address without a
@@ -2237,10 +2101,7 @@ fn a_dead_invite_says_so_without_a_session() {
     let (_api, mut harness) = signed_out_invite(|| Reply::error(410, "invite_invalid"));
     wait_for_label(&mut harness, "Zur Anmeldung");
     assert!(painted(&harness, "Einladung nicht nutzbar"));
-    assert!(painted(
-        &harness,
-        "Dieser Einladungslink ist falsch, abgelaufen oder aufgebraucht."
-    ));
+    assert!(painted(&harness, "Dieser Link gilt nicht mehr."));
     assert!(harness.query_by_label("Erneut versuchen").is_none());
 }
 
@@ -2253,12 +2114,12 @@ fn a_paused_server_says_so_without_a_session() {
     assert!(!painted(&harness, "Spieleabend"));
 }
 
-/// Before sign-in: "Deutsch · English" under the card (GEL-246).
+/// Before sign-in: the language menu under the card (GEL-246).
 mod language_switch {
     use std::sync::{Arc, Mutex};
 
-    use egui::accesskit::{Role, Toggled};
-    use egui_kittest::kittest::{NodeT, Queryable};
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::Queryable;
     use gelabber_i18n::Locale;
 
     use super::type_into;
@@ -2268,12 +2129,9 @@ mod language_switch {
     use crate::platform::paths::testing::TempConfig;
     use crate::screens::settings::prefs;
 
-    fn pressed(harness: &egui_kittest::Harness<'_, crate::Launcher>, name: &str) -> bool {
-        harness
-            .get_by_role_and_label(Role::Button, name)
-            .accesskit_node()
-            .toggled()
-            == Some(Toggled::True)
+    fn choose_english(harness: &mut egui_kittest::Harness<'_, crate::Launcher>) {
+        click_role(harness, Role::Button, "Sprache: Deutsch");
+        click_role(harness, Role::MenuItem, "English");
     }
 
     /// The page changes at once, and the next start shows it too.
@@ -2283,16 +2141,10 @@ mod language_switch {
         let _config = TempConfig::new("auth-language-switch");
         let api = FakeApi::start(false, |_, _, _| None);
         let mut harness = launcher(&api, "/login");
-        wait_for_label(&mut harness, "Sprache");
-        assert!(pressed(&harness, "Deutsch"));
-        assert!(!pressed(&harness, "English"));
-
-        click_role(&mut harness, Role::Button, "English");
-
+        choose_english(&mut harness);
         wait_for_label(&mut harness, "Sign in");
         assert_eq!(gelabber_i18n::get(), Locale::En);
-        assert!(pressed(&harness, "English"));
-        assert!(harness.query_by_label("Language").is_some());
+        harness.get_by_role_and_label(Role::Button, "Language: English");
         // The prefs file is written off the UI thread.
         assert!(crate::platform::paths::flush(
             std::time::Duration::from_secs(5)
@@ -2316,20 +2168,21 @@ mod language_switch {
             None
         });
         let mut harness = launcher(&api, "/register");
-        wait_for_label(&mut harness, "Sprache");
-        click_role(&mut harness, Role::Button, "English");
-        wait_for_label(&mut harness, "Register");
-        type_into(&mut harness, "Name", "Lena");
+        choose_english(&mut harness);
+        wait_for_label(&mut harness, "Next");
         type_into(&mut harness, "Email address", "lena@example.test");
         type_into(&mut harness, "Password", "parity-pass-123");
-        click_role(&mut harness, Role::Button, "Register");
+        click_role(&mut harness, Role::Button, "Next");
+        wait_for_label(&mut harness, "Create account");
+        type_into(&mut harness, "Name", "Lena");
+        click_role(&mut harness, Role::Button, "Create account");
         wait_for(&mut harness, "the registration", |_| {
             sent.lock().unwrap().is_some()
         });
         assert_eq!(sent.lock().unwrap().as_ref().unwrap()["locale"], "en");
     }
 
-    /// Signed in, as on an invite, it is the account's language.
+    /// Signed in, as on a mailed link, it is the account's language.
     #[test]
     fn signed_in_it_saves_the_account_language() {
         let _locale = gelabber_i18n::on_this_thread(Locale::De);
@@ -2339,23 +2192,17 @@ mod language_switch {
             ("GET", "/auth/session") => Some(Reply::json(
                 serde_json::json!({"user": user, "csrf_token": "csrf", "operator": false}),
             )),
-            ("GET", "/invites/k7xm2pqrstuv") => Some(Reply::json(serde_json::json!({
-                "code": "k7xm2pqrstuv",
-                "server": {"id": "s1", "name": "Spieleabend", "member_count": 3},
-                "expires_at": null,
-                "member": false,
-            }))),
             ("PUT", "/me/locale") => {
                 let body: serde_json::Value = serde_json::from_str(body).unwrap();
                 Some(Reply::json(serde_json::json!({"locale": body["locale"]})))
             }
             _ => None,
         });
-        let mut harness = launcher(&api, "/invite/k7xm2pqrstuv");
-        wait_for_label(&mut harness, "Beitreten");
-        click_role(&mut harness, Role::Button, "English");
+        let mut harness = launcher(&api, &format!("/reset-password{}", super::LINK));
+        wait_for_label(&mut harness, "Passwort speichern");
+        choose_english(&mut harness);
         wait_for(&mut harness, "the save", |_| api.saw("PUT /me/locale"));
-        wait_for_label(&mut harness, "Join");
+        wait_for_label(&mut harness, "Save password");
         assert_eq!(gelabber_i18n::get(), Locale::En);
     }
 }
@@ -2365,40 +2212,32 @@ mod not_found {
     use egui::accesskit::Role;
     use egui_kittest::kittest::Queryable;
 
-    use super::painted;
-    use crate::app::testkit::{FakeApi, click_role, launcher, wait_for, wait_for_label};
+    use crate::app::testkit::{
+        FakeApi, click_role, launcher, wait_for, wait_for_label, wait_for_path, workspace,
+    };
     use crate::platform::paths::testing::TempConfig;
 
     #[test]
-    fn says_why_and_goes_back_to_the_page_before() {
-        let _config = TempConfig::new("auth-not-found-back");
-        let api = FakeApi::start(false, |_, _, _| None);
-        let mut harness = launcher(&api, "/login");
-        wait_for_label(&mut harness, "Passwort");
-        harness
-            .state_mut()
-            .app()
-            .expect("the app")
-            .navigate("/gibt-es-nicht");
-        wait_for_label(&mut harness, "Zurück");
-        assert!(painted(
-            &harness,
-            "Vielleicht ist der Link alt oder vertippt."
-        ));
-        click_role(&mut harness, Role::Link, "Zurück");
-        wait_for_label(&mut harness, "Passwort");
-    }
-
-    #[test]
-    fn offers_only_the_start_page_without_a_page_before() {
-        let _config = TempConfig::new("auth-not-found-start");
+    fn signed_out_it_leads_to_the_sign_in() {
+        let _config = TempConfig::new("auth-not-found-signed-out");
         let api = FakeApi::start(false, |_, _, _| None);
         let mut harness = launcher(&api, "/gibt-es-nicht");
-        wait_for_label(&mut harness, "Zur Startseite");
-        assert!(harness.query_by_label("Zurück").is_none());
-        click_role(&mut harness, Role::Link, "Zur Startseite");
+        wait_for_label(&mut harness, "Seite nicht gefunden");
+        click_role(&mut harness, Role::Button, "Zur Anmeldung");
+        wait_for_path(&mut harness, "/login");
+    }
+
+    /// Signed in, the app stays around it.
+    #[test]
+    fn signed_in_it_is_a_page_of_the_app() {
+        let _config = TempConfig::new("auth-not-found-signed-in");
+        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+        let mut harness = launcher(&api, "/gibt-es-nicht");
+        wait_for_label(&mut harness, "Seite nicht gefunden");
+        wait_for_label(&mut harness, "Lena");
+        click_role(&mut harness, Role::Button, "Zur Startseite");
         wait_for(&mut harness, "the start page", |h| {
-            h.query_by_label("Zur Startseite").is_none()
+            h.query_by_label("Seite nicht gefunden").is_none()
         });
     }
 }
@@ -2470,7 +2309,7 @@ fn a_provider_refusal_fills_in_the_providers_address() {
     browser(&harness, true);
     wait_for_label(&mut harness, "Über Google registrieren");
     click(&mut harness, "Über Google registrieren");
-    wait_for_label(&mut harness, "Bestätigungsmail senden");
+    wait_for_label(&mut harness, "Bestätigungslink senden");
     assert_eq!(
         href(&mut harness),
         "/login?oidc_error=account_unverified&email=neu%2Bgoogle%40example.test&redirect=/settings/profile"
@@ -2482,14 +2321,11 @@ fn a_provider_refusal_fills_in_the_providers_address() {
             .as_deref(),
         Some("neu+google@example.test")
     );
+    wait_for_text(&mut harness, "Wir schicken dir einen Bestätigungslink.");
+    click_role(&mut harness, Role::Button, "Bestätigungslink senden");
     wait_for_text(
         &mut harness,
-        "Wir schicken dir einen Bestätigungslink an die Adresse oben.",
-    );
-    click_role(&mut harness, Role::Button, "Bestätigungsmail senden");
-    wait_for_text(
-        &mut harness,
-        "Falls zu dieser Adresse ein unbestätigtes Konto gehört, ist ein Link unterwegs.",
+        "Falls das Konto existiert, ist ein Link unterwegs.",
     );
     assert_eq!(
         resent.lock().as_slice(),
@@ -2509,29 +2345,20 @@ fn reset_api(providers_removed: u64) -> FakeApi {
                 "providers_removed": providers_removed
             })))
         }
-        ("GET", "/auth/session") if done.load(Ordering::SeqCst) => Some(Reply::json(
-            serde_json::json!({"user": crate::app::testkit::lena(), "csrf_token": "c2", "operator": false}),
-        )),
-        ("GET", "/me") if done.load(Ordering::SeqCst) => {
-            Some(Reply::json(crate::app::testkit::lena()))
-        }
-        _ => None,
+        _ => lena_once(&done, method, at),
     })
 }
 
 fn save_new_password(harness: &mut egui_kittest::Harness<'_, crate::Launcher>) {
     wait_for_label(harness, "Neues Passwort");
-    assert!(painted(
-        harness,
-        "Eine Anmeldung über einen Anbieter wie Google bleibt nur, wenn sie zu"
-    ));
+    assert!(painted(harness, "Alle anderen Geräte werden abgemeldet."));
     type_into(harness, "Neues Passwort", "parity-pass-123");
     click_role(harness, Role::Button, "Passwort speichern");
     wait_for_text(harness, "Passwort geändert. Andere Geräte sind abgemeldet.");
 }
 
 /// A reset that removed a provider's sign-in says so and leads to
-/// Einstellungen › Sicherheit; one that removed none says nothing of it.
+/// Einstellungen › Anmeldung & Sicherheit; one that removed none says nothing of it.
 #[test]
 fn a_reset_that_removed_a_provider_sign_in_says_so() {
     let _config = TempConfig::new("auth-reset-providers");
@@ -2540,11 +2367,11 @@ fn a_reset_that_removed_a_provider_sign_in_says_so() {
     save_new_password(&mut harness);
     wait_for_text(
         &mut harness,
-        "Die Anmeldung über einen Anbieter wurde entfernt. Du kannst sie unter Einstellungen › Sicherheit neu verbinden.",
+        "Verbinde deinen Anbieter unter Anmeldung & Sicherheit neu.",
     );
-    click_role(&mut harness, Role::Button, "Sicherheit");
-    wait_for(&mut harness, "Einstellungen › Sicherheit", |h| {
-        h.query_by_label("Passwort geändert. Andere Geräte sind abgemeldet. Die Anmeldung über einen Anbieter wurde entfernt. Du kannst sie unter Einstellungen › Sicherheit neu verbinden.").is_none()
+    click_role(&mut harness, Role::Button, "Anmeldung & Sicherheit");
+    wait_for(&mut harness, "the page", |h| {
+        h.query_by_label("Passwort geändert. Andere Geräte sind abgemeldet. Verbinde deinen Anbieter unter Anmeldung & Sicherheit neu.").is_none()
     });
     assert_eq!(href(&mut harness), "/settings/security");
 
@@ -2553,7 +2380,7 @@ fn a_reset_that_removed_a_provider_sign_in_says_so() {
     save_new_password(&mut harness);
     assert!(
         harness
-            .query_by_label_contains("Die Anmeldung über einen Anbieter wurde entfernt.")
+            .query_by_label_contains("Verbinde deinen Anbieter")
             .is_none()
     );
 }
@@ -2590,14 +2417,10 @@ fn inbox_api(
                 Reply::error(403, "email_unverified")
             })
         }
-        ("GET", "/auth/session") if confirmed.load(Ordering::SeqCst) => Some(Reply::json(
-            serde_json::json!({"user": crate::app::testkit::lena(), "csrf_token": "c2", "operator": false}),
-        )),
-        ("GET", "/auth/session") => Some(signed_out_session("0.17.0")),
-        ("GET", "/me") if confirmed.load(Ordering::SeqCst) => {
-            Some(Reply::json(crate::app::testkit::lena()))
+        ("GET", "/auth/session") if !confirmed.load(Ordering::SeqCst) => {
+            Some(signed_out_session("0.17.0"))
         }
-        _ => None,
+        _ => lena_once(&confirmed, method, at),
     });
     (api, logins)
 }
@@ -2623,7 +2446,7 @@ fn the_inbox_card_signs_in_once_the_window_is_back() {
     let (api, logins) = inbox_api(confirmed.clone());
     let mut harness = launcher(&api, "/register");
     fill_account(&mut harness);
-    click_role(&mut harness, Role::Button, "Registrieren");
+    click_role(&mut harness, Role::Button, "Konto anlegen");
     wait_for_label(&mut harness, "Ich habe bestätigt");
     harness.input_mut().time = Some(1_000.0);
     harness.run_steps(2);
@@ -2648,7 +2471,7 @@ fn the_inbox_card_signs_in_once_the_window_is_back() {
     assert!(harness.query_by_label("Neuer Link gesendet.").is_none());
     assert!(
         harness
-            .query_by_label("Noch nicht bestätigt. Öffne den Link aus der Mail.")
+            .query_by_label("Nicht bestätigt. Öffne den Link in der E-Mail.")
             .is_none()
     );
 
@@ -2680,12 +2503,12 @@ fn the_inbox_card_says_when_the_address_is_not_confirmed_yet() {
     let (api, logins) = inbox_api(confirmed);
     let mut harness = launcher(&api, "/register");
     fill_account(&mut harness);
-    click_role(&mut harness, Role::Button, "Registrieren");
+    click_role(&mut harness, Role::Button, "Konto anlegen");
     wait_for_label(&mut harness, "Ich habe bestätigt");
     click_role(&mut harness, Role::Button, "Ich habe bestätigt");
     wait_for_text(
         &mut harness,
-        "Noch nicht bestätigt. Öffne den Link aus der Mail.",
+        "Nicht bestätigt. Öffne den Link in der E-Mail.",
     );
     assert_eq!(logins.lock().len(), 1);
     assert_eq!(logins.lock()[0]["resend_confirmation"], false);
@@ -2724,7 +2547,7 @@ fn a_second_provider_refusal_on_login_fills_the_address_again() {
         "/login?oidc_error=account_unverified&email=neu%40example.test",
     );
     browser(&harness, true);
-    let help = "Wir schicken dir einen Bestätigungslink an die Adresse oben.";
+    let help = "Wir schicken dir einen Bestätigungslink.";
     wait_for_text(&mut harness, help);
     type_into(&mut harness, "E-Mail-Adresse", "x");
     type_into(&mut harness, "Passwort", "falsches-passwort");
@@ -2775,7 +2598,7 @@ fn a_resend_during_the_windows_check_still_mails() {
     });
     let mut harness = launcher(&api, "/register");
     fill_account(&mut harness);
-    click_role(&mut harness, Role::Button, "Registrieren");
+    click_role(&mut harness, Role::Button, "Konto anlegen");
     wait_for_label(&mut harness, "Ich habe bestätigt");
     // The minute after the registration's mail is over.
     harness.input_mut().time = Some(100_000.0);
@@ -2803,7 +2626,7 @@ fn another_address_is_checked_when_the_window_is_back() {
     let (api, logins) = inbox_api(confirmed);
     let mut harness = launcher(&api, "/register");
     fill_account(&mut harness);
-    click_role(&mut harness, Role::Button, "Registrieren");
+    click_role(&mut harness, Role::Button, "Konto anlegen");
     wait_for_label(&mut harness, "Ich habe bestätigt");
     harness.input_mut().time = Some(1_000.0);
     window_focus(&mut harness, false);
@@ -2814,7 +2637,8 @@ fn another_address_is_checked_when_the_window_is_back() {
     crate::app::testkit::wait_until_idle(&mut harness);
 
     click_role(&mut harness, Role::Button, "Andere Adresse verwenden");
-    click_role(&mut harness, Role::Button, "Registrieren");
+    to_the_name(&mut harness);
+    click_role(&mut harness, Role::Button, "Konto anlegen");
     wait_for_label(&mut harness, "Ich habe bestätigt");
     harness.input_mut().time = Some(1_005.0);
     window_focus(&mut harness, false);
@@ -2847,19 +2671,18 @@ pub(crate) fn lena_once(
     }
 }
 
-/// Steps until the restore question is open, then answers it.
-fn answer_restore(harness: &mut egui_kittest::Harness<'_, crate::Launcher>, button: &str) {
-    wait_for_label(harness, "Dein Konto ist deaktiviert");
-    click_role(harness, Role::Button, button);
-}
-
-/// GEL-287: a deactivated account's password sign-in asks first and leaves
-/// the form as it was. "Abbrechen" sends nothing; "Konto wiederherstellen"
-/// sends the same sign-in with `restore` and signs in.
-#[test]
-fn a_deactivated_account_is_asked_before_it_is_restored() {
+/// Lena's password sign-in sent once to a server that answers `refusal`
+/// until it is asked to restore the account: the API, the sign-ins it got,
+/// whether one signed in, and the app.
+fn refused_login(
+    refusal: fn() -> Reply,
+) -> (
+    FakeApi,
+    Sent,
+    std::sync::Arc<std::sync::atomic::AtomicBool>,
+    egui_kittest::Harness<'static, crate::Launcher>,
+) {
     use std::sync::atomic::{AtomicBool, Ordering};
-    let _config = TempConfig::new("auth-restore-password");
     let sent = Sent::default();
     let seen = sent.clone();
     let signed_in = std::sync::Arc::new(AtomicBool::new(false));
@@ -2875,7 +2698,7 @@ fn a_deactivated_account_is_asked_before_it_is_restored() {
                     "user": crate::app::testkit::lena(), "csrf_token": "c2", "operator": false
                 }))
             } else {
-                Reply::error(403, "account_deactivated")
+                refusal()
             })
         }
         _ => lena_once(&flag, method, at),
@@ -2885,6 +2708,23 @@ fn a_deactivated_account_is_asked_before_it_is_restored() {
     type_into(&mut harness, "E-Mail-Adresse", "lena@example.test");
     type_into(&mut harness, "Passwort", "parity-pass-123");
     click_role(&mut harness, Role::Button, "Anmelden");
+    (api, sent, signed_in, harness)
+}
+
+/// Steps until the restore question is open, then answers it.
+fn answer_restore(harness: &mut egui_kittest::Harness<'_, crate::Launcher>, button: &str) {
+    wait_for_label(harness, "Dein Konto ist deaktiviert");
+    click_role(harness, Role::Button, button);
+}
+
+/// GEL-287: a deactivated account's password sign-in asks first and leaves
+/// the form as it was. "Abbrechen" sends nothing; "Konto wiederherstellen"
+/// sends the same sign-in with `restore` and signs in.
+#[test]
+fn a_deactivated_account_is_asked_before_it_is_restored() {
+    let _config = TempConfig::new("auth-restore-password");
+    let (_api, sent, signed_in, mut harness) =
+        refused_login(|| Reply::error(403, "account_deactivated"));
     answer_restore(&mut harness, "Abbrechen");
     wait_for(&mut harness, "the question closed", |h| {
         h.query_by_label("Dein Konto ist deaktiviert").is_none()
@@ -2897,7 +2737,8 @@ fn a_deactivated_account_is_asked_before_it_is_restored() {
     click_role(&mut harness, Role::Button, "Anmelden");
     answer_restore(&mut harness, "Konto wiederherstellen");
     wait_for(&mut harness, "signed in", |h| {
-        h.query_by_label("E-Mail-Adresse").is_none() && signed_in.load(Ordering::SeqCst)
+        h.query_by_label("E-Mail-Adresse").is_none()
+            && signed_in.load(std::sync::atomic::Ordering::SeqCst)
     });
     let sent = sent.lock();
     assert_eq!(sent.len(), 3, "{sent:?}");
@@ -3032,33 +2873,8 @@ fn deletion_lead() -> String {
 /// sign-in with `restore`, which signs in.
 #[test]
 fn an_account_waiting_for_its_deletion_names_the_day() {
-    use std::sync::atomic::{AtomicBool, Ordering};
     let _config = TempConfig::new("auth-restore-deletion");
-    let sent = Sent::default();
-    let seen = sent.clone();
-    let signed_in = std::sync::Arc::new(AtomicBool::new(false));
-    let flag = signed_in.clone();
-    let api = FakeApi::start(false, move |method, at, body| match (method, at) {
-        ("POST", "/auth/login") => {
-            let body: serde_json::Value = serde_json::from_str(body).expect("body");
-            let restore = body["restore"] == true;
-            seen.lock().push(body);
-            Some(if restore {
-                flag.store(true, Ordering::SeqCst);
-                Reply::json(serde_json::json!({
-                    "user": crate::app::testkit::lena(), "csrf_token": "c2", "operator": false
-                }))
-            } else {
-                deletion_refusal()
-            })
-        }
-        _ => lena_once(&flag, method, at),
-    });
-    let mut harness = launcher(&api, "/login");
-    wait_for_label(&mut harness, "E-Mail-Adresse");
-    type_into(&mut harness, "E-Mail-Adresse", "lena@example.test");
-    type_into(&mut harness, "Passwort", "parity-pass-123");
-    click_role(&mut harness, Role::Button, "Anmelden");
+    let (_api, sent, signed_in, mut harness) = refused_login(deletion_refusal);
     wait_for_label(&mut harness, "Dein Konto wird gelöscht");
     assert!(painted(&harness, &deletion_lead()));
     assert!(
@@ -3068,7 +2884,8 @@ fn an_account_waiting_for_its_deletion_names_the_day() {
     );
     click_role(&mut harness, Role::Button, "Konto wiederherstellen");
     wait_for(&mut harness, "signed in", |h| {
-        h.query_by_label("E-Mail-Adresse").is_none() && signed_in.load(Ordering::SeqCst)
+        h.query_by_label("E-Mail-Adresse").is_none()
+            && signed_in.load(std::sync::atomic::Ordering::SeqCst)
     });
     let sent = sent.lock();
     assert_eq!(sent.len(), 2, "{sent:?}");
@@ -3106,9 +2923,7 @@ fn the_login_page_names_the_deletion_day() {
     for (until, said) in [
         (
             "2036-12-01T10%3A00%3A00%2B00%3A00",
-            format!(
-                "Dein Konto wird am {day} gelöscht. Melde dich bis dahin an, um es wiederherzustellen."
-            ),
+            format!("Dein Konto wird am {day} gelöscht. Melde dich an, um es zu behalten."),
         ),
         ("morgen", "Dein Konto wurde gelöscht.".to_owned()),
     ] {
@@ -3117,4 +2932,25 @@ fn the_login_page_names_the_deletion_day() {
         wait_for_label(&mut harness, "E-Mail-Adresse");
         wait_for_label(&mut harness, &said);
     }
+}
+
+#[test]
+fn an_invite_shows_the_servers_picture() {
+    const ICON: &str = "/api/invites/k7xm2pqrstuv/public/icon";
+    let _config = TempConfig::new("auth-invite-icon");
+    let api = FakeApi::start(false, move |method, at, _| match (method, at) {
+        ("GET", "/invites/k7xm2pqrstuv/public") => Some(Reply::json(serde_json::json!({
+            "code": "k7xm2pqrstuv",
+            "server": {"name": "Spieleabend", "icon_url": ICON, "member_count": 3},
+            "expires_at": null,
+        }))),
+        ("GET", "/invites/k7xm2pqrstuv/public/icon") => {
+            Some(Reply::file(crate::images::tests::png(64, 64)))
+        }
+        _ => None,
+    });
+    let mut harness = launcher(&api, "/invite/k7xm2pqrstuv");
+    wait_for(&mut harness, "the picture", |h| {
+        crate::images::tests::pictured(h, ICON).is_some_and(|at| at.width() == 56.0)
+    });
 }

@@ -182,39 +182,6 @@ fn an_open_text_file_covers_the_list() {
     assert_eq!(top(&harness, "Zuletzt"), before);
 }
 
-/// The server's overview shows a missed message's file, and opens it over
-/// itself.
-#[test]
-fn a_text_file_expands_and_opens_on_the_overview() {
-    let _config = TempConfig::new("text-file-overview");
-    let api = FakeApi::with_gateway(true, |method, path, _| match (method, path) {
-        ("GET", "/messages/unread") => Some(Reply::json(json!([{
-            "channel_id": ALLGEMEIN, "server_id": HOME, "read_message_id": null,
-            "read_at": null, "read_order": null,
-            "membership_at": "2026-01-01T00:00:00Z", "latest_order": 1,
-            "suppress_everyone": false, "content_hidden": false, "unread_count": 1, "mention_count": 0,
-        }]))),
-        ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
-            let messages = [message(1, "", Some((LAST, "neu.txt")))];
-            Some(Reply::json(
-                json!({"messages": messages, "has_more": false}),
-            ))
-        }
-        ("GET", p) if p.starts_with("/attachments/") => Some(Reply::file(["Zeile"; 9].join("\n"))),
-        _ => workspace(method, path),
-    });
-    let mut harness = launcher(&api, &format!("/s/{HOME}"));
-    wait_for_label(&mut harness, "Ausklappen: neu.txt");
-    click_role(&mut harness, Role::Button, "Ausklappen: neu.txt");
-    wait_for_label(&mut harness, "Einklappen: neu.txt");
-    click_role(&mut harness, Role::Button, "Öffnen: neu.txt");
-    wait_for_label(&mut harness, "Zeilenumbruch");
-    harness.key_press(egui::Key::Escape);
-    wait_for(&mut harness, "the closed file", |h| {
-        h.query_by_label("Zeilenumbruch").is_none()
-    });
-}
-
 /// A right click on the card opens the message's menu with the file's entries.
 #[test]
 fn a_right_click_on_a_text_file_offers_its_link_and_saving() {
@@ -223,5 +190,5 @@ fn a_right_click_on_a_text_file_offers_its_link_and_saving() {
     let head = format!("neu.txt {}", super::attachments::format_size(900));
     harness.get_by_label(&head).click_secondary();
     wait_for_label(&mut harness, "Speichern");
-    assert!(harness.query_by_label("Nachrichtenlink kopieren").is_some());
+    super::tests_menu::open_group(&mut harness, "Kopieren", "Link");
 }

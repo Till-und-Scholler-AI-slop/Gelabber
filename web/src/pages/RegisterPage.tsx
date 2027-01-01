@@ -15,10 +15,9 @@ import {
   savePendingRedirect,
   takePendingRedirect,
 } from "../auth/redirect.ts";
+import { errorText } from "../auth/errorText.ts";
 import {
   PASSWORD_MIN,
-  apiErrorMessage,
-  errorMessage,
   fieldMessage,
   oidcErrorMessage,
   validateName,
@@ -55,10 +54,19 @@ import { useInlineStatus } from "../components/ui/useInlineStatus.ts";
 import { UsernameField } from "../components/UsernameField.tsx";
 import { T, useT } from "../i18n/catalog.ts";
 import { auth } from "../i18n/catalogs/auth.ts";
-import { InviteContextBanner } from "./AuthLayout.tsx";
+import { common } from "../i18n/catalogs/common.ts";
 
+/** The fields of the first step; those of the second are the rest. */
+const ACCOUNT_FIELDS = ["email", "password", "invitation"];
+
+/**
+ * "Konto anlegen" in two steps: how to sign in, then the name others see,
+ * with a username suggested from it. One form holds both, so a password
+ * manager sees the address and the password when the account is created.
+ */
 export function RegisterPage() {
   const t = useT(auth);
+  const tc = useT(common);
   const navigate = useNavigate();
   const {
     redirect,
@@ -81,8 +89,8 @@ export function RegisterPage() {
   const form = useRef<HTMLFormElement>(null);
   const { errors, clearField, setFields, fromError, cooldown } =
     useFormErrors(form);
+  const [step, setStep] = useState<"account" | "name">("account");
   const [mailedTo, setMailedTo] = useState<string | null>(null);
-  const invited = isInviteRedirect(redirect);
 
   const mutation = useMutation({
     mutationFn: () =>
@@ -106,6 +114,13 @@ export function RegisterPage() {
     },
     onError: (error) => {
       refused(error);
+      // Back to the step whose field was refused.
+      if (
+        isAdmissionError(error) ||
+        (error instanceof ApiError &&
+          ACCOUNT_FIELDS.some((field) => field in error.fields))
+      )
+        setStep("account");
       if (!isAdmissionError(error)) {
         fromError(error);
       } else if (showsInvitationField({ ...codeState, asked: true })) {
@@ -121,22 +136,31 @@ export function RegisterPage() {
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const fields: Record<string, string> = {};
-    const checks = [
-      ["name", validateName(name)],
-      ["username", validateUsername(username)],
-      ["email", validateNewEmail(email)],
-      ["password", validatePassword(password)],
-      [
-        "invitation",
-        askCode ? validateInvitation(invitation, mode, redirect) : null,
-      ],
-      ["age_confirmed", validateAge(consent)],
-    ] as const;
+    const checks =
+      step === "account"
+        ? ([
+            ["email", validateNewEmail(email)],
+            ["password", validatePassword(password)],
+            [
+              "invitation",
+              askCode ? validateInvitation(invitation, mode, redirect) : null,
+            ],
+          ] as const)
+        : ([
+            ["name", validateName(name)],
+            ["username", validateUsername(username)],
+            ["age_confirmed", validateAge(consent)],
+          ] as const);
     for (const [field, code] of checks) {
       if (code) fields[field] = fieldMessage(field, code);
     }
     if (Object.keys(fields).length > 0) {
       setFields(fields);
+      return;
+    }
+    if (step === "account") {
+      setFields({});
+      setStep("name");
       return;
     }
     mutation.mutate();
@@ -150,6 +174,7 @@ export function RegisterPage() {
         redirect={redirect}
         onOtherAddress={() => {
           setMailedTo(null);
+          setStep("account");
           // The form mounts again; its address field is the one to fix.
           requestAnimationFrame(() =>
             form.current?.querySelector<HTMLInputElement>("#email")?.focus(),
@@ -159,112 +184,129 @@ export function RegisterPage() {
     );
   }
 
+  // One line under the heading: why the visitor is here. A refused provider
+  // sign-in says why at the form instead, as on /login.
+  const notice = isInviteRedirect(redirect)
+    ? t("layout.inviteBanner")
+    : !oidcError && showsInvitationOnly(codeState)
+      ? t("register.invitationOnly")
+      : null;
+
   return (
     <section className="lr-auth-card">
-      {invited ? <InviteContextBanner /> : null}
-      {/* A refused provider sign-in says why at the form, as on /login. */}
-      {!oidcError && showsInvitationOnly(codeState) ? (
-        <p role="status" className="auth-banner">
-          {t("register.invitationOnly")}
-        </p>
-      ) : null}
-      <h1>{t("register.title")}</h1>
-      <p className="auth-lead">
-        {t("register.haveAccount")}{" "}
-        <Link
-          to="/login"
-          search={redirect ? { redirect } : {}}
-          className="auth-link"
-        >
-          {t("register.signIn")}
-        </Link>
-      </p>
-      <ProviderSignIn
-        action="sign_up"
-        redirect={redirect}
-        // A new account on an invitation-only instance needs the code too.
-        invitation={() =>
-          admissionCodes(askCode ? invitation : null, undefined).invitation
-        }
-        onError={fromError}
-      />
+      {step === "name" ? (
+        <h1>{t("register.nameTitle")}</h1>
+      ) : (
+        <>
+          <h1>{t("register.title")}</h1>
+          {notice ? (
+            <p role="status" className="auth-lead">
+              {notice}
+            </p>
+          ) : null}
+          <p className="auth-lead">
+            {t("register.haveAccount")}{" "}
+            <Link
+              to="/login"
+              search={redirect ? { redirect } : {}}
+              className="auth-link"
+            >
+              {t("register.signIn")}
+            </Link>
+          </p>
+          <ProviderSignIn
+            action="sign_up"
+            redirect={redirect}
+            // A new account on an invitation-only instance needs the code too.
+            invitation={() =>
+              admissionCodes(askCode ? invitation : null, undefined).invitation
+            }
+            onError={fromError}
+          />
+        </>
+      )}
 
       <form ref={form} onSubmit={onSubmit} noValidate className="auth-form">
-        <Field
-          id="name"
-          label={t("fieldLabel.name")}
-          type="text"
-          autoComplete="nickname"
-          autoFocus
-          maxLength={64}
-          value={name}
-          onChange={(event) => {
-            setName(event.target.value);
-            clearField("name");
-          }}
-          error={errors.fields.name}
-          hint={t("register.nameHint")}
-        />
-        <UsernameField
-          value={username}
-          onChange={(value) => {
-            setUsername(value);
-            clearField("username");
-          }}
-          error={errors.fields.username}
-          hint={t("register.usernameHint")}
-        />
-        <Field
-          id="email"
-          label={t("fieldLabel.email")}
-          type="email"
-          autoComplete="email"
-          inputMode="email"
-          value={email}
-          onChange={(event) => {
-            setEmail(event.target.value);
-            clearField("email");
-          }}
-          error={errors.fields.email}
-        />
-        <PasswordField
-          id="password"
-          label={t("fieldLabel.password")}
-          autoComplete="new-password"
-          value={password}
-          onChange={(event) => {
-            setPassword(event.target.value);
-            clearField("password");
-          }}
-          error={errors.fields.password}
-          hint={t("page.passwordHint", { min: PASSWORD_MIN })}
-        />
-        {askCode ? (
+        <div className="auth-step" hidden={step !== "account"}>
           <Field
-            id="invitation"
-            label={t("fieldLabel.invitation")}
-            type="text"
-            autoComplete="off"
-            autoCapitalize="none"
-            spellCheck={false}
-            maxLength={64}
-            value={invitation}
+            id="email"
+            label={t("fieldLabel.email")}
+            type="email"
+            autoComplete="email"
+            inputMode="email"
+            autoFocus
+            value={email}
             onChange={(event) => {
-              setInvitation(event.target.value);
-              clearField("invitation");
+              setEmail(event.target.value);
+              clearField("email");
             }}
-            error={errors.fields.invitation}
+            error={errors.fields.email}
           />
+          <PasswordField
+            id="password"
+            label={t("fieldLabel.password")}
+            autoComplete="new-password"
+            value={password}
+            onChange={(event) => {
+              setPassword(event.target.value);
+              clearField("password");
+            }}
+            error={errors.fields.password}
+            hint={t("page.passwordHint", { min: PASSWORD_MIN })}
+          />
+          {askCode ? (
+            <Field
+              id="invitation"
+              label={t("fieldLabel.invitation")}
+              type="text"
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              maxLength={64}
+              value={invitation}
+              onChange={(event) => {
+                setInvitation(event.target.value);
+                clearField("invitation");
+              }}
+              error={errors.fields.invitation}
+            />
+          ) : null}
+        </div>
+        {step === "name" ? (
+          <div className="auth-step">
+            <Field
+              id="name"
+              label={t("fieldLabel.name")}
+              type="text"
+              autoComplete="nickname"
+              autoFocus
+              maxLength={64}
+              value={name}
+              onChange={(event) => {
+                setName(event.target.value);
+                clearField("name");
+              }}
+              error={errors.fields.name}
+            />
+            <UsernameField
+              value={username}
+              onChange={(value) => {
+                setUsername(value);
+                clearField("username");
+              }}
+              error={errors.fields.username}
+            />
+            <RegistrationConsent
+              consent={consent}
+              onAgeConfirmed={(confirmed) => {
+                setAgeConfirmed(confirmed);
+                clearField("age_confirmed");
+              }}
+              error={errors.fields.age_confirmed}
+            />
+          </div>
         ) : null}
-        <RegistrationConsent
-          consent={consent}
-          onAgeConfirmed={(confirmed) => {
-            setAgeConfirmed(confirmed);
-            clearField("age_confirmed");
-          }}
-          error={errors.fields.age_confirmed}
-        />
-        {errors.form === null && oidcError ? (
+        {errors.form === null && oidcError && step === "account" ? (
           // Why the provider sign-in came back here; nothing failed on
           // this page, so no alert.
           <p role="status" className="ui-form-error">
@@ -279,8 +321,21 @@ export function RegisterPage() {
           pendingLabel={t("register.submitting")}
           cooldown={cooldown}
         >
-          {t("register.submit")}
+          {step === "account" ? tc("next") : t("register.submit")}
         </SubmitButton>
+        {step === "name" ? (
+          <Button
+            variant="ghost"
+            size="lg"
+            disabled={mutation.isPending}
+            onClick={() => {
+              setFields({});
+              setStep("account");
+            }}
+          >
+            {tc("back")}
+          </Button>
+        ) : null}
       </form>
     </section>
   );
@@ -324,10 +379,7 @@ export function MailSent({
   const showError = (error: unknown) =>
     show({
       tone: "error",
-      message:
-        error instanceof ApiError
-          ? apiErrorMessage(error)
-          : errorMessage("internal"),
+      message: errorText(error),
     });
 
   // The variable says whether "Ich habe bestätigt" was pressed, so a

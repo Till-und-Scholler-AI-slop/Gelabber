@@ -64,7 +64,7 @@ describe("attachment list (#255)", () => {
   });
 
   it("previews small text and only downloads large text", () => {
-    expect(html.match(/Vorschau wird geladen…/g)).toHaveLength(1);
+    expect(html.match(/Vorschau wird geladen …/g)).toHaveLength(1);
     expect(html).toContain('href="/api/attachments/t?download=1"');
     expect(html).toMatch(
       /<a href="\/api\/attachments\/big\?download=1"[^>]*>(?:(?!<\/a>).)*log\.txt/,
@@ -345,7 +345,7 @@ describe("picture that did not load (#348)", () => {
     );
     expect(html).toContain("lr-attachment-image is-failed");
     expect(html).toContain("IMG_9183.jpeg");
-    expect(html).toContain("Bild konnte nicht geladen werden.");
+    expect(html).toContain("Bild nicht geladen.");
     expect(html).toContain(">Erneut laden</button>");
     expect(html).toContain('href="/api/attachments/p1?download=1"');
     expect(html).toContain('download="IMG_9183.jpeg"');
@@ -436,9 +436,9 @@ describe("a theme file (GEL-224)", () => {
   it("shows as the theme, with what to do with it", () => {
     const html = shows(nord, named("Nord.gelabber-theme.json"));
     expect(html).toContain('aria-label="Theme „Nord“"');
-    expect(html).toContain("Dunkel · Klar");
-    expect(html).toContain("theme-swatches");
-    expect(html).toContain("Anprobieren");
+    expect(html).toContain("theme-swatch");
+    expect(html).toContain(">Nord<");
+    expect(html).toContain("Vorschau");
     expect(html).toContain("Behalten");
     expect(html).toContain('href="/api/attachments/t?download=1"');
   });
@@ -451,6 +451,6 @@ describe("a theme file (GEL-224)", () => {
   ])("stays a file with %s", (_, text, attachment) => {
     const html = shows(text, attachment);
     expect(html).toContain(attachment.filename);
-    expect(html).not.toContain("Anprobieren");
+    expect(html).not.toContain("Vorschau");
   });
 });

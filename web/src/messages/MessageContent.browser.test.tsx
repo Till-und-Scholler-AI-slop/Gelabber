@@ -14,7 +14,6 @@ import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import { scopeGeneration } from "../auth/scope.ts";
-import { useSession } from "../auth/store.ts";
 import { setLocale } from "../i18n/locale.ts";
 import { useToasts } from "../components/toasts.ts";
 import { serverKeys } from "../servers/queries.ts";
@@ -24,6 +23,7 @@ import {
 } from "./emojiTitles.ts";
 import { MessageContent } from "./MessageContent.tsx";
 import "../components/chat.css";
+import { signIn } from "../auth/session.testing.ts";
 
 afterEach(() => {
   resetEmojiTitlesForTests();
@@ -123,19 +123,7 @@ describe("channels and times in a message (GEL-338)", () => {
   const HIDDEN = "0190f7a2-0000-7000-8000-0000000000cf";
 
   beforeEach(() => {
-    useSession.setState({
-      status: "authenticated",
-      user: {
-        id: "u1",
-        email: "ada@example.org",
-        name: "Ada",
-        username: "ada",
-        username_chosen: true,
-        avatar_url: null,
-        created_at: "2026-01-01T00:00:00.000Z",
-        locale: "de",
-      },
-    });
+    signIn("u1", "Ada", { email: "ada@example.org" });
   });
   afterEach(() => vi.useRealTimers());
 

@@ -1,6 +1,5 @@
 import { useEffect, useEffectEvent, useState } from "react";
 
-import { ApiError } from "../api/client.ts";
 import {
   approveDeviceUrl,
   DEFAULT_CLOCK,
@@ -10,7 +9,7 @@ import {
   type DeviceSignInDeps,
   type DeviceSignInTicket,
 } from "../auth/deviceSignIn.ts";
-import { apiErrorMessage, errorMessage } from "../auth/rules.ts";
+import { errorText } from "../auth/errorText.ts";
 import { pollDeviceSignIn } from "../auth/session.ts";
 import { useFocusOnMount } from "../auth/useFocusOnMount.ts";
 import { FormError } from "../components/FormError.tsx";
@@ -68,10 +67,7 @@ export function DeviceSignInPanel({
         if (controller.signal.aborted) return;
         setState({
           kind: "failed",
-          message:
-            error instanceof ApiError
-              ? apiErrorMessage(error)
-              : errorMessage("internal"),
+          message: errorText(error),
         });
       },
     );

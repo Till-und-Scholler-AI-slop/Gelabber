@@ -4,11 +4,10 @@
 // with a 303 to one of the four. The container publishes them only with the
 // landing page, account mail and operators (PAGE_FEEDBACK).
 
-import { richPieces, translateIn } from "../i18n/catalog.ts";
-import { public as publicPages } from "../i18n/catalogs/public.ts";
 import type { Locale } from "../i18n/locale.ts";
 import { KEY } from "./keys.ts";
 import { LegalTop } from "./LegalPage.tsx";
+import { Linked } from "./Linked.tsx";
 import { type PageAssets, PublicFrame } from "./PublicFrame.tsx";
 import { If } from "./Template.tsx";
 import { textsIn } from "./text.ts";
@@ -22,36 +21,6 @@ import {
 const KINDS = ["idea", "problem", "praise"] as const;
 
 type AnswerState = Exclude<FeedbackState, "form">;
-
-/** A text with one `<link>…</link>`, the link going to `href`. */
-export function Linked({
-  locale,
-  k,
-  href,
-}: {
-  locale: Locale;
-  k:
-    | "accessibility.report.body"
-    | "feedback.privacy"
-    | "feedback.sent.body"
-    | "feedback.expired.body"
-    | "feedback.error.body";
-  href: string;
-}) {
-  return (
-    <>
-      {richPieces(translateIn(locale, publicPages, k)).map((piece, index) =>
-        typeof piece === "string" ? (
-          piece
-        ) : (
-          <a key={index} href={href}>
-            {piece.text}
-          </a>
-        ),
-      )}
-    </>
-  );
-}
 
 function Form({ locale }: { locale: Locale }) {
   const text = textsIn(locale);
@@ -116,8 +85,7 @@ function Form({ locale }: { locale: Locale }) {
       <If when={KEY.privacy}>
         <p className="feedback-hint">
           <Linked
-            locale={locale}
-            k="feedback.privacy"
+            text={text("feedback.privacy")}
             href={legalUrl(locale, "privacy")}
           />
         </p>
@@ -139,8 +107,7 @@ function Answer({ locale, state }: { locale: Locale; state: AnswerState }) {
           text("feedback.thanks.body")
         ) : (
           <Linked
-            locale={locale}
-            k={`feedback.${state}.body`}
+            text={text(`feedback.${state}.body`)}
             href={feedbackUrl(locale)}
           />
         )}

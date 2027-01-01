@@ -94,6 +94,8 @@ Important: the Compose `.env` does **not** automatically export variables to an 
 7. Validate the configuration (`caddy validate` / `caddy adapt`) and reload Caddy.
 8. With `.home.arpa`: make the browser clients trust the local CA ([Local HTTPS](https://caddyserver.com/docs/automatic-https#local-https)).
 
+**Another proxy that talks to the API directly:** let at most 16 `GET` requests to `/api` reach the API at once and queue the rest, without `/ws`, uploads, pictures and files, as the `@reads` block of `Caddyfile.homelab` does (HAProxy: `maxconn` on the server line of a backend of its own). Otherwise the reads of many people who come back after an API restart fail with 500; leave the limit out where the proxy would refuse requests instead of queueing them, as the open-source Nginx does with `max_conns`.
+
 Environment variables in Caddy: [Caddyfile environment variables](https://caddyserver.com/docs/caddyfile/concepts#environment-variables).
 
 ```bash
@@ -222,7 +224,7 @@ If `minio-init` fails (for example `MINIO_APP_PASSWORD` shorter than 8 character
 
 ### MinIO on 443
 
-With the default `ATTACHMENT_DELIVERY=redirect`, browsers upload and download attachments directly from MinIO through presigned URLs, so `MINIO_PUBLIC_ENDPOINT` is public by design and must be reachable from every browser; otherwise images stay empty boxes and uploads fail. If you cannot give MinIO a host of its own, use "Attachments through the API" below. Put it on its own subdomain behind your TLS Caddy, not on a published port such as `https://example.com:9000`: networks that only allow 80/443 then load no images, and the S3 API (plus the console on 9001, if published) faces the internet without the proxy in front. The move fixes reachability and removes the directly published 9000/9001 (console included), but it does not shrink the S3 API's attack surface: the Caddy MinIO site forwards every path and method, so `https://minio.example.com` still serves the whole S3/admin API. Since #196 the API signs with a bucket-scoped user instead of root, so presigned links and a leaked API environment reach only the Gelabber bucket; the root password still guards the admin API, keep it private. The API logs a warning at startup when an `https://` endpoint carries a port other than 443, and, with `API_COOKIE_SECURE=true`, when the endpoint is a loopback address (`localhost`, `127.0.0.1`) or plain `http://`, which browsers on other machines cannot use.
+With the default `ATTACHMENT_DELIVERY=redirect`, browsers upload and download attachments directly from MinIO through presigned URLs (only the small previews of pictures come from the API, so that a browser can keep them), so `MINIO_PUBLIC_ENDPOINT` is public by design and must be reachable from every browser; otherwise images stay empty boxes and uploads fail. If you cannot give MinIO a host of its own, use "Attachments through the API" below. Put it on its own subdomain behind your TLS Caddy, not on a published port such as `https://example.com:9000`: networks that only allow 80/443 then load no images, and the S3 API (plus the console on 9001, if published) faces the internet without the proxy in front. The move fixes reachability and removes the directly published 9000/9001 (console included), but it does not shrink the S3 API's attack surface: the Caddy MinIO site forwards every path and method, so `https://minio.example.com` still serves the whole S3/admin API. Since #196 the API signs with a bucket-scoped user instead of root, so presigned links and a leaked API environment reach only the Gelabber bucket; the root password still guards the admin API, keep it private. The API logs a warning at startup when an `https://` endpoint carries a port other than 443, and, with `API_COOKIE_SECURE=true`, when the endpoint is a loopback address (`localhost`, `127.0.0.1`) or plain `http://`, which browsers on other machines cannot use.
 
 1. DNS for `minio.example.com`, and the MinIO site from `Caddyfile.homelab` in your Caddy with `minio.example.com` as its address (the default is `minio.home.arpa`; `header_up Host {hostport}`, URI unchanged).
 2. `.env`: `MINIO_PUBLIC_ENDPOINT=https://minio.example.com`, `MINIO_API_CORS_ALLOW_ORIGIN=https://example.com`. Leave `MINIO_API_BIND` and `MINIO_CONSOLE_BIND` as they are for now: open browsers cache the attachment redirect for the rest of its signing window and keep following the old `:9000` link for up to 30 minutes, so the old port must stay reachable that long.
@@ -254,7 +256,7 @@ A message carries up to 10 files, by default at most 25 MiB each and 100 MiB tog
 
 **File types.** Users can share files of any type, programs included. Gelabber does not scan them for viruses and has no setting to block a type. It shows pictures (JPEG, PNG, GIF, WebP), common audio and video formats and small text files in the chat. Every other file is only a download, shown with its full name and size. HTML, SVG and XML are never shown in the browser. Gelabber removes location and other metadata from JPEG, PNG, GIF, WebP, HEIC/HEIF and AVIF pictures only; other formats, such as TIFF, keep it.
 
-**Largest file.** `API_ATTACHMENT_MAX_MB` sets the largest file in MiB, from 1 to 1024 (default `25`; other values stop the API at start). A message may then hold 100 MiB or one file of that size, whichever is larger: with `API_ATTACHMENT_MAX_MB=500` a message takes up to 500 MiB. Change it in `.env` and recreate the API (`docker compose up -d --no-deps --force-recreate api`). The web and desktop apps read the limit from the server when a chat opens, refuse a larger file before uploading it and name the limit ("Die Datei ist zu groß (max. 500 MB)."); apps older than v0.20 still check against 25 MiB, so they refuse a larger file before the server is asked. Keep in mind:
+**Largest file.** `API_ATTACHMENT_MAX_MB` sets the largest file in MiB, from 1 to 1024 (default `25`; other values stop the API at start). A message may then hold 100 MiB or one file of that size, whichever is larger: with `API_ATTACHMENT_MAX_MB=500` a message takes up to 500 MiB. Change it in `.env` and recreate the API (`docker compose up -d --no-deps --force-recreate api`). The web and desktop apps read the limit from the server when a chat opens (the web app at most every five minutes, so an open tab can use the old limit that long), refuse a larger file before uploading it and name the limit ("Die Datei ist zu groß (max. 500 MB)."); apps older than v0.20 still check against 25 MiB, so they refuse a larger file before the server is asked. Keep in mind:
 
 - A proxy in front of Gelabber must let a request body of that size through on `/api` (Nginx: `client_max_body_size` one MiB above the setting) with `ATTACHMENT_DELIVERY=proxy`, and on the MinIO host with `redirect`, where the browser uploads to MinIO directly. Caddy, including the bundled one, has no limit.
 - Uploads stay limited by the daily quota below; a file larger than the quota never goes up.
@@ -311,7 +313,7 @@ Testing keys are limited to 100 requests per hour, shared by every user of the i
 - `KLIPY_CONTENT_FILTER`: `off`, `low`, `medium` (default) or `high`.
 - `KLIPY_CACHE_SECS`: how long a search or trending page stays in Redis (default 600, `0` turns the cache off, at most 86400). The cache is shared by all users: the same search (case and extra spaces do not count) or trending page within that time costs no request and answers without waiting for KLIPY. Trending is then the same for everyone instead of KLIPY's per-user order. Only the result lists are cached, not the images.
 - `API_RATE_GIF_PER_MIN`: search, trending, sent GIFs and new favourites (each a KLIPY API request) per user per minute (default 30, `0` turns the limit off). It is per user; it does not keep the whole instance under a testing key's 100 per hour.
-- `API_RATE_GIF_MEDIA_PER_MIN`: image loads through the relay per user per minute (default 240, `0` turns the limit off). They go to KLIPY's media hosts, not its API. At most 128 relay streams run at once across all users; past that the relay answers 502.
+- `API_RATE_GIF_MEDIA_PER_MIN`: image loads through the relay per user per minute (default 240, `0` turns the limit off). They go to KLIPY's media hosts, not its API. At most 128 relay streams run at once across all users, 32 of them for one user; past that a load waits for its turn. It gets a 502 after 8 s, or at once when 1,024 loads wait already.
 
 When KLIPY itself answers 429, the key's quota is used up for every user. The API logs it once, counts it as `gelabber_rate_limited_total{bucket="klipy"}` and stops asking KLIPY for as long as its `Retry-After` says (60 s without one, at most an hour). Meanwhile search, trending and sending a GIF answer at once with 503 `upstream_quota` and a `Retry-After`, and the picker says that the server's GIF quota is used up and when to try again, instead of loading. Cached pages are still served.
 
@@ -465,7 +467,8 @@ Migration 0096 (GEL-291) adds `users.deletion_due_at`, `users.deletion_keep_mess
 The API keeps two pools of Postgres connections:
 
 - `API_DB_MAX_CONNECTIONS` (default 20) for requests, sign-ins and the worker that hands new messages to the gateway.
-- `API_DB_GATEWAY_CONNECTIONS` (default 10) for the checks of open WebSockets. Each socket checks its session and access before it writes a batch of events, on every frame the client sends, and on a timer (once a second while in a voice channel, otherwise every 10 seconds). With their own pool, thousands of sockets cannot hold up requests or the delivery of new messages; when the sockets wait for this pool, each check carries more events at once. `0` puts the checks back into the main pool.
+- `API_DB_GATEWAY_CONNECTIONS` (default 10) for the checks of open WebSockets. A socket's session and access are checked before it writes a batch of events, on every frame the client sends except heartbeats, whiteboard cursors and leaving a channel, and on a timer (once a second while in a voice channel, otherwise every 10 seconds). Sockets that wait to write messages, typing, presence, voice or whiteboard changes of the same server at the same moment are checked together, in one transaction; `API_WS_SHARED_CHECKS=false` gives each its own again. With their own pool, thousands of sockets cannot hold up requests or the delivery of new messages; when the sockets wait for this pool, each check carries more events at once. `0` puts the checks back into the main pool.
+- Open files: every connection is one. The API raises its soft limit to 4,096 at start (Docker's default is 1,024), or to the hard limit if that is lower. A higher soft limit set with Compose's `ulimits` is kept; each request under way costs the API about 170 kB of memory.
 
 The stack runs one API process, so keep both together well below Postgres' `max_connections` (100 in the bundled Postgres). After changing them, recreate the API: `docker compose up -d --no-deps --force-recreate api`.
 
@@ -473,7 +476,7 @@ The stack runs one API process, so keep both together well below Postgres' `max_
 
 Each WebSocket has a budget for the frames its client sends, so one client cannot keep the gateway pool busy or flood a channel or server with typing, voice or presence frames that every member then has to receive. The budget applies before the socket's check, so a frame over it costs no database or Redis work. Each budget refills per minute up to its burst; `0` per minute turns it off, a burst is at least 1:
 
-- `API_RATE_WS_FRAMES_PER_MIN` (default 1200) and `API_RATE_WS_FRAMES_BURST` (300): all frames. Past the budget the socket stops reading until it refills; the client's frames wait in the connection and none is lost. The burst covers a reconnect, which subscribes to every text channel of the open server and every direct message at once.
+- `API_RATE_WS_FRAMES_PER_MIN` (default 1200) and `API_RATE_WS_FRAMES_BURST` (300): all frames. Past the budget the socket stops reading until it refills; the client's frames wait in the connection and none is lost. Leaving a channel, and entering one together with others of the same server, counts a sixteenth. The burst covers a reconnect, which subscribes to every text channel of the open server and every direct message at once.
 - `API_RATE_WS_TYPING_PER_MIN` (30) and `API_RATE_WS_TYPING_BURST` (10): typing frames. Past the budget they are dropped; the apps repeat them every 3 seconds while someone types.
 - `API_RATE_WS_SIG_PER_MIN` (120) and `API_RATE_WS_SIG_BURST` (20): voice frames (join, leave, camera or screen on and off, mute, deafen, watching a Live). Past the budget they wait like other frames.
 - `API_RATE_WS_PRESENCE_PER_MIN` (30) and `API_RATE_WS_PRESENCE_BURST` (10): presence frames (away, back online). Each change is sent to every member of every server the user is in. Past the budget they wait like other frames.
@@ -596,7 +599,7 @@ The page shows the mode but cannot change it; change `.env` and recreate the API
 
 **Reports** come from members of a server and, while the directory is on, from anyone who can see its listing (`POST /api/servers/{id}/reports`, at most 10 per account and hour; see "Verzeichnis"). Owners never see them; operators close them under "Meldungen".
 
-**Audit:** every operator request that succeeds writes a row to `operator_audit`, reads included (`*.list` with the search in `detail`). Opening the area writes none, nor does loading a feedback image, nor disabling an account that is disabled already. Any other request that changes nothing, such as blocking a server twice, writes a row with `"changed": false` in `detail`. Rows are never purged, and there is no page for them. Read them with SQL (with your `POSTGRES_USER` and `POSTGRES_DB`):
+**Audit:** every operator request that succeeds writes a row to `operator_audit`, reads included (`*.list` with the search in `detail`). Opening the area writes none, nor does changing your own settings there, nor loading the image or the diagnostics of a feedback entry, nor disabling an account that is disabled already. Any other request that changes nothing, such as blocking a server twice, writes a row with `"changed": false` in `detail`. Rows are never purged, and there is no page for them. Read them with SQL (with your `POSTGRES_USER` and `POSTGRES_DB`):
 
 ```sh
 docker compose exec postgres psql -U gelabber gelabber -c "
@@ -839,7 +842,28 @@ checks that every table has the same number of rows on both sides. The dump
 and both row counts stay in `backups/<time>-postgres-18-to-19/`. On success
 the new postgres runs and the rest of the stack is still stopped; on an error
 nothing on the old cluster has changed. Running it again after a successful
-run does nothing.
+run does nothing; after a failed one it starts over. The new cluster is built
+in `19/upgrading` on the volume and becomes `19/docker` only once the row
+counts match, so PostgreSQL 19 does not start on an incomplete one.
+
+Before v0.34 a failed run left its incomplete cluster in `19/docker`. The
+script finds this by a `backups/*-postgres-18-to-19/` folder without
+`SHA256SUMS`, changes nothing and stops. If you never let the instance run on
+that cluster, remove it and run the script again. If the instance has run on
+it, keep it: everything written since is only there. These commands show the
+messages in 19, then remove 19 if the 18 cluster is still on the volume:
+
+```bash
+volume=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql"}}{{.Name}}{{end}}{{end}}' "$(docker compose ps -aq postgres)")
+docker compose up -d --no-deps --wait postgres && docker compose exec postgres sh -c \
+  'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT count(*), max(created_at) FROM messages"'
+docker compose stop postgres
+docker run --rm -v "$volume:/var/lib/postgresql" postgres:19.0-alpine3.24 sh -c \
+  'test -s /var/lib/postgresql/18/docker/PG_VERSION && rm -rf /var/lib/postgresql/19'
+```
+
+If the instance runs well on 19 and only the old dump folder is left over,
+delete that folder from `backups/`.
 
 The old cluster stays on the volume. Going back means the previous release's
 `compose.yaml` again: it starts PostgreSQL 18 on the old data, as it was
@@ -885,6 +909,21 @@ Check free disk first when a backup fails: `backup.sh` writes the dump and the M
 
 An error the server caused shows a reference in the app ("Referenz: 9f2c41d07ab3e815"). It is the `request_id` of that request's lines in the API log, the error line and the access line, so `docker compose logs api | grep 9f2c41d07ab3e815` finds them. Every answer also carries the id in its `x-request-id` header.
 
+## Container logs
+
+Compose limits the log of every container: 10 files of 20 MB, 200 MB in all, and the full files are compressed. After that Docker deletes the oldest file, so an old error reference may no longer be found. `docker compose logs` reads the compressed files too. Recreating a container, as an update does, also deletes its log.
+
+The setting overrides the log driver and limits in the host's `daemon.json`. To keep your own, set them in an override file and add it to your `-f` files or `COMPOSE_FILE`, for each service:
+
+```yaml
+services:
+  api:
+    logging:
+      driver: journald
+```
+
+A running container gets the limit only when it is recreated. The first `docker compose up -d` with this setting recreates every container once, PostgreSQL, Redis, MinIO and coturn included, so plan a short interruption; the volumes stay. The commands in "Rollout and rollback with exact digests" recreate only the services they name: PostgreSQL and Redis keep an unlimited log until a plain `docker compose up -d`.
+
 ## Images and release gate
 
 The API and media Docker builds keep compiled external Rust dependencies in a layer cache stage of their own. The recipe takes the manifests, the lockfile and the toolchain, but contains only placeholder sources. Only the versions of the three local workspace packages are set to `0.0.0` in this temporary recipe; external versions, checksums and features stay as they are. The member manifests lose what a release build never reads: dev-dependencies, test, bench and example targets, the switches that find them, and comments. Cargo then drops the dev-dependencies from the recipe's copy of the lockfile, so this one stage builds without `--locked`. Source changes, pure app version bumps and test-only changes therefore do not invalidate the dependency layer, and the root `.dockerignore` keeps the crates' `tests/` folders out of the image builds. Before the actual build, the placeholder artifacts are removed with a per-package `cargo clean`, and all original manifests, the original lockfile and the real sources are taken over. The finished build still uses `--locked` and the actual release version. API source changes do not invalidate the media build and vice versa; changes to `shared` affect both.
@@ -893,7 +932,7 @@ Each image keeps two layer caches in the registry: `buildcache`, which `publish-
 
 The slow local cache acceptance starts with `python3 backend/build/check-rust-cache.py --baseline-ref <commit-before-cache-change> --output /tmp/gelabber-rust-cache`. It checks source, shared, version, feature and test-only changes in buildx caches of their own and compares three different source rebuilds with the previous Dockerfiles. JSON and full logs contain the cache hits and the measured run times of the build stage, without image export; at least 20 percent improvement is checked. `--keep-images` then exports images from the unchanged source state for a separate readiness check. This runner belongs to local acceptance and does not run in CI.
 
-The Compose default is the published version `v0.33.0`. Existing release tags are not overwritten. MinIO independently uses the existing CE pin `RELEASE.2025-10-15T17-29-55Z`. Org packages can be private: `docker login ghcr.io` or build locally. All stack pins stay. The source build sets `CARGO_HTTP_CAINFO`. Behind a TLS-inspecting proxy the build stops when crates.io's certificate does not verify; `docker build --build-arg TRUST_PRESENTED_CRATES_CA=true` (or `docker compose build --build-arg TRUST_PRESENTED_CRATES_CA=true api media`) makes `backend/build/rust-build-ca.sh` trust the chain the proxy presents, for the build stage only.
+The Compose default is the published version `v0.34.0`. Existing release tags are not overwritten. MinIO independently uses the existing CE pin `RELEASE.2025-10-15T17-29-55Z`. Org packages can be private: `docker login ghcr.io` or build locally. All stack pins stay. The source build sets `CARGO_HTTP_CAINFO`. Behind a TLS-inspecting proxy the build stops when crates.io's certificate does not verify; `docker build --build-arg TRUST_PRESENTED_CRATES_CA=true` (or `docker compose build --build-arg TRUST_PRESENTED_CRATES_CA=true api media`) makes `backend/build/rust-build-ca.sh` trust the chain the proxy presents, for the build stage only.
 
 CI runs every area for each push to main, so that deploy/workflow changes have a definite CI SHA too. Pushes that arrive while a run is going wait in one queue, and GitHub keeps only the newest waiting run: the commits in between get no CI run and no images. A pull request runs only the areas its files touch (`.github/workflows/scripts/changes.py`); `ci-ok` sums them up. CI builds the touched images for a PR without pushing. The image workflow starts on main only after a successful `CI` push run of the same SHA; failed/cancelled CI starts no publish job.
 
@@ -985,9 +1024,9 @@ coturn is not part of the image set, but it carries the TURN credentials from `.
 docker compose --env-file .env --env-file next.env up -d --no-deps --force-recreate proxy
 ```
 
-A `caddy reload` is not enough for this. The proxy mounts `./Caddyfile` as a single file, and `git` replaces the file when updating: the running container keeps seeing the old one, and a reload loads the old text again. Only the restarted container (`docker compose restart proxy` is enough when only the Caddyfile changed) reads the new one. **v0.6 is such a release:** the Caddyfile hands `Host` on with its port (`{hostport}`, see "Existing Caddy") and compresses responses. Without this step both stay off and arrive unannounced with the container's next restart. **So is v0.7.1:** its Caddyfile and `compose.yaml` hand the API the client address from behind a proxy (see "Client addresses"). With rootless Docker, Docker Desktop, a proxy container in front, or an IPv6 or widened `GELABBER_HTTP_BIND`, read that section before this step: in some of those setups the default lets clients pick the address they are counted under. **So is v0.8:** its Caddyfile hands media the client address as well (see "Media signaling").
+A `caddy reload` is not enough for this. The proxy mounts `./Caddyfile` as a single file, and `git` replaces the file when updating: the running container keeps seeing the old one, and a reload loads the old text again. Only the restarted container (`docker compose restart proxy` is enough when only the Caddyfile changed) reads the new one. **v0.6 is such a release:** the Caddyfile hands `Host` on with its port (`{hostport}`, see "Existing Caddy") and compresses responses. Without this step both stay off and arrive unannounced with the container's next restart. **So is v0.7.1:** its Caddyfile and `compose.yaml` hand the API the client address from behind a proxy (see "Client addresses"). With rootless Docker, Docker Desktop, a proxy container in front, or an IPv6 or widened `GELABBER_HTTP_BIND`, read that section before this step: in some of those setups the default lets clients pick the address they are counted under. **So is v0.8:** its Caddyfile hands media the client address as well (see "Media signaling"). **So is v0.34:** its Caddyfile queues the reads that all clients send after an API restart; without this step they fail as before.
 
-**Do not run this step with the homelab overlay (`compose.homelab.yaml`, your own Caddy in front).** The overlay only puts the bundled `proxy` into the `bundled-caddy` profile; a service named explicitly starts anyway. `up … proxy` would therefore start the bundled Caddy on `${GELABBER_HTTP_BIND:-127.0.0.1}:${GELABBER_HTTP_PORT:-80}`: next to your own Caddy, which usually holds port 80 already (the start fails), or, with a wider `GELABBER_HTTP_BIND`, open on the network without TLS. Homelab operators instead carry the change from `deploy/compose/Caddyfile.homelab` (v0.6: `header_up Host {hostport}`) into their own Caddy's configuration and reload it there (v0.7.1: `header_up X-Forwarded-For {client_ip}` on the API upstreams; v0.8: the same line on the media upstream).
+**Do not run this step with the homelab overlay (`compose.homelab.yaml`, your own Caddy in front).** The overlay only puts the bundled `proxy` into the `bundled-caddy` profile; a service named explicitly starts anyway. `up … proxy` would therefore start the bundled Caddy on `${GELABBER_HTTP_BIND:-127.0.0.1}:${GELABBER_HTTP_PORT:-80}`: next to your own Caddy, which usually holds port 80 already (the start fails), or, with a wider `GELABBER_HTTP_BIND`, open on the network without TLS. Homelab operators instead carry the change from `deploy/compose/Caddyfile.homelab` (v0.6: `header_up Host {hostport}`) into their own Caddy's configuration and reload it there (v0.7.1: `header_up X-Forwarded-For {client_ip}` on the API upstreams; v0.8: the same line on the media upstream; v0.34: the `@reads` block, above `@api`).
 
 **Going back over a migration does not work through an image change:** the
 older API does not start against the newer SQLx migration ledger. Restore

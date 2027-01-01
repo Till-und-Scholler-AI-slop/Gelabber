@@ -3,10 +3,8 @@
 import type { NotifyLevel } from "../messages/notifyLevel.ts";
 import type { UndoRead } from "../messages/readState.ts";
 import {
-  LEVELS,
   MUTES,
-  inheritLabel,
-  levelHint,
+  levelChoices,
   mutedLine,
   type Inherited,
   type MutedAbove,
@@ -14,17 +12,28 @@ import {
 } from "./notificationActions.ts";
 import type { NotificationTarget } from "./notificationTarget.ts";
 import { translate } from "../i18n/catalog.ts";
+import { reports } from "../i18n/catalogs/reports.ts";
+import { servers } from "../i18n/catalogs/servers.ts";
 import { serverSettings } from "../i18n/catalogs/serverSettings.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
-import { can } from "../servers/permissions.ts";
 import { ROLE_COLORS, paletteColor } from "../servers/roles.ts";
-import type { PaletteColor, RoleColor, Server } from "../servers/types.ts";
+import type { PaletteColor, RoleColor } from "../servers/types.ts";
 
 export type MenuIcon =
   | "check-check"
+  | "check"
   | "bell"
   | "bell-off"
+  | "clock"
   | "gear"
+  | "external"
+  | "file"
+  | "flag"
+  | "hash"
+  | "image"
+  | "info"
+  | "keyboard"
+  | "more"
   | "pencil"
   | "copy"
   | "phone"
@@ -33,6 +42,8 @@ export type MenuIcon =
   | "link"
   | "smile"
   | "eye"
+  | "user"
+  | "user-plus"
   | "users"
   | "arrow-right"
   | "arrow-up"
@@ -40,18 +51,27 @@ export type MenuIcon =
   | "pin"
   | "folder"
   | "lock"
+  | "refresh"
   | "tag"
   | "close";
 
+/** What stands before and after an entry's name. */
+type EntryLook = {
+  label: string;
+  icon?: MenuIcon;
+  /** The dot of a presence in the icon's place. */
+  presence?: "o" | "i" | "d" | "v";
+  /** A second line, e.g. how long a mute still holds. */
+  hint?: string;
+  /** Muted, at the end of the line, e.g. the time it stands for. */
+  detail?: string;
+  /** Something new is behind it. */
+  dot?: boolean;
+};
+
 export type LeafEntry =
-  | {
+  | (EntryLook & {
       kind: "item";
-      label: string;
-      icon?: MenuIcon;
-      /** A second line, e.g. how long a mute still holds. */
-      hint?: string;
-      /** Muted, at the end of the line, e.g. the time it stands for. */
-      detail?: string;
       danger?: boolean;
       /** Shown dimmed and does nothing, e.g. marking read with nothing
        * unread. */
@@ -60,28 +80,42 @@ export type LeafEntry =
        * beside a name. */
       action?: string;
       onSelect: () => void;
-    }
-  | {
+    })
+  | (EntryLook & {
       kind: "radio";
-      label: string;
       checked: boolean;
       /** The colour it stands for, as a dot before the label. */
       swatch?: RoleColor;
       onSelect: () => void;
-    }
+    })
+  /** On or off; the menu stays open. */
+  | { kind: "check"; label: string; checked: boolean; onSelect: () => void }
   | { kind: "separator" };
+
+/** Unfolds its entries below itself, e.g. the lengths of a mute. */
+export type FoldEntry = EntryLook & {
+  kind: "fold";
+  /** One of several, like a radio entry; absent where it is none. */
+  checked?: boolean;
+  entries: LeafEntry[];
+};
 
 /** An entry of a menu; a submenu holds entries without submenus. */
 export type MenuEntry =
   | LeafEntry
-  | {
-      kind: "submenu";
-      label: string;
-      icon?: MenuIcon;
-      /** A second line, e.g. the level chosen in it. */
-      hint?: string;
-      entries: LeafEntry[];
-    };
+  | FoldEntry
+  | (EntryLook & { kind: "submenu"; entries: (LeafEntry | FoldEntry)[] });
+
+/** Joins the groups that hold something, with a line between them. */
+export function grouped<T extends MenuEntry>(
+  ...groups: readonly (readonly T[])[]
+): (T | { kind: "separator" })[] {
+  return groups
+    .filter((group) => group.length > 0)
+    .flatMap((group, index) =>
+      index === 0 ? [...group] : [{ kind: "separator" as const }, ...group],
+    );
+}
 
 /** The part of `useNotificationActions` the entries call. */
 export type NotificationMenuActions = {
@@ -90,7 +124,6 @@ export type NotificationMenuActions = {
   unread: boolean;
   own: Snapshot;
   inherited: Inherited;
-  isLevel: (level: NotifyLevel | null) => boolean;
   /** Resolves to its "Rückgängig". */
   markRead: () => Promise<UndoRead>;
   mute: (minutes?: number) => Promise<unknown>;
@@ -108,10 +141,11 @@ export type NotificationMenuActions = {
 
 /**
  * The notification entries of a server, category, channel or conversation:
- * mark it read, mute it (or end the mute, or that of the server or category
- * it is in), its level, and the dialog with all of it. All direct messages together can
- * only be marked read; marking read waits for something unread. `failed`
- * reports a save that did not go through, naming what did not happen.
+ * mark it read, and "Benachrichtigungen" with its level, muting it (or ending
+ * the mute, or that of the server or category it is in) and the dialog with
+ * the rest. All direct messages together can only be marked read; marking read
+ * waits for something unread. `failed` reports a save that did not go through,
+ * naming what did not happen.
  */
 export function notificationEntries(
   target: NotificationTarget,
@@ -120,154 +154,115 @@ export function notificationEntries(
 ): MenuEntry[] {
   const saving = (promise: Promise<unknown>) =>
     void promise.catch(failed(translate(shell, "rowMenu.notSaved")));
-  const entries: MenuEntry[] = [
-    {
-      kind: "item",
-      label: translate(
-        shell,
-        target.allDms ? "rowMenu.markAllDmsRead" : "rowMenu.markRead",
-      ),
-      icon: "check-check",
-      disabled: !actions.unread,
-      onSelect: () =>
-        void actions
-          .markRead()
-          .catch(failed(translate(shell, "rowMenu.notMarkedRead"))),
-    },
-  ];
-  if (target.allDms) return entries;
-  if (target.voiceChat) {
-    entries.push(voiceChatNotifications(target, actions, saving));
-    return entries;
-  }
-  entries.push(
-    actions.muted
-      ? {
-          kind: "item",
-          label: translate(shell, "rowMenu.unmute"),
-          hint: mutedLine(actions.own.muted_until),
-          // Where "Stummschalten" was, with its icon: the levels keep the
-          // bell.
-          icon: "bell-off",
-          onSelect: () => saving(actions.unmute()),
-        }
-      : actions.mutedAbove
-        ? // Muting this too would change nothing you notice.
-          {
-            kind: "item",
-            label: translate(
-              shell,
-              actions.mutedAbove.scope === "server"
-                ? "rowMenu.unmuteServer"
-                : "rowMenu.unmuteCategory",
-            ),
-            hint: translate(shell, "rowMenu.mutedThrough", {
-              name: actions.mutedAbove.name,
-            }),
-            icon: "bell-off",
-            onSelect: () => saving(actions.unmuteAbove()),
-          }
-        : {
-            kind: "submenu",
-            label: translate(shell, "rowMenu.mute"),
-            icon: "bell-off",
-            entries: MUTES.map((mute) => ({
-              kind: "item",
-              label: mute.label,
-              onSelect: () => saving(actions.mute(mute.minutes)),
-            })),
-          },
-  );
-  // A conversation has no level of its own: every message is for you.
-  if (!target.dm)
-    entries.push({
-      kind: "submenu",
-      label: translate(shell, "rowMenu.notifyAbout"),
-      icon: "bell",
-      hint: levelHint(target, actions.own.level, actions.inherited),
-      entries: levelEntries(target, actions, saving),
-    });
-  entries.push({
+  const read: MenuEntry = {
     kind: "item",
-    label: translate(shell, "rowMenu.notificationSettings"),
-    icon: "gear",
-    onSelect: actions.openSettings,
-  });
-  return entries;
+    label: translate(
+      shell,
+      target.allDms ? "rowMenu.markAllDmsRead" : "rowMenu.markRead",
+    ),
+    icon: "check-check",
+    disabled: !actions.unread,
+    onSelect: () =>
+      void actions
+        .markRead()
+        .catch(failed(translate(shell, "rowMenu.notMarkedRead"))),
+  };
+  return target.allDms
+    ? [read]
+    : [read, notificationSubmenu(target, actions, saving)];
 }
 
-/** The level choices: what is inherited ("Wie der Server (…)", a server's
- * default) where there is something, then each level. */
-function levelEntries(
-  target: NotificationTarget,
-  actions: NotificationMenuActions,
-  saving: (promise: Promise<unknown>) => void,
-): LeafEntry[] {
-  const inherit = inheritLabel(target, actions.inherited);
-  return [
-    ...(inherit
-      ? [
-          {
-            kind: "radio" as const,
-            label: inherit,
-            checked: actions.isLevel(null),
-            onSelect: () => saving(actions.setLevel(null)),
-          },
-        ]
-      : []),
-    ...LEVELS.map((row) => ({
-      kind: "radio" as const,
-      label: row.label,
-      checked: actions.isLevel(row.level),
-      onSelect: () => saving(actions.setLevel(row.level)),
-    })),
-  ];
-}
-
-/**
- * A voice channel's chat (GEL-211) in one submenu, "Chat-Benachrichtigungen"
- * (design review F22): its level, its mute and the dialog, so the row's
- * menu keeps "Beitreten" and the channel's own entries in sight. A submenu
- * holds no submenu: "Chat stummschalten" here holds until it is lifted,
- * and the dialog keeps the timed mutes. The entries name the chat: on a
- * voice channel "Stummschalten" would read as the microphone (F6).
- */
-function voiceChatNotifications(
+/** "Benachrichtigungen" in a menu of more. */
+function notificationSubmenu(
   target: NotificationTarget,
   actions: NotificationMenuActions,
   saving: (promise: Promise<unknown>) => void,
 ): MenuEntry {
+  const line = muteLine(actions);
   return {
     kind: "submenu",
-    label: translate(shell, "rowMenu.chatNotifications"),
-    icon: "bell",
-    entries: [
-      ...levelEntries(target, actions, saving),
-      { kind: "separator" },
-      actions.muted
-        ? {
+    label: translate(shell, "rowMenu.notifications"),
+    icon: line ? "bell-off" : "bell",
+    hint: line,
+    entries: notificationChoices(target, actions, saving),
+  };
+}
+
+/** Why it is quiet, if it is. */
+const muteLine = ({ muted, own, mutedAbove }: NotificationMenuActions) =>
+  muted
+    ? mutedLine(own.muted_until)
+    : mutedAbove
+      ? translate(shell, "rowMenu.mutedThrough", { name: mutedAbove.name })
+      : undefined;
+
+/** The levels, muting, and "Mehr", the dialog: the bell's own menu too. */
+export function notificationChoices(
+  target: NotificationTarget,
+  actions: NotificationMenuActions,
+  saving: (promise: Promise<unknown>) => void,
+): (LeafEntry | FoldEntry)[] {
+  const { muted, mutedAbove } = actions;
+  const mute: LeafEntry | FoldEntry = muted
+    ? {
+        kind: "item",
+        label: translate(shell, "rowMenu.unmute"),
+        hint: muteLine(actions),
+        icon: "bell",
+        onSelect: () => saving(actions.unmute()),
+      }
+    : mutedAbove
+      ? // Muting this too would change nothing you notice.
+        {
+          kind: "item",
+          label: translate(
+            shell,
+            mutedAbove.scope === "server"
+              ? "rowMenu.unmuteServer"
+              : "rowMenu.unmuteCategory",
+          ),
+          icon: "bell",
+          onSelect: () => saving(actions.unmuteAbove()),
+        }
+      : {
+          kind: "fold",
+          label: translate(shell, "rowMenu.muteFor"),
+          icon: "bell-off",
+          entries: MUTES.map((length) => ({
             kind: "item",
-            label: translate(shell, "rowMenu.unmuteChat"),
-            hint: mutedLine(actions.own.muted_until),
-            icon: "bell-off",
-            onSelect: () => saving(actions.unmute()),
-          }
-        : {
-            kind: "item",
-            label: translate(shell, "rowMenu.muteChat"),
-            icon: "bell-off",
-            onSelect: () => saving(actions.mute()),
-          },
-      { kind: "separator" },
+            label: length.label,
+            onSelect: () => saving(actions.mute(length.minutes)),
+          })),
+        };
+  return grouped<LeafEntry | FoldEntry>(
+    // A conversation has no level of its own: every message is for you.
+    target.dm ? [] : levelEntries(target, actions, saving),
+    [
+      mute,
       {
         kind: "item",
-        label: translate(shell, "rowMenu.notificationSettings"),
+        label: translate(shell, "rowMenu.more"),
         icon: "gear",
         onSelect: actions.openSettings,
       },
     ],
-  };
+  );
 }
+
+/** The levels, the one it gets without a choice marked so. */
+const levelEntries = (
+  target: NotificationTarget,
+  actions: NotificationMenuActions,
+  saving: (promise: Promise<unknown>) => void,
+): LeafEntry[] =>
+  levelChoices(target, actions.own.level, actions.inherited).map(
+    ({ level, label, checked }) => ({
+      kind: "radio",
+      label,
+      checked,
+      onSelect: () => saving(actions.setLevel(level)),
+    }),
+  );
 
 /** The moves of an entry up and down its list (GEL-189, GEL-174), `null` at
  * that end. */
@@ -292,10 +287,46 @@ export type ServerRailActions = {
   folders: FolderChoices | null;
 };
 
+/** What a server's menu depends on. */
+export type ServerMenuFacts = {
+  owner: boolean;
+  invites: boolean;
+  /** May create channels and categories. */
+  creates: boolean;
+  /** There is a voice channel an event could be in. */
+  events: boolean;
+  settings: boolean;
+  /** A preview of the server as a role (GEL-110): it changes nothing. */
+  preview: boolean;
+  hideMuted: boolean;
+  avatarsOnly: boolean;
+  /** There are roles to choose from (GEL-163). */
+  chooses: boolean;
+  rules: boolean;
+  /** What waits there: requests to join, open flags, a running pause. */
+  requests: number;
+  flags: number;
+  paused: boolean;
+  /** May pause joins (GEL-157). */
+  pauses: boolean;
+};
+
 export type ServerMenuActions = {
   invite: () => void;
+  createChannel: () => void;
+  createCategory: () => void;
+  createEvent: () => void;
+  toggle: (option: "hideMuted" | "avatarsOnly") => void;
+  editProfile: () => void;
+  chooseRoles: () => void;
+  showRules: () => void;
+  openSettings: () => void;
+  openRequests: () => void;
+  openFlags: () => void;
+  pauseJoins: () => void;
+  resumeJoins: () => void;
+  report: () => void;
   leave: () => void;
-  rail: ServerRailActions | null;
 };
 
 export function moveEntries({ up, down }: Moves): LeafEntry[] {
@@ -317,20 +348,20 @@ export function moveEntries({ up, down }: Moves): LeafEntry[] {
   ];
 }
 
-function folderChoices(choices: FolderChoices): MenuEntry[] {
+function folderChoices(choices: FolderChoices): (LeafEntry | FoldEntry)[] {
   const { others, add, create, remove } = choices;
-  const entries: MenuEntry[] = [
+  const entries: (LeafEntry | FoldEntry)[] = [
     {
-      kind: "submenu",
+      kind: "fold",
       label: translate(shell, "railFolder.addTo"),
       icon: "folder",
       entries: [
         ...others.map(({ id, label }) => ({
           kind: "item" as const,
           label,
+          icon: "folder" as const,
           onSelect: () => add(id),
         })),
-        ...(others.length > 0 ? [{ kind: "separator" as const }] : []),
         {
           kind: "item",
           label: translate(shell, "railFolder.new"),
@@ -361,71 +392,213 @@ export type FolderMenuActions = {
 /** The menu of a folder on the rail. */
 export function folderEntries(actions: FolderMenuActions): MenuEntry[] {
   const chosen = paletteColor(actions.color) ?? "none";
-  return [
-    ...moveEntries(actions.moves),
-    { kind: "separator" },
-    {
-      kind: "item",
-      label: translate(shell, "railFolder.rename"),
-      icon: "pencil",
-      onSelect: actions.rename,
-    },
-    {
-      kind: "submenu",
-      label: translate(shell, "railFolder.color"),
-      icon: "folder",
-      entries: ROLE_COLORS.map((color) => ({
-        kind: "radio",
-        label: translate(serverSettings, `roles.colorName.${color}`),
-        swatch: color,
-        checked: color === chosen,
-        onSelect: () => actions.setColor(paletteColor(color)),
-      })),
-    },
-    { kind: "separator" },
-    {
-      kind: "item",
-      label: translate(shell, "railFolder.ungroup"),
-      icon: "close",
-      onSelect: actions.ungroup,
-    },
-  ];
+  return grouped<MenuEntry>(
+    [
+      {
+        kind: "item",
+        label: translate(shell, "railFolder.rename"),
+        icon: "pencil",
+        onSelect: actions.rename,
+      },
+      {
+        kind: "submenu",
+        label: translate(shell, "railFolder.color"),
+        icon: "folder",
+        entries: ROLE_COLORS.map((color) => ({
+          kind: "radio",
+          label: translate(serverSettings, `roles.colorName.${color}`),
+          swatch: color,
+          checked: color === chosen,
+          onSelect: () => actions.setColor(paletteColor(color)),
+        })),
+      },
+    ],
+    moveEntries(actions.moves),
+    [
+      {
+        kind: "item",
+        label: translate(shell, "railFolder.ungroup"),
+        icon: "close",
+        onSelect: actions.ungroup,
+      },
+    ],
+  );
 }
 
 /**
- * A server's own entries, after its notification entries: invite for those
- * who may, up and down the rail and into its folders, and for everyone but
- * the owner, leave, last and red. The owner cannot leave; they delete or hand over the server
+ * A server's menu, the same from its name and from the rail: what waits,
+ * inviting and creating, its `notifications` and how it shows, its settings,
+ * and leaving it. The owner cannot leave; they delete or hand over the server
  * in its settings.
  */
 export function serverEntries(
-  server: Pick<Server, "role" | "permissions">,
+  facts: ServerMenuFacts,
   actions: ServerMenuActions,
+  notifications: MenuEntry[],
+  rail: ServerRailActions | null,
 ): MenuEntry[] {
-  const entries: MenuEntry[] = [];
-  if (can(server, "create_invites"))
-    entries.push({
-      kind: "item",
-      label: translate(shell, "serverMenu.invite"),
-      icon: "link",
-      onSelect: actions.invite,
-    });
-  if (actions.rail) {
-    const { moves, folders } = actions.rail;
-    entries.push(
-      ...moveEntries(moves),
-      ...(folders ? folderChoices(folders) : []),
+  const { preview } = facts;
+  const item = (
+    label: string,
+    icon: MenuIcon,
+    onSelect: () => void,
+  ): LeafEntry => ({ kind: "item", label, icon, onSelect });
+  const waiting: MenuEntry[] = [];
+  if (facts.requests > 0)
+    waiting.push(
+      item(
+        translate(servers, "overview.joinRequestsWaiting", {
+          count: facts.requests,
+        }),
+        "user-plus",
+        actions.openRequests,
+      ),
     );
-  }
-  if (server.role !== "owner") {
-    if (entries.length > 0) entries.push({ kind: "separator" });
-    entries.push({
-      kind: "item",
-      label: translate(shell, "serverMenu.leave"),
-      icon: "arrow-right",
-      danger: true,
-      onSelect: actions.leave,
+  if (facts.flags > 0)
+    waiting.push(
+      item(
+        translate(reports, "flags.count", { count: facts.flags }),
+        "flag",
+        actions.openFlags,
+      ),
+    );
+  if (facts.paused)
+    waiting.push(
+      item(
+        translate(shell, "serverMenu.resumeJoins"),
+        "lock",
+        actions.resumeJoins,
+      ),
+    );
+
+  const start: MenuEntry[] = [];
+  if (facts.invites && !preview)
+    start.push(
+      item(translate(shell, "serverMenu.invite"), "link", actions.invite),
+    );
+  if (facts.creates)
+    start.push({
+      kind: "submenu",
+      label: translate(shell, "serverMenu.new"),
+      icon: "plus",
+      entries: [
+        item(
+          translate(shell, "serverMenu.channel"),
+          "hash",
+          actions.createChannel,
+        ),
+        item(
+          translate(shell, "serverMenu.category"),
+          "folder",
+          actions.createCategory,
+        ),
+        ...(facts.events && !preview
+          ? [
+              item(
+                translate(shell, "serverMenu.event"),
+                "clock",
+                actions.createEvent,
+              ),
+            ]
+          : []),
+      ],
     });
-  }
-  return entries;
+
+  const own: MenuEntry[] = [
+    ...notifications,
+    {
+      kind: "submenu",
+      label: translate(shell, "serverMenu.view"),
+      icon: "eye",
+      entries: [
+        {
+          kind: "check",
+          label: translate(shell, "serverMenu.hideMuted"),
+          checked: facts.hideMuted,
+          onSelect: () => actions.toggle("hideMuted"),
+        },
+        {
+          kind: "check",
+          label: translate(shell, "serverMenu.avatarsOnly"),
+          checked: facts.avatarsOnly,
+          onSelect: () => actions.toggle("avatarsOnly"),
+        },
+      ],
+    },
+  ];
+  if (!preview)
+    own.push(
+      item(
+        translate(shell, "serverMenu.editProfile"),
+        "pencil",
+        actions.editProfile,
+      ),
+    );
+
+  const about: LeafEntry[] = [];
+  if (facts.chooses)
+    about.push(
+      item(
+        translate(shell, "serverMenu.chooseRoles"),
+        "check",
+        actions.chooseRoles,
+      ),
+    );
+  if (facts.rules)
+    about.push(
+      item(translate(shell, "serverMenu.rules"), "file", actions.showRules),
+    );
+  if (facts.pauses && !facts.paused)
+    about.push(
+      item(
+        translate(shell, "serverMenu.pauseJoins"),
+        "lock",
+        actions.pauseJoins,
+      ),
+    );
+  const place =
+    rail && !preview
+      ? [
+          ...moveEntries(rail.moves),
+          ...(rail.folders ? folderChoices(rail.folders) : []),
+        ]
+      : [];
+  const report: LeafEntry[] =
+    facts.owner || preview
+      ? []
+      : [item(translate(shell, "serverMenu.report"), "flag", actions.report)];
+  const more = grouped<LeafEntry | FoldEntry>(about, place, report);
+  const end: MenuEntry[] = [
+    facts.settings
+      ? item(
+          translate(shell, "serverMenu.settings"),
+          "gear",
+          actions.openSettings,
+        )
+      : item(
+          translate(shell, "serverMenu.members"),
+          "users",
+          actions.openSettings,
+        ),
+  ];
+  if (more.length > 0)
+    end.push({
+      kind: "submenu",
+      label: translate(shell, "rowMenu.more"),
+      icon: "more",
+      entries: more,
+    });
+  const leave: MenuEntry[] =
+    facts.owner || preview
+      ? []
+      : [
+          {
+            kind: "item",
+            label: translate(shell, "serverMenu.leave"),
+            icon: "arrow-right",
+            danger: true,
+            onSelect: actions.leave,
+          },
+        ];
+  return grouped<MenuEntry>(waiting, start, own, end, leave);
 }

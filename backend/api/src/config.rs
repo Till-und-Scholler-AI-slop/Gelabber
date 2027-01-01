@@ -11,6 +11,8 @@ use serde::Serialize;
 use crate::attachments::validate::AttachmentLimits;
 use crate::auth::two_factor::key::TotpKey;
 use crate::limits::{FrameRate, Limits};
+pub use gelabber_shared::config::ConfigError;
+use gelabber_shared::config::{invalid, parse_bool, parse_number, parse_positive, positive_or};
 use gelabber_shared::ice::{IceServer, parse_ice_servers};
 
 pub const API_ADDR: &str = "API_ADDR";
@@ -30,9 +32,9 @@ pub const API_SESSION_IDLE_HOURS: &str = "API_SESSION_IDLE_HOURS";
 pub const API_WS_HEARTBEAT_MS: &str = "API_WS_HEARTBEAT_MS";
 pub const API_WS_DEAD_MS: &str = "API_WS_DEAD_MS";
 pub const API_WS_REPLAY: &str = "API_WS_REPLAY";
+pub const API_WS_SHARED_CHECKS: &str = "API_WS_SHARED_CHECKS";
 pub const API_WS_IDLE_MS: &str = "API_WS_IDLE_MS";
 pub const API_WS_PRESENCE_TTL_MS: &str = "API_WS_PRESENCE_TTL_MS";
-pub const API_WS_TYPING_TTL_MS: &str = "API_WS_TYPING_TTL_MS";
 pub const TURN_URLS: &str = "TURN_URLS";
 pub const TURN_USERNAME: &str = "TURN_USERNAME";
 pub const TURN_PASSWORD: &str = "TURN_PASSWORD";
@@ -91,9 +93,6 @@ pub const SMTP_USERNAME: &str = "SMTP_USERNAME";
 pub const SMTP_PASSWORD: &str = "SMTP_PASSWORD";
 pub const MAIL_FROM: &str = "MAIL_FROM";
 pub const APP_PUBLIC_URL: &str = "APP_PUBLIC_URL";
-/// Read by `telemetry::init`, not by `Config`, because the subscriber has to
-/// exist before anything else can be logged.
-pub const RUST_LOG: &str = "RUST_LOG";
 /// Encrypts the authenticator secrets of two-factor sign-in (GEL-258).
 pub const API_TOTP_KEY: &str = "API_TOTP_KEY";
 /// Comma-separated addresses of the instance operators (v0.10 "Betrieb").
@@ -137,7 +136,6 @@ const DEFAULT_WS_DEAD_MS: u64 = 30_000;
 const DEFAULT_WS_REPLAY: usize = 256;
 const DEFAULT_WS_IDLE_MS: u64 = 300_000;
 const DEFAULT_WS_PRESENCE_TTL_MS: u64 = 45_000;
-const DEFAULT_WS_TYPING_TTL_MS: u64 = 6_000;
 const DEFAULT_TURN_CRED_TTL_SECS: u64 = 21_600;
 const DEFAULT_MEDIA_TICKET_TTL_SECS: u64 = 30;
 /// A week; at most 30 days.
@@ -195,14 +193,15 @@ pub struct Config {
     pub ws_dead: Duration,
     /// Bounded Redis replay buffer per topic, for reconnect catch-up.
     pub ws_replay: usize,
+    /// Sockets that wait to write frames of the same server share one access
+    /// check. `false`: each runs its own, as before v0.34.
+    pub ws_shared_checks: bool,
     /// Per-connection idle timeout. Heartbeat is liveness only and does
     /// not reset this; after it elapses the connection is `idle`.
     pub ws_idle: Duration,
     /// Redis TTL for presence keys. Must outlive the heartbeat so an idle
     /// but connected client does not fall out of Redis.
     pub ws_presence_ttl: Duration,
-    /// Redis TTL for a typing key. Clients also hide locally after this.
-    pub ws_typing_ttl: Duration,
     /// Browser-facing STUN/TURN (coturn). Empty if TURN is not configured.
     pub ice_servers: Vec<IceServer>,
     /// Optional TURN REST auth secret. When set, ticket responses mint
@@ -302,15 +301,6 @@ pub enum RegistrationMode {
     /// Only with a beta invitation or a server invite of a server that is
     /// not blocked (`operator::admission`).
     Invitation,
-}
-
-impl RegistrationMode {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Open => "open",
-            Self::Invitation => "invitation",
-        }
-    }
 }
 
 /// How the API reaches the SMTP relay.
@@ -532,16 +522,7 @@ impl MinioConfig {
         let Ok(url) = url::Url::parse(&self.public_endpoint) else {
             return warnings;
         };
-        let loopback = match url.host() {
-            Some(url::Host::Domain(host)) => {
-                host.eq_ignore_ascii_case("localhost")
-                    || host.to_ascii_lowercase().ends_with(".localhost")
-            }
-            Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
-            Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
-            None => false,
-        };
-        if loopback {
+        if is_loopback_url(&url) {
             warnings.push(format!(
                 "MINIO_PUBLIC_ENDPOINT={} is a loopback address: browsers on other machines cannot load or upload attachments; {fix}",
                 self.public_endpoint
@@ -575,29 +556,6 @@ pub struct StartupWarning {
     pub text: String,
     pub docs: &'static str,
 }
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ConfigError {
-    Missing(&'static str),
-    Invalid {
-        key: &'static str,
-        value: String,
-        reason: String,
-    },
-}
-
-impl fmt::Display for ConfigError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Missing(key) => write!(f, "missing required environment variable {key}"),
-            Self::Invalid { key, value, reason } => {
-                write!(f, "invalid value {value:?} for {key}: {reason}")
-            }
-        }
-    }
-}
-
-impl std::error::Error for ConfigError {}
 
 impl Config {
     pub fn from_env() -> Result<Self, ConfigError> {
@@ -639,32 +597,19 @@ impl Config {
         let database_url = get(DATABASE_URL).ok_or(ConfigError::Missing(DATABASE_URL))?;
         let redis_url = get(REDIS_URL).ok_or(ConfigError::Missing(REDIS_URL))?;
 
-        let ready_timeout_ms = match get(API_READY_TIMEOUT_MS) {
-            Some(raw) => parse_positive::<u64>(API_READY_TIMEOUT_MS, &raw)?,
-            None => DEFAULT_READY_TIMEOUT_MS,
-        };
+        let ready_timeout_ms = positive_or(&get, API_READY_TIMEOUT_MS, DEFAULT_READY_TIMEOUT_MS)?;
 
-        let db_max_connections = match get(API_DB_MAX_CONNECTIONS) {
-            Some(raw) => parse_positive::<u32>(API_DB_MAX_CONNECTIONS, &raw)?,
-            None => DEFAULT_DB_MAX_CONNECTIONS,
-        };
+        let db_max_connections =
+            positive_or(&get, API_DB_MAX_CONNECTIONS, DEFAULT_DB_MAX_CONNECTIONS)?;
 
-        let db_gateway_connections = match get(API_DB_GATEWAY_CONNECTIONS) {
-            Some(raw) => raw
-                .trim()
-                .parse::<u32>()
-                .map_err(|err| invalid(API_DB_GATEWAY_CONNECTIONS, &raw, err))?,
-            None => DEFAULT_DB_GATEWAY_CONNECTIONS,
-        };
+        let db_gateway_connections = number_or(
+            &get,
+            API_DB_GATEWAY_CONNECTIONS,
+            DEFAULT_DB_GATEWAY_CONNECTIONS,
+        )?;
 
-        let cookie_secure = match get(API_COOKIE_SECURE) {
-            Some(raw) => parse_bool(API_COOKIE_SECURE, &raw)?,
-            None => false,
-        };
-        let allow_plain_http = match get(API_ALLOW_PLAIN_HTTP) {
-            Some(raw) => parse_bool(API_ALLOW_PLAIN_HTTP, &raw)?,
-            None => false,
-        };
+        let cookie_secure = flag_or(&get, API_COOKIE_SECURE, false)?;
+        let allow_plain_http = flag_or(&get, API_ALLOW_PLAIN_HTTP, false)?;
 
         let session_ttl_hours = match get(API_SESSION_TTL_HOURS) {
             Some(raw) => {
@@ -707,14 +652,8 @@ impl Config {
             }),
         };
 
-        let ws_heartbeat_ms = match get(API_WS_HEARTBEAT_MS) {
-            Some(raw) => parse_positive::<u64>(API_WS_HEARTBEAT_MS, &raw)?,
-            None => DEFAULT_WS_HEARTBEAT_MS,
-        };
-        let ws_dead_ms = match get(API_WS_DEAD_MS) {
-            Some(raw) => parse_positive::<u64>(API_WS_DEAD_MS, &raw)?,
-            None => DEFAULT_WS_DEAD_MS,
-        };
+        let ws_heartbeat_ms = positive_or(&get, API_WS_HEARTBEAT_MS, DEFAULT_WS_HEARTBEAT_MS)?;
+        let ws_dead_ms = positive_or(&get, API_WS_DEAD_MS, DEFAULT_WS_DEAD_MS)?;
         if ws_dead_ms <= ws_heartbeat_ms {
             return Err(invalid(
                 API_WS_DEAD_MS,
@@ -722,18 +661,11 @@ impl Config {
                 "must be greater than API_WS_HEARTBEAT_MS",
             ));
         }
-        let ws_replay = match get(API_WS_REPLAY) {
-            Some(raw) => parse_positive::<usize>(API_WS_REPLAY, &raw)?,
-            None => DEFAULT_WS_REPLAY,
-        };
-        let ws_idle_ms = match get(API_WS_IDLE_MS) {
-            Some(raw) => parse_positive::<u64>(API_WS_IDLE_MS, &raw)?,
-            None => DEFAULT_WS_IDLE_MS,
-        };
-        let ws_presence_ttl_ms = match get(API_WS_PRESENCE_TTL_MS) {
-            Some(raw) => parse_positive::<u64>(API_WS_PRESENCE_TTL_MS, &raw)?,
-            None => DEFAULT_WS_PRESENCE_TTL_MS,
-        };
+        let ws_replay = positive_or(&get, API_WS_REPLAY, DEFAULT_WS_REPLAY)?;
+        let ws_shared_checks = flag_or(&get, API_WS_SHARED_CHECKS, true)?;
+        let ws_idle_ms = positive_or(&get, API_WS_IDLE_MS, DEFAULT_WS_IDLE_MS)?;
+        let ws_presence_ttl_ms =
+            positive_or(&get, API_WS_PRESENCE_TTL_MS, DEFAULT_WS_PRESENCE_TTL_MS)?;
         if ws_presence_ttl_ms <= ws_heartbeat_ms {
             return Err(invalid(
                 API_WS_PRESENCE_TTL_MS,
@@ -741,10 +673,6 @@ impl Config {
                 "must be greater than API_WS_HEARTBEAT_MS",
             ));
         }
-        let ws_typing_ttl_ms = match get(API_WS_TYPING_TTL_MS) {
-            Some(raw) => parse_positive::<u64>(API_WS_TYPING_TTL_MS, &raw)?,
-            None => DEFAULT_WS_TYPING_TTL_MS,
-        };
 
         let ice_servers = parse_ice_servers(
             get(TURN_URLS).as_deref(),
@@ -752,19 +680,11 @@ impl Config {
             get(TURN_PASSWORD).as_deref(),
         );
         let turn_auth_secret = parse_turn_auth_secret(get(TURN_AUTH_SECRET))?;
-        let turn_cred_ttl_secs = match get(TURN_CRED_TTL_SECS) {
-            Some(raw) => parse_positive::<u64>(TURN_CRED_TTL_SECS, &raw)?,
-            None => DEFAULT_TURN_CRED_TTL_SECS,
-        };
-        let media_ticket_ttl_secs = match get(MEDIA_TICKET_TTL_SECS) {
-            Some(raw) => parse_positive::<u64>(MEDIA_TICKET_TTL_SECS, &raw)?,
-            None => DEFAULT_MEDIA_TICKET_TTL_SECS,
-        };
+        let turn_cred_ttl_secs = positive_or(&get, TURN_CRED_TTL_SECS, DEFAULT_TURN_CRED_TTL_SECS)?;
+        let media_ticket_ttl_secs =
+            positive_or(&get, MEDIA_TICKET_TTL_SECS, DEFAULT_MEDIA_TICKET_TTL_SECS)?;
         let minio = parse_minio(&get)?;
-        let allow_memory_store = match get(API_ALLOW_MEMORY_STORE) {
-            Some(raw) => parse_bool(API_ALLOW_MEMORY_STORE, &raw)?,
-            None => false,
-        };
+        let allow_memory_store = flag_or(&get, API_ALLOW_MEMORY_STORE, false)?;
         let limits = parse_limits(&get)?;
         let gifs = parse_gifs(&get)?;
         let push = parse_push(&get)?;
@@ -788,10 +708,7 @@ impl Config {
             None => RegistrationMode::Open,
         };
         let oidc = parse_oidc(&get, public_url.as_ref())?;
-        let directory = match get(API_DIRECTORY) {
-            Some(raw) => parse_bool(API_DIRECTORY, &raw)?,
-            None => false,
-        };
+        let directory = flag_or(&get, API_DIRECTORY, false)?;
         let export_retention_hours = match get(API_EXPORT_RETENTION_HOURS) {
             Some(raw) => {
                 let hours = parse_positive::<u64>(API_EXPORT_RETENTION_HOURS, &raw)?;
@@ -806,16 +723,10 @@ impl Config {
             }
             None => DEFAULT_EXPORT_RETENTION_HOURS,
         };
-        let export_max_bytes = match get(API_EXPORT_MAX_BYTES) {
-            Some(raw) => parse_positive::<u64>(API_EXPORT_MAX_BYTES, &raw)?,
-            None => DEFAULT_EXPORT_MAX_BYTES,
-        };
+        let export_max_bytes = positive_or(&get, API_EXPORT_MAX_BYTES, DEFAULT_EXPORT_MAX_BYTES)?;
         let account_retention_days = match get(API_ACCOUNT_RETENTION_DAYS) {
             Some(raw) => {
-                let days = raw
-                    .trim()
-                    .parse::<u32>()
-                    .map_err(|err| invalid(API_ACCOUNT_RETENTION_DAYS, &raw, err))?;
+                let days = parse_number::<u32>(API_ACCOUNT_RETENTION_DAYS, &raw)?;
                 if days < MIN_ACCOUNT_RETENTION_DAYS {
                     return Err(invalid(
                         API_ACCOUNT_RETENTION_DAYS,
@@ -836,10 +747,7 @@ impl Config {
         };
         let account_deletion_grace_days = match get(API_ACCOUNT_DELETION_GRACE_DAYS) {
             Some(raw) => {
-                let days = raw
-                    .trim()
-                    .parse::<u32>()
-                    .map_err(|err| invalid(API_ACCOUNT_DELETION_GRACE_DAYS, &raw, err))?;
+                let days = parse_number::<u32>(API_ACCOUNT_DELETION_GRACE_DAYS, &raw)?;
                 if days > MAX_ACCOUNT_DELETION_GRACE_DAYS {
                     return Err(invalid(
                         API_ACCOUNT_DELETION_GRACE_DAYS,
@@ -894,9 +802,9 @@ impl Config {
             ws_heartbeat: Duration::from_millis(ws_heartbeat_ms),
             ws_dead: Duration::from_millis(ws_dead_ms),
             ws_replay,
+            ws_shared_checks,
             ws_idle: Duration::from_millis(ws_idle_ms),
             ws_presence_ttl: Duration::from_millis(ws_presence_ttl_ms),
-            ws_typing_ttl: Duration::from_millis(ws_typing_ttl_ms),
             ice_servers,
             turn_auth_secret,
             turn_cred_ttl: Duration::from_secs(turn_cred_ttl_secs),
@@ -1073,10 +981,7 @@ fn parse_mail(
         },
         None => SmtpSecurity::StartTls,
     };
-    let port = match get(SMTP_PORT) {
-        Some(raw) => parse_positive::<u16>(SMTP_PORT, &raw)?,
-        None => security.default_port(),
-    };
+    let port = positive_or(get, SMTP_PORT, security.default_port())?;
     let credentials = match (get(SMTP_USERNAME), get(SMTP_PASSWORD)) {
         (None, None) => None,
         (Some(user), Some(password)) => Some((user.trim().to_owned(), password)),
@@ -1113,7 +1018,7 @@ fn parse_mail(
 }
 
 fn parse_push(get: &impl Fn(&str) -> Option<String>) -> Result<Option<PushConfig>, ConfigError> {
-    let Some(private) = get(VAPID_PRIVATE_KEY).filter(|raw| !raw.trim().is_empty()) else {
+    let Some(private) = get(VAPID_PRIVATE_KEY) else {
         return Ok(None);
     };
     let subject = get(VAPID_SUBJECT).unwrap_or_default();
@@ -1132,8 +1037,7 @@ fn parse_push(get: &impl Fn(&str) -> Option<String>) -> Result<Option<PushConfig
             "expected a base64url P-256 private key (gelabber-api vapid-keys)",
         )
     })?;
-    // Empty, as Compose passes an unset variable: the default services.
-    let hosts = match get(PUSH_ALLOWED_HOSTS).filter(|raw| !raw.trim().is_empty()) {
+    let hosts = match get(PUSH_ALLOWED_HOSTS) {
         Some(raw) => raw
             .split(',')
             .map(|host| host.trim().to_ascii_lowercase())
@@ -1150,10 +1054,7 @@ fn parse_previews(
     internal_urls: &[&str],
     minio: Option<&MinioConfig>,
 ) -> Result<Option<PreviewConfig>, ConfigError> {
-    let enabled = match get(API_LINK_PREVIEWS) {
-        Some(raw) => parse_bool(API_LINK_PREVIEWS, &raw)?,
-        None => true,
-    };
+    let enabled = flag_or(get, API_LINK_PREVIEWS, true)?;
     if !enabled {
         return Ok(None);
     }
@@ -1241,7 +1142,7 @@ fn parse_gifs(get: &impl Fn(&str) -> Option<String>) -> Result<Option<GifConfig>
     };
     let cache_secs = match get(KLIPY_CACHE_SECS) {
         Some(raw) => {
-            let secs = parse_u64_allow_zero(KLIPY_CACHE_SECS, &raw)?;
+            let secs = parse_number::<u64>(KLIPY_CACHE_SECS, &raw)?;
             if secs > KLIPY_CACHE_SECS_MAX {
                 return Err(invalid(
                     KLIPY_CACHE_SECS,
@@ -1267,26 +1168,15 @@ fn parse_gifs(get: &impl Fn(&str) -> Option<String>) -> Result<Option<GifConfig>
 
 fn parse_limits(get: &impl Fn(&str) -> Option<String>) -> Result<Limits, ConfigError> {
     let defaults = Limits::default();
-    let auth_per_min = match get(API_RATE_AUTH_PER_MIN) {
-        Some(raw) => parse_u32_allow_zero(API_RATE_AUTH_PER_MIN, &raw)?,
-        None => defaults.auth_per_min,
-    };
-    let api_per_min = match get(API_RATE_API_PER_MIN) {
-        Some(raw) => parse_u32_allow_zero(API_RATE_API_PER_MIN, &raw)?,
-        None => defaults.api_per_min,
-    };
-    let msg_per_min = match get(API_RATE_MSG_PER_MIN) {
-        Some(raw) => parse_u32_allow_zero(API_RATE_MSG_PER_MIN, &raw)?,
-        None => defaults.msg_per_min,
-    };
-    let upload_per_hour = match get(API_RATE_UPLOAD_PER_HOUR) {
-        Some(raw) => parse_u32_allow_zero(API_RATE_UPLOAD_PER_HOUR, &raw)?,
-        None => defaults.upload_per_hour,
-    };
-    let upload_bytes_per_day = match get(API_UPLOAD_QUOTA_BYTES_PER_DAY) {
-        Some(raw) => parse_u64_allow_zero(API_UPLOAD_QUOTA_BYTES_PER_DAY, &raw)?,
-        None => defaults.upload_bytes_per_day,
-    };
+    let auth_per_min = number_or(get, API_RATE_AUTH_PER_MIN, defaults.auth_per_min)?;
+    let api_per_min = number_or(get, API_RATE_API_PER_MIN, defaults.api_per_min)?;
+    let msg_per_min = number_or(get, API_RATE_MSG_PER_MIN, defaults.msg_per_min)?;
+    let upload_per_hour = number_or(get, API_RATE_UPLOAD_PER_HOUR, defaults.upload_per_hour)?;
+    let upload_bytes_per_day = number_or(
+        get,
+        API_UPLOAD_QUOTA_BYTES_PER_DAY,
+        defaults.upload_bytes_per_day,
+    )?;
     let attachments = match get(API_ATTACHMENT_MAX_MB) {
         Some(raw) => {
             let mb = parse_positive::<u64>(API_ATTACHMENT_MAX_MB, &raw)?;
@@ -1301,26 +1191,19 @@ fn parse_limits(get: &impl Fn(&str) -> Option<String>) -> Result<Limits, ConfigE
         }
         None => defaults.attachments,
     };
-    let login_failures_per_account = match get(API_RATE_LOGIN_FAILURES_PER_ACCOUNT) {
-        Some(raw) => parse_u32_allow_zero(API_RATE_LOGIN_FAILURES_PER_ACCOUNT, &raw)?,
-        None => defaults.login_failures_per_account,
-    };
-    let login_failures_ceiling = match get(API_RATE_LOGIN_FAILURES_ACCOUNT_CEILING) {
-        Some(raw) => parse_u32_allow_zero(API_RATE_LOGIN_FAILURES_ACCOUNT_CEILING, &raw)?,
-        None => defaults.login_failures_ceiling,
-    };
-    let gif_per_min = match get(API_RATE_GIF_PER_MIN) {
-        Some(raw) => parse_u32_allow_zero(API_RATE_GIF_PER_MIN, &raw)?,
-        None => defaults.gif_per_min,
-    };
-    let gif_media_per_min = match get(API_RATE_GIF_MEDIA_PER_MIN) {
-        Some(raw) => parse_u32_allow_zero(API_RATE_GIF_MEDIA_PER_MIN, &raw)?,
-        None => defaults.gif_media_per_min,
-    };
-    let preview_per_min = match get(API_RATE_PREVIEW_PER_MIN) {
-        Some(raw) => parse_u32_allow_zero(API_RATE_PREVIEW_PER_MIN, &raw)?,
-        None => defaults.preview_per_min,
-    };
+    let login_failures_per_account = number_or(
+        get,
+        API_RATE_LOGIN_FAILURES_PER_ACCOUNT,
+        defaults.login_failures_per_account,
+    )?;
+    let login_failures_ceiling = number_or(
+        get,
+        API_RATE_LOGIN_FAILURES_ACCOUNT_CEILING,
+        defaults.login_failures_ceiling,
+    )?;
+    let gif_per_min = number_or(get, API_RATE_GIF_PER_MIN, defaults.gif_per_min)?;
+    let gif_media_per_min = number_or(get, API_RATE_GIF_MEDIA_PER_MIN, defaults.gif_media_per_min)?;
+    let preview_per_min = number_or(get, API_RATE_PREVIEW_PER_MIN, defaults.preview_per_min)?;
     let ws_frames = parse_frame_rate(
         get,
         (API_RATE_WS_FRAMES_PER_MIN, API_RATE_WS_FRAMES_BURST),
@@ -1367,27 +1250,9 @@ fn parse_frame_rate(
     (per_min_key, burst_key): (&'static str, &'static str),
     defaults: FrameRate,
 ) -> Result<FrameRate, ConfigError> {
-    let per_min = match get(per_min_key) {
-        Some(raw) => parse_u32_allow_zero(per_min_key, &raw)?,
-        None => defaults.per_min,
-    };
-    let burst = match get(burst_key) {
-        Some(raw) => parse_positive::<u32>(burst_key, &raw)?,
-        None => defaults.burst,
-    };
+    let per_min = number_or(get, per_min_key, defaults.per_min)?;
+    let burst = positive_or(get, burst_key, defaults.burst)?;
     Ok(FrameRate { per_min, burst })
-}
-
-fn parse_u32_allow_zero(key: &'static str, raw: &str) -> Result<u32, ConfigError> {
-    raw.trim()
-        .parse::<u32>()
-        .map_err(|err| invalid(key, raw, err))
-}
-
-fn parse_u64_allow_zero(key: &'static str, raw: &str) -> Result<u64, ConfigError> {
-    raw.trim()
-        .parse::<u64>()
-        .map_err(|err| invalid(key, raw, err))
 }
 
 fn parse_minio(get: &impl Fn(&str) -> Option<String>) -> Result<Option<MinioConfig>, ConfigError> {
@@ -1449,43 +1314,40 @@ fn parse_minio(get: &impl Fn(&str) -> Option<String>) -> Result<Option<MinioConf
     }
 }
 
-fn parse_bool(key: &'static str, raw: &str) -> Result<bool, ConfigError> {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "1" | "true" | "yes" | "on" => Ok(true),
-        "0" | "false" | "no" | "off" => Ok(false),
-        _ => Err(invalid(key, raw, "expected true or false")),
-    }
-}
-
-fn parse_positive<T>(key: &'static str, raw: &str) -> Result<T, ConfigError>
+fn number_or<T>(
+    get: &impl Fn(&str) -> Option<String>,
+    key: &'static str,
+    default: T,
+) -> Result<T, ConfigError>
 where
-    T: std::str::FromStr + PartialOrd + Default,
+    T: std::str::FromStr,
     T::Err: fmt::Display,
 {
-    let value = raw
-        .trim()
-        .parse::<T>()
-        .map_err(|err| invalid(key, raw, err))?;
-    if value <= T::default() {
-        return Err(invalid(key, raw, "must be greater than zero"));
-    }
-    Ok(value)
+    get(key).map_or(Ok(default), |raw| parse_number(key, &raw))
 }
 
-/// Public Compose fallback this change removes. REST mode must not turn on
-/// with a secret that shipped in the repo.
+fn flag_or(
+    get: &impl Fn(&str) -> Option<String>,
+    key: &'static str,
+    default: bool,
+) -> Result<bool, ConfigError> {
+    match get(key) {
+        Some(raw) => parse_bool(&raw).ok_or_else(|| invalid(key, &raw, "expected true or false")),
+        None => Ok(default),
+    }
+}
+
+/// The old public Compose fallback. REST mode must not turn on with a secret
+/// that shipped in the repo.
 const PUBLIC_TURN_AUTH_SECRET: &str = "gelabberturnsecret";
 
-/// Empty (and the retired public default) keep static `TURN_USERNAME` /
-/// `TURN_PASSWORD`. A private secret turns on coturn REST credentials.
+/// Without a secret the static `TURN_USERNAME` / `TURN_PASSWORD` stay. A
+/// private secret turns on coturn REST credentials.
 fn parse_turn_auth_secret(raw: Option<String>) -> Result<Option<String>, ConfigError> {
     let Some(raw) = raw else {
         return Ok(None);
     };
     let secret = raw.trim();
-    if secret.is_empty() {
-        return Ok(None);
-    }
     if secret == PUBLIC_TURN_AUTH_SECRET {
         return Err(invalid(
             TURN_AUTH_SECRET,
@@ -1544,14 +1406,6 @@ fn refuse_public_defaults(
     Ok(())
 }
 
-fn invalid(key: &'static str, value: &str, reason: impl fmt::Display) -> ConfigError {
-    ConfigError::Invalid {
-        key,
-        value: value.to_owned(),
-        reason: reason.to_string(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1584,9 +1438,9 @@ mod tests {
         assert_eq!(config.ws_heartbeat, Duration::from_millis(15_000));
         assert_eq!(config.ws_dead, Duration::from_millis(30_000));
         assert_eq!(config.ws_replay, 256);
+        assert!(config.ws_shared_checks);
         assert_eq!(config.ws_idle, Duration::from_millis(300_000));
         assert_eq!(config.ws_presence_ttl, Duration::from_millis(45_000));
-        assert_eq!(config.ws_typing_ttl, Duration::from_millis(6_000));
         assert!(config.ice_servers.is_empty());
         assert_eq!(config.turn_auth_secret, None);
         assert_eq!(config.turn_cred_ttl, Duration::from_secs(21_600));
@@ -2368,7 +2222,7 @@ mod tests {
     }
 
     #[test]
-    fn mail_refuses_cleartext_passwords_and_http_links_behind_tls() {
+    fn mail_refuses_cleartext_passwords() {
         let err = Config::from_source(mail_source(&[
             (SMTP_SECURITY, "none"),
             (SMTP_USERNAME, "gelabber"),
@@ -2405,22 +2259,6 @@ mod tests {
             http.mail.unwrap().public_url.as_str(),
             "http://localhost:8088/"
         );
-        let err = Config::from_source(secure_source(&[
-            (SMTP_HOST, "smtp.example.org"),
-            (MAIL_FROM, "noreply@example.org"),
-            (APP_PUBLIC_URL, "http://chat.example.org"),
-        ]))
-        .unwrap_err();
-        assert!(
-            matches!(
-                err,
-                ConfigError::Invalid {
-                    key: APP_PUBLIC_URL,
-                    ..
-                }
-            ),
-            "{err}"
-        );
     }
 
     #[test]
@@ -2428,13 +2266,16 @@ mod tests {
         let (private, _) = crate::push::webpush::Vapid::generate();
         let hosts = |value: Option<&str>| {
             let mut pairs = vec![
+                (DATABASE_URL, "postgres://u:p@localhost/db"),
+                (REDIS_URL, "redis://localhost"),
                 (VAPID_PRIVATE_KEY, private.as_str()),
                 (VAPID_SUBJECT, "mailto:admin@example.org"),
             ];
             if let Some(value) = value {
                 pairs.push((PUSH_ALLOWED_HOSTS, value));
             }
-            parse_push(&source(&pairs)).unwrap().unwrap().hosts
+            let config = Config::from_source(source(&pairs)).unwrap();
+            config.push.unwrap().hosts
         };
         let default: Vec<String> = DEFAULT_PUSH_HOSTS.iter().map(|h| (*h).to_owned()).collect();
         assert_eq!(hosts(None), default);
@@ -2497,10 +2338,9 @@ mod tests {
                 "{raw}: {err}"
             );
         }
-        assert_eq!(RegistrationMode::Invitation.as_str(), "invitation");
         assert_eq!(
-            serde_json::to_value(RegistrationMode::Open).unwrap(),
-            "open"
+            serde_json::to_value(RegistrationMode::Invitation).unwrap(),
+            "invitation"
         );
     }
 

@@ -5,6 +5,8 @@
 
 import { create } from "zustand";
 
+import { readStored, writeStored } from "../lib/storage.ts";
+
 /** Below this the channel list is a drawer (NAVIGATION_DRAWER_MAX_WIDTH). */
 export const NAVIGATION_BREAKPOINT = 800;
 /** Below this the member list is a drawer (MemberPanel's breakpoint). */
@@ -45,37 +47,16 @@ export function clampWidth(width: number): number {
 }
 
 function loadWidth(key: string): number | null {
-  try {
-    const value = localStorage.getItem(key);
-    if (value === null) return null;
-    const width = Number(value);
-    return Number.isFinite(width) ? clampWidth(width) : null;
-  } catch {
-    return null;
-  }
-}
-
-function loadFlag(key: string): boolean {
-  try {
-    return localStorage.getItem(key) === "1";
-  } catch {
-    return false;
-  }
-}
-
-function store(key: string, value: string | null): void {
-  try {
-    if (value === null) localStorage.removeItem(key);
-    else localStorage.setItem(key, value);
-  } catch {
-    /* Storage can be blocked; the layout still changes for this tab. */
-  }
+  const value = readStored(key);
+  if (value === null) return null;
+  const width = Number(value);
+  return Number.isFinite(width) ? clampWidth(width) : null;
 }
 
 const useLayout = create<LayoutState>(() => ({
   sidebar: loadWidth(SIDEBAR_KEY),
   members: loadWidth(MEMBERS_KEY),
-  collapsed: loadFlag(COLLAPSED_KEY),
+  collapsed: readStored(COLLAPSED_KEY) === "1",
   membersShown: 0,
 }));
 
@@ -93,18 +74,18 @@ export function setSidebarWidth(side: SidebarSide, width: number | null) {
   if (side === "channels") {
     if (useLayout.getState().sidebar === value) return;
     useLayout.setState({ sidebar: value });
-    store(SIDEBAR_KEY, value === null ? null : String(value));
+    writeStored(SIDEBAR_KEY, value === null ? null : String(value));
   } else {
     if (useLayout.getState().members === value) return;
     useLayout.setState({ members: value });
-    store(MEMBERS_KEY, value === null ? null : String(value));
+    writeStored(MEMBERS_KEY, value === null ? null : String(value));
   }
 }
 
 export function setChannelListCollapsed(collapsed: boolean): void {
   if (useLayout.getState().collapsed === collapsed) return;
   useLayout.setState({ collapsed });
-  store(COLLAPSED_KEY, collapsed ? "1" : null);
+  writeStored(COLLAPSED_KEY, collapsed ? "1" : null);
 }
 
 /** A member list beside the page says it is there; the returned function

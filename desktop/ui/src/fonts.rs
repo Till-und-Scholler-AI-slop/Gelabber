@@ -4,10 +4,13 @@
 //! `font-optical-sizing: auto`. Emoji and other scripts come from the
 //! system fonts, like in the browser.
 //!
-//! Two faces come from the system as the browser resolves them: the
-//! monospace font of terminal themes (`--lr-font: ui-monospace, …,
-//! monospace` in theme/model.ts) and `system-ui` of the desktop setup page.
-//! Those files have no weight axis, so bold is its own file and family.
+//! Code is in JetBrains Mono on every system, so it looks the same on Windows
+//! and Linux and its width is known before the system's fonts are read.
+//!
+//! The monospace font of terminal themes (`--lr-font: ui-monospace, …,
+//! monospace` in theme/model.ts) comes from the system as the browser
+//! resolves it. Its files have no weight axis, so bold is its own file and
+//! family.
 
 use std::cell::Cell;
 use std::sync::{Arc, OnceLock};
@@ -16,9 +19,9 @@ use egui::{FontData, FontDefinitions, FontFamily};
 
 pub const INTER: &str = "Inter";
 pub const INTER_ITALIC: &str = "Inter Italic"; // i18n-ok
+/// Code, keys and tokens: JetBrains Mono 2.304, with its weight axis.
+pub const MONO: &str = "JetBrains Mono"; // i18n-ok
 const BOLD: &str = "Gelabber Bold"; // i18n-ok
-const SYSTEM_UI: &str = "System UI"; // i18n-ok
-const SYSTEM_UI_BOLD: &str = "System UI Bold"; // i18n-ok
 
 /// Inter's vertical metrics (unitsPerEm 2048: ascender 1984, descender 494).
 pub const INTER_METRICS: Metrics = Metrics {
@@ -63,13 +66,6 @@ pub fn ui_metrics() -> Metrics {
     }
 }
 
-/// Metrics of `system-ui` (Inter until the system faces are loaded).
-pub fn system_ui_metrics() -> Metrics {
-    system()
-        .and_then(|s| s.sans.as_ref())
-        .map_or(INTER_METRICS, |f| f.metrics)
-}
-
 /// The italic face as its own family: egui has no italic switch that picks
 /// another file.
 pub fn italic_family() -> FontFamily {
@@ -82,12 +78,7 @@ pub fn bold_family() -> FontFamily {
     FontFamily::Name(BOLD.into())
 }
 
-/// `system-ui` as Chromium resolves it, regular or bold.
-pub fn system_ui_family(bold: bool) -> FontFamily {
-    FontFamily::Name(if bold { SYSTEM_UI_BOLD } else { SYSTEM_UI }.into())
-}
-
-/// `ui-monospace` in the browser: the system's monospace font.
+/// The face of code.
 pub fn mono_family() -> FontFamily {
     FontFamily::Monospace
 }
@@ -99,10 +90,8 @@ struct Face {
 }
 
 /// The system faces, looked up once per process (enumerating the system
-/// fonts takes a moment, so only when a terminal theme or the setup needs it).
+/// fonts takes a moment, so only when a terminal theme needs it).
 struct SystemFaces {
-    sans: Option<Face>,
-    sans_bold: Option<Face>,
     mono: Option<Face>,
     mono_bold: Option<Face>,
     mono_italic: Option<Face>,
@@ -151,10 +140,6 @@ fn load_system() -> &'static Option<SystemFaces> {
         let mut find = |generic, weight| find_styled(generic, weight, FontStyle::Normal);
         let faces = SystemFaces {
             mono_italic,
-            sans: find(GenericFamily::SystemUi, FontWeight::NORMAL)
-                .or_else(|| find(GenericFamily::SansSerif, FontWeight::NORMAL)),
-            sans_bold: find(GenericFamily::SystemUi, FontWeight::BOLD)
-                .or_else(|| find(GenericFamily::SansSerif, FontWeight::BOLD)),
             mono: find(GenericFamily::Monospace, FontWeight::NORMAL),
             mono_bold: find(GenericFamily::Monospace, FontWeight::BOLD),
         };
@@ -225,16 +210,6 @@ pub fn set_family(ctx: &egui::Context, family: Family) {
     }
 }
 
-/// Loads `system-ui` for the setup screen.
-pub fn use_system_ui(ctx: &egui::Context) {
-    let (built, system) = ctx
-        .data(|d| d.get_temp::<(Family, bool)>(built_id()))
-        .unwrap_or((Family::Inter, false));
-    if !system {
-        build(ctx, built, true);
-    }
-}
-
 fn build(ctx: &egui::Context, family: Family, with_system: bool) {
     let faces = if with_system {
         load_system().as_ref()
@@ -254,13 +229,17 @@ fn build(ctx: &egui::Context, family: Family, with_system: bool) {
             "../assets/fonts/InterVariable-Italic.ttf"
         ))),
     );
+    fonts.font_data.insert(
+        MONO.into(),
+        Arc::new(FontData::from_static(include_bytes!(
+            "../assets/fonts/JetBrainsMono.ttf"
+        ))),
+    );
     let mut add = |name: &str, face: Option<&Face>| -> Option<String> {
         let face = face?;
         fonts.font_data.insert(name.into(), face.data.clone());
         Some(name.to_owned())
     };
-    let sans = add("system-sans", faces.and_then(|f| f.sans.as_ref()));
-    let sans_bold = add("system-sans-bold", faces.and_then(|f| f.sans_bold.as_ref()));
     let mono = add("system-mono", faces.and_then(|f| f.mono.as_ref()));
     let mono_bold = add("system-mono-bold", faces.and_then(|f| f.mono_bold.as_ref()));
     let mono_italic = add(
@@ -291,16 +270,14 @@ fn build(ctx: &egui::Context, family: Family, with_system: bool) {
     fonts.families.insert(FontFamily::Proportional, regular);
     fonts.families.insert(bold_family(), bold);
     fonts.families.insert(italic_family(), italic);
-    fonts
-        .families
-        .insert(system_ui_family(false), chain(&[&sans], &[INTER]));
-    fonts.families.insert(
-        system_ui_family(true),
-        chain(&[&sans_bold, &sans], &[INTER]),
-    );
-    // Monospace and everything Inter lacks (emoji, CJK, …) come from the
-    // system, as the browser's `ui-monospace` and fallback chain do.
-    fonts.families.insert(FontFamily::Monospace, Vec::new());
+    // Everything these lack (emoji, CJK, …) comes from the system. A terminal
+    // theme's text and its code share one face.
+    let code = if terminal {
+        chain(&[&mono], &[MONO])
+    } else {
+        vec![MONO.into()]
+    };
+    fonts.families.insert(FontFamily::Monospace, code);
     ctx.set_fonts(fonts);
     ctx.data_mut(|d| d.insert_temp(built_id(), (family, with_system)));
 }

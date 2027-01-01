@@ -7,15 +7,14 @@ import { Avatar } from "../../components/Avatar.tsx";
 import { LoadError } from "../../components/LoadError.tsx";
 import { useDebouncedValue } from "../../components/useDebouncedValue.ts";
 import { Badge } from "../../components/ui/Badge.tsx";
-import { ChipGroup } from "../../components/ui/ChipGroup.tsx";
+import { Strip } from "../../components/ui/Strip.tsx";
 import { SkeletonRows } from "../../components/ui/Skeleton.tsx";
 import { useT } from "../../i18n/catalog.ts";
 import { operator } from "../../i18n/catalogs/operator.ts";
-import { formatDate } from "../../i18n/format.ts";
+import { formatDate, formatNumber } from "../../i18n/format.ts";
 import { OperatorPageFrame } from "../OperatorPageFrame.tsx";
 import { PreferenceSwitch } from "../PreferenceSwitch.tsx";
 import { accountMenuEntries, useAccountActions } from "../accountActions.tsx";
-import { formatCount } from "../format.ts";
 import {
   Pager,
   RowMenuButton,
@@ -83,7 +82,7 @@ export function AccountsPage({ q }: { q?: string }) {
           value={input}
           onChange={setInput}
         />
-        <ChipGroup
+        <Strip
           label={t("accounts.filterLabel")}
           options={ACCOUNT_FILTERS.map((value) => ({
             value,
@@ -187,14 +186,14 @@ export function AccountTable({
               <td data-label={column.servers} className="is-number">
                 <span aria-hidden="true">
                   {t("accounts.servers", {
-                    owned: formatCount(account.owned_servers),
-                    member: formatCount(account.member_servers),
+                    owned: formatNumber(account.owned_servers),
+                    member: formatNumber(account.member_servers),
                   })}
                 </span>
                 <span className="sr-only">
                   {t("accounts.serversLabel", {
-                    owned: formatCount(account.owned_servers),
-                    member: formatCount(account.member_servers),
+                    owned: formatNumber(account.owned_servers),
+                    member: formatNumber(account.member_servers),
                   })}
                 </span>
               </td>

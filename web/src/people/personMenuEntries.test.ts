@@ -24,6 +24,8 @@ const actions = (): PersonMenuActions => ({
   unblock: vi.fn(),
   report: vi.fn(),
   liftTimeout: vi.fn(),
+  resetNickname: vi.fn(),
+  transfer: vi.fn(),
   timeout: vi.fn(),
   kick: vi.fn(),
   ban: vi.fn(),

@@ -2,7 +2,8 @@
 //! `/api/operator/feedback`, their audit rows, and the open count of the
 //! area bootstrap.
 
-use crate::common;
+use crate::common::{self, create_server, mails, moved, registered};
+use crate::feedback::context;
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -13,14 +14,13 @@ use axum::http::{Method, StatusCode};
 use chrono::{DateTime, Utc};
 use gelabber_api::AppState;
 use gelabber_api::image_size::fixtures;
-use gelabber_api::mail::{Mailer, Sent};
+use gelabber_api::mail::Mailer;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
 use common::Client;
 
-const PASSWORD: &str = "correct horse";
 const LENA: &str = "lena@example.test";
 
 fn state_with(pool: PgPool, operators: bool) -> AppState {
@@ -31,26 +31,8 @@ fn state_with(pool: PgPool, operators: bool) -> AppState {
     state
 }
 
-async fn registered(state: &AppState, email: &str, name: &str) -> Client {
-    let mut client = Client::from_state(state.clone());
-    client.bootstrap().await;
-    let res = client.register(email, PASSWORD, name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
-
 fn uid(client: &Client) -> Uuid {
     client.user_id().parse().unwrap()
-}
-
-fn context() -> Value {
-    json!({
-        "client": "web",
-        "os": "linux",
-        "app_version": "0.10.0",
-        "locale": "de",
-        "page": "/settings/appearance",
-    })
 }
 
 /// An entry of `user` written straight to the table (no rate limit), with
@@ -114,12 +96,17 @@ async fn audit_rows(pool: &PgPool) -> Vec<AuditRow> {
     .unwrap()
 }
 
-/// Every operator route on `id`, with a body where it takes one. The image
-/// route comes last.
+/// Every operator route on `id`, with a body where it takes one. The list
+/// comes first.
 fn routes(id: Uuid) -> Vec<(Method, String, Option<Value>)> {
     vec![
         (Method::GET, "/api/operator/feedback".to_owned(), None),
         (Method::GET, format!("/api/operator/feedback/{id}"), None),
+        (
+            Method::GET,
+            format!("/api/operator/feedback/{id}/diagnostics"),
+            None,
+        ),
         (
             Method::POST,
             format!("/api/operator/feedback/{id}/messages"),
@@ -144,7 +131,7 @@ fn routes(id: Uuid) -> Vec<(Method, String, Option<Value>)> {
     ]
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_routes_answer_401_and_404_like_the_area(pool: PgPool) {
     let state = state_with(pool.clone(), true);
     let id = account_entry(&pool, None, "idea", "open", 0).await;
@@ -176,7 +163,7 @@ async fn the_routes_answer_401_and_404_like_the_area(pool: PgPool) {
     assert!(exists);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_area_bootstrap_counts_open_feedback(pool: PgPool) {
     let state = state_with(pool.clone(), true);
     let mut lena = registered(&state, LENA, "Lena").await;
@@ -191,7 +178,7 @@ async fn the_area_bootstrap_counts_open_feedback(pool: PgPool) {
     assert!(audit_rows(&pool).await.is_empty());
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_list_filters_pages_and_skips_pending_entries(pool: PgPool) {
     let state = state_with(pool.clone(), true);
     let mut lena = registered(&state, LENA, "Lena").await;
@@ -298,7 +285,7 @@ async fn the_list_filters_pages_and_skips_pending_entries(pool: PgPool) {
     assert_eq!(still, 1);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_entry_shows_its_sender_context_and_image(pool: PgPool) {
     let state = state_with(pool.clone(), true);
     let mut lena = registered(&state, LENA, "Lena").await;
@@ -449,7 +436,7 @@ async fn an_entry_shows_its_sender_context_and_image(pool: PgPool) {
 /// The call diagnostics sent along (GEL-190): the sender's own answer does
 /// not carry them, an operator downloads exactly what was sent, and they
 /// go with the entry.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn diagnostics_reach_operators_only(pool: PgPool) {
     let state = state_with(pool.clone(), true);
     let mut lena = registered(&state, LENA, "Lena").await;
@@ -535,7 +522,7 @@ async fn operator_reply(op: &mut Client, id: Uuid, text: &str) -> common::Respon
     .await
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn replies_mark_the_entry_unread_once_and_track_who_spoke_last(pool: PgPool) {
     let state = state_with(pool.clone(), true);
     let mut lena = registered(&state, LENA, "Lena").await;
@@ -657,7 +644,7 @@ async fn replies_mark_the_entry_unread_once_and_track_who_spoke_last(pool: PgPoo
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn replies_to_visitors_wait_for_their_mail_and_refusals_write_nothing(pool: PgPool) {
     let state = state_with(pool.clone(), true);
     let mut lena = registered(&state, LENA, "Lena").await;
@@ -712,7 +699,7 @@ async fn replies_to_visitors_wait_for_their_mail_and_refusals_write_nothing(pool
     assert_eq!(audit_rows(&pool).await.len(), 1);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn done_and_reopen_say_whether_they_changed_anything(pool: PgPool) {
     let state = state_with(pool.clone(), true);
     let mut lena = registered(&state, LENA, "Lena").await;
@@ -783,7 +770,7 @@ async fn done_and_reopen_say_whether_they_changed_anything(pool: PgPool) {
     assert_eq!(audit_rows(&pool).await.len(), 4);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn deleting_takes_the_thread_and_queues_the_image(pool: PgPool) {
     let state = state_with(pool.clone(), true);
     let mut lena = registered(&state, LENA, "Lena").await;
@@ -866,7 +853,7 @@ async fn deleting_takes_the_thread_and_queues_the_image(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn pending_entries_are_invisible(pool: PgPool) {
     let state = state_with(pool.clone(), true);
     let mut lena = registered(&state, LENA, "Lena").await;
@@ -896,23 +883,6 @@ async fn pending_entries_are_invisible(pool: PgPool) {
         .map(|row| row.0)
         .collect();
     assert_eq!(actions, vec!["feedback.list", "feedback.list"]);
-}
-
-/// `client`'s session, against another state of the same database.
-fn moved(client: &Client, state: &AppState) -> Client {
-    let mut moved = Client::from_state(state.clone());
-    moved.jar = client.jar.clone();
-    moved.csrf = client.csrf.clone();
-    moved.user_id = client.user_id.clone();
-    moved
-}
-
-/// Mails go out in the background: once every mail task has ended,
-/// exactly `count` went out.
-async fn mails(mailer: &Mailer, count: usize) -> Vec<Sent> {
-    let sent = common::settled_mails(mailer).await;
-    assert_eq!(sent.len(), count, "{sent:?}");
-    sent
 }
 
 /// The `mail_state` of a message once it left `pending`.
@@ -960,7 +930,7 @@ async fn with_mail(pool: &PgPool, lena: &Client) -> (AppState, Mailer, Client) {
     (state, mailer, lena)
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_answer_mail_goes_once_per_unread_stretch(pool: PgPool) {
     let plain = state_with(pool.clone(), true);
     let lena = registered(&plain, LENA, "Lena").await;
@@ -1037,7 +1007,7 @@ async fn the_answer_mail_goes_once_per_unread_stretch(pool: PgPool) {
     purging.rollback().await.unwrap();
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_reply_to_a_visitor_goes_out_by_mail(pool: PgPool) {
     let plain = state_with(pool.clone(), true);
     let lena = registered(&plain, LENA, "Lena").await;
@@ -1071,7 +1041,7 @@ async fn a_reply_to_a_visitor_goes_out_by_mail(pool: PgPool) {
     assert_eq!(res.body["messages"][0]["mail"], "sent", "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_reply_to_a_german_visitor_is_german(pool: PgPool) {
     let plain = state_with(pool.clone(), true);
     let lena = registered(&plain, LENA, "Lena").await;
@@ -1106,7 +1076,7 @@ async fn a_reply_to_a_german_visitor_is_german(pool: PgPool) {
     assert_eq!(settled_mail_state(&pool, message).await, "sent");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn without_mail_a_reply_to_a_visitor_fails_at_once(pool: PgPool) {
     let state = state_with(pool.clone(), true);
     let mut lena = registered(&state, LENA, "Lena").await;
@@ -1118,24 +1088,21 @@ async fn without_mail_a_reply_to_a_visitor_fails_at_once(pool: PgPool) {
 
 /// A new server of `client`: its id and its text channel's id and name.
 async fn server_of(client: &mut Client, name: &str) -> (Uuid, Uuid, String) {
-    let res = client
-        .send(Method::POST, "/api/servers", Some(json!({ "name": name })))
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let text = res.body["channels"]
+    let res = create_server(client, name).await;
+    let text = res["channels"]
         .as_array()
         .unwrap()
         .iter()
         .find(|channel| channel["kind"] == "text")
         .unwrap();
     (
-        res.body["id"].as_str().unwrap().parse().unwrap(),
+        res["id"].as_str().unwrap().parse().unwrap(),
         text["id"].as_str().unwrap().parse().unwrap(),
         text["name"].as_str().unwrap().to_owned(),
     )
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn entries_name_the_server_and_channel_they_were_sent_from(pool: PgPool) {
     let state = state_with(pool.clone(), true);
     let mut lena = registered(&state, LENA, "Lena").await;
@@ -1189,7 +1156,7 @@ async fn entries_name_the_server_and_channel_they_were_sent_from(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn operator_sockets_hear_when_feedback_opens_closes_or_goes(pool: PgPool) {
     use common::ws::{self, connect};
     use gelabber_api::gateway::protocol::UserFrame;

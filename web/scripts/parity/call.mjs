@@ -152,7 +152,7 @@ for (const person of people) {
   await page.getByRole("button", { name: /Verlassen|Auflegen/ }).first().waitFor({ timeout: 20000 });
   if (person.muted) await page.getByRole("button", { name: /Stummschalten|Mikrofon aus/ }).first().click();
   if (person.camera) {
-    await page.getByRole("button", { name: /Kamera/ }).first().click();
+    await page.getByRole("button", { name: "Kamera", exact: true }).first().click();
     await page
       .getByRole("dialog")
       .getByRole("button", { name: "Kamera einschalten", exact: true })
@@ -160,7 +160,6 @@ for (const person of people) {
   }
   if (person.live) {
     await page.getByRole("button", { name: "Live gehen", exact: true }).first().click();
-    await page.getByRole("menuitem", { name: "Live gehen", exact: true }).click();
     await page.getByRole("button", { name: "Live gehen", pressed: true }).first().waitFor();
   }
   if (person.watch) watchEveryLive(page);

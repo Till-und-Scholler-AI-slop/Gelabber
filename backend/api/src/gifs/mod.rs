@@ -15,6 +15,7 @@
 
 pub mod favourites;
 pub mod klipy;
+mod slots;
 
 use std::io;
 use std::sync::{Arc, Mutex};
@@ -28,12 +29,12 @@ use axum::http::header::{
     IF_NONE_MATCH, LAST_MODIFIED, RETRY_AFTER, X_CONTENT_TYPE_OPTIONS,
 };
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
-use axum::response::{IntoResponse, Json, Response};
+use axum::response::{Json, Response};
 use axum::routing::{get, put};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::Semaphore;
 use tracing::{debug, warn};
 use url::Url;
 use uuid::Uuid;
@@ -41,11 +42,13 @@ use uuid::Uuid;
 use crate::auth::session::CurrentUser;
 use crate::config::GifConfig;
 use crate::error::{ApiError, FieldErrors};
-use crate::limits::MINUTE;
+use crate::limits::{self, MINUTE};
 use crate::metrics::HttpMetrics;
 use crate::state::AppState;
+use crate::upstream::read_capped;
 
 use self::klipy::Size;
+use self::slots::{Slot, Slots};
 
 pub const PROVIDER: &str = "klipy";
 pub const QUERY_MAX: usize = 100;
@@ -59,10 +62,6 @@ const MEDIA_TYPES: &[&str] = &["image/webp", "image/gif", "image/jpeg"];
 /// Klipy's search and item answers are tens of KiB; anything near this cap
 /// is a broken or hostile upstream, not a page of GIFs.
 const JSON_MAX_BYTES: u64 = 2 * 1024 * 1024;
-/// Media streams open at once across all users. Each holds an upstream
-/// connection for up to [`MEDIA_TIMEOUT`]; past this the relay answers 502
-/// instead of opening more.
-const MEDIA_STREAMS_MAX: usize = 128;
 /// Share triggers in flight. They are best effort: past this one is dropped.
 const SHARES_MAX: usize = 8;
 const FORMATS: &str = "webp,gif,jpg";
@@ -130,7 +129,7 @@ struct Inner {
     config: GifConfig,
     http: reqwest::Client,
     metrics: Arc<HttpMetrics>,
-    media_streams: Arc<Semaphore>,
+    media_slots: Slots,
     shares: Arc<Semaphore>,
     /// Set by Klipy's 429: until then no API call leaves the server.
     quota_until: Mutex<Option<Instant>>,
@@ -154,7 +153,7 @@ impl Gifs {
                 config: config.clone(),
                 http,
                 metrics,
-                media_streams: Arc::new(Semaphore::new(MEDIA_STREAMS_MAX)),
+                media_slots: Slots::new(),
                 shares: Arc::new(Semaphore::new(SHARES_MAX)),
                 quota_until: Mutex::new(None),
             }),
@@ -289,7 +288,9 @@ impl Gifs {
         if !status.is_success() {
             return Err(ApiError::Upstream(format!("klipy returned {status}")));
         }
-        let bytes = read_capped(response, JSON_MAX_BYTES).await?;
+        let bytes = read_capped(response, JSON_MAX_BYTES)
+            .await
+            .map_err(|reason| ApiError::Upstream(format!("klipy {reason}")))?;
         let body: Value = serde_json::from_slice(&bytes)
             .map_err(|err| ApiError::Upstream(format!("klipy json: {err}")))?;
         if !klipy::ok(&body) {
@@ -426,15 +427,11 @@ impl Gifs {
         klipy::media_allowed(url, &self.inner.config.media_origins)
     }
 
-    fn media_slot(&self) -> Result<OwnedSemaphorePermit, ApiError> {
-        self.inner
-            .media_streams
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| {
-                self.inner.metrics.rate_limited("gif_media_streams");
-                ApiError::Upstream("gif media: all relay streams busy".to_owned())
-            })
+    async fn media_slot(&self, user_id: Uuid) -> Result<Slot, ApiError> {
+        self.inner.media_slots.take(user_id).await.ok_or_else(|| {
+            self.inner.metrics.rate_limited("gif_media_streams");
+            ApiError::Upstream("gif media: all relay streams busy".to_owned())
+        })
     }
 }
 
@@ -531,43 +528,13 @@ fn enabled(state: &AppState) -> Result<&Gifs, ApiError> {
 /// One Klipy API request (search, trending, or resolving a GIF to send or
 /// keep) for this user.
 pub(crate) fn rate_limit(state: &AppState, user_id: Uuid) -> Result<(), ApiError> {
-    hit(state, "gif", user_id, state.limits.gif_per_min)
+    limits::account_hit(state, "gif", user_id, state.limits.gif_per_min, MINUTE)
 }
 
 /// One image load through `/api/gifs/media` for this user.
 fn rate_limit_media(state: &AppState, user_id: Uuid) -> Result<(), ApiError> {
-    hit(state, "gif_media", user_id, state.limits.gif_media_per_min)
-}
-
-fn hit(state: &AppState, bucket: &'static str, user_id: Uuid, max: u32) -> Result<(), ApiError> {
-    state
-        .limiter
-        .hit(bucket, &user_id.to_string(), max, MINUTE)
-        .map_err(|retry_after| {
-            state.metrics.rate_limited(bucket);
-            ApiError::RateLimited { retry_after }
-        })
-}
-
-/// The whole body, or an upstream error once it passes `max` bytes (by its
-/// `Content-Length` or while reading).
-async fn read_capped(mut response: reqwest::Response, max: u64) -> Result<Vec<u8>, ApiError> {
-    let too_large = || ApiError::Upstream("klipy body too large".to_owned());
-    if response.content_length().is_some_and(|length| length > max) {
-        return Err(too_large());
-    }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|err| ApiError::Upstream(format!("klipy body: {}", err.without_url())))?
-    {
-        if (bytes.len() + chunk.len()) as u64 > max {
-            return Err(too_large());
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    Ok(bytes)
+    let max = state.limits.gif_media_per_min;
+    limits::account_hit(state, "gif_media", user_id, max, MINUTE)
 }
 
 fn page(raw: Option<u32>) -> Result<u32, ApiError> {
@@ -685,9 +652,9 @@ struct MediaParams {
 /// Streams one GIF rendition from Klipy's media hosts. Signed-in users
 /// only, allowlisted origins only, no redirects, bounded size; nothing is
 /// stored here. The browser keeps it in its private cache. Loads are
-/// counted per user (`gif_media`, GETs pass the global gate) and at most
-/// [`MEDIA_STREAMS_MAX`] run at once, so the relay cannot be turned into a
-/// bandwidth amplifier against Klipy or our own egress.
+/// counted per user (`gif_media`, GETs pass the global gate) and only so many
+/// run at once ([`slots`]), so the relay cannot be turned into a bandwidth
+/// amplifier against Klipy or our own egress.
 async fn media(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
@@ -699,7 +666,7 @@ async fn media(
         return Err(ApiError::NotFound);
     }
     rate_limit_media(&state, user.id)?;
-    let permit = gifs.media_slot()?;
+    let slot = gifs.media_slot(user.id).await?;
     let mut request = gifs
         .inner
         .http
@@ -767,15 +734,15 @@ async fn media(
     }
     // The slot stays taken until the stream ends or the client goes away.
     let stream = futures_util::stream::try_unfold(
-        (upstream, 0u64, permit),
-        |(mut upstream, seen, permit)| async move {
+        (upstream, 0u64, slot),
+        |(mut upstream, seen, slot)| async move {
             match upstream.chunk().await {
                 Ok(Some(chunk)) => {
                     let seen = seen + chunk.len() as u64;
                     if seen > MEDIA_MAX_BYTES {
                         return Err(io::Error::other("gif media too large"));
                     }
-                    Ok(Some((chunk, (upstream, seen, permit))))
+                    Ok(Some((chunk, (upstream, seen, slot))))
                 }
                 Ok(None) => Ok(None),
                 Err(err) => Err(io::Error::other(err.without_url().to_string())),
@@ -786,7 +753,6 @@ async fn media(
         .status(StatusCode::OK)
         .body(Body::from_stream(stream))
         .map_err(|err| ApiError::Internal(err.to_string()))
-        .map(IntoResponse::into_response)
 }
 
 #[cfg(test)]
@@ -810,17 +776,7 @@ mod tests {
 
     #[test]
     fn customer_id_is_stable_per_user_and_hides_the_account_id() {
-        let gifs = Gifs::new(
-            &GifConfig {
-                api_key: "key".into(),
-                api_base: "https://api.klipy.com".into(),
-                media_origins: vec![],
-                content_filter: "medium".into(),
-                cache_ttl: Duration::from_secs(600),
-            },
-            Arc::new(HttpMetrics::new()),
-        )
-        .unwrap();
+        let gifs = relay(600);
         let user = Uuid::from_u128(7);
         assert_eq!(gifs.customer_id(user), gifs.customer_id(user));
         assert_ne!(gifs.customer_id(user), gifs.customer_id(Uuid::from_u128(8)));

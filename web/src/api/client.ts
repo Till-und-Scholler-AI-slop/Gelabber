@@ -6,6 +6,7 @@ import type { SessionStamp } from "../auth/scope.ts";
 import type { User } from "../auth/types.ts";
 import { randomUuid } from "../lib/uuid.ts";
 import { reportServerVersion } from "../serverVersion.ts";
+import { takeEarlyRead } from "./earlyReads.ts";
 import { isUser, reportMalformed } from "./shapes.ts";
 
 export type FieldCode =
@@ -62,129 +63,134 @@ export type FieldCode =
 
 export type FieldErrors = Partial<Record<string, FieldCode>>;
 
-export type ApiErrorCode =
-  | "validation_failed"
-  | "bad_request"
-  | "unauthenticated"
-  | "invalid_credentials"
-  | "csrf_invalid"
-  | "insecure_transport"
-  | "forbidden"
-  | "not_found"
-  | "email_taken"
-  | "email_unverified"
-  | "token_invalid"
-  | "theme_conflict"
-  | "invite_invalid"
+/** Every code the server's error answers carry. */
+const SERVER_ERROR_CODES = [
+  "validation_failed",
+  "bad_request",
+  "unauthenticated",
+  "invalid_credentials",
+  "csrf_invalid",
+  "insecure_transport",
+  "forbidden",
+  "not_found",
+  "email_taken",
+  "email_unverified",
+  "token_invalid",
+  "theme_conflict",
+  "invite_invalid",
   /** A template link that is unknown, deleted or of a blocked server
    * (GEL-142). */
-  | "template_invalid"
-  | "banned"
-  | "rate_limited"
-  | "quota_exceeded"
-  | "upstream_unavailable"
-  | "upstream_quota"
-  | "internal"
+  "template_invalid",
+  "banned",
+  "rate_limited",
+  "quota_exceeded",
+  "upstream_unavailable",
+  "upstream_quota",
+  "internal",
+  "invitation_required",
+  "invitation_invalid",
+  "account_disabled",
+  /** A first factor that holds, for an account its owner deactivated: the
+   * same sign-in again with `restore: true` restores it (GEL-287). */
+  "account_deactivated",
+  /** The person asked for (a DM, a friend request, a server's new owner)
+   * deactivated their account (GEL-287). */
+  "user_deactivated",
+  /** The other person of a DM deleted their account (GEL-291): the
+   * conversation stays readable and takes nothing new. */
+  "peer_deleted",
+  "server_blocked",
+  "oidc_unavailable",
+  "oidc_email_unverified",
+  "oidc_account_unverified",
+  "identity_taken",
+  "password_required",
+  "reauth_required",
+  "two_factor_on",
+  /** A passkey no account here has, or a failed assertion (GEL-262). */
+  "passkey_rejected",
+  /** Removing the account's last way to sign in (GEL-262). */
+  "last_sign_in_method",
+  /** The account has the most passkeys it may have (GEL-262). */
+  "passkey_limit",
+  "oidc_wrong_origin",
+  "session_changed",
+  "join_request_required",
+  "join_request_declined",
+  "join_requests_full",
+  "already_member",
+  "owns_servers",
+  "export_pending",
+  "dm_not_allowed",
+  "message_request_pending",
+  "message_request_limit",
+  "already_friends",
+  "friend_request_declined",
+  "friend_requests_full",
+  "username_change_limit",
+  "blocked",
+  "dm_closed",
+  "blocks_full",
+  /** The account keeps as many GIFs as it may (GEL-351). */
+  "gif_favourites_full",
+  /** As many scheduled messages as an account may have (GEL-96). */
+  "scheduled_full",
+  /** The conversation pins as many messages as it may (GEL-116). */
+  "pins_full",
+  /** The server's whiteboard holds as many elements as it may (GEL-284). */
+  "whiteboard_full",
+  /** A closed forum post takes no new replies (GEL-272). */
+  "post_closed",
+  /** The forum has as many tags as it may (GEL-272). */
+  "forum_tags_full",
+  /** As many saved messages as an account may have (GEL-120). */
+  "bookmarks_full",
+  /** As many planned events as a server may have (GEL-280). */
+  "events_full",
+  "accounts_full",
+  "role_hierarchy",
+  "permission_not_held",
+  /** The server has as many bots as it may (GEL-292). */
+  "bots_full",
+  /** The channel or its server has as many webhooks as it may (GEL-337). */
+  "webhooks_full",
+  "own_manage_server",
+  "administrator_owner_only",
+  /** More distinct mentions than the server allows; the body's `limit`
+   * says how many (GEL-154). */
+  "too_many_mentions",
+  /** The person's name contains a word the server blocks (GEL-154). */
+  "name_blocked",
+  /** The caller has a timeout in the server; the body's `until` says
+   * until when (GEL-113). */
+  "timed_out",
+  /** The caller is a new member still waiting in the server; the body's
+   * `until` says until when (GEL-157). */
+  "waiting_period",
+  "rules_not_accepted",
+  /** The server pauses joins right now (GEL-157). */
+  "joins_paused",
+  /** A pause in a shared server holds back new direct messages (GEL-157). */
+  "dms_paused",
+  /** A group would have more than ten members (GEL-311). */
+  "group_full",
+  /** Someone cannot be added to a group (GEL-311). The message names
+   * them, in the reader's language, and never says why. */
+  "group_member_refused",
+  /** The conversation cannot be called right now (GEL-322); why stays
+   * unsaid. */
+  "call_unavailable",
+  /** No call runs in the conversation any more (GEL-322). */
+  "call_over",
+] as const;
+
+export type ApiErrorCode =
+  | (typeof SERVER_ERROR_CODES)[number]
   /** Client-side: the answer is not what the server sends (GEL-420); the
    * request may still have done its work. */
   | "malformed_answer"
   | "network"
-  | "timeout"
-  | "invitation_required"
-  | "invitation_invalid"
-  | "account_disabled"
-  /** A first factor that holds, for an account its owner deactivated: the
-   * same sign-in again with `restore: true` restores it (GEL-287). */
-  | "account_deactivated"
-  /** The person asked for (a DM, a friend request, a server's new owner)
-   * deactivated their account (GEL-287). */
-  | "user_deactivated"
-  /** The other person of a DM deleted their account (GEL-291): the
-   * conversation stays readable and takes nothing new. */
-  | "peer_deleted"
-  | "server_blocked"
-  | "oidc_unavailable"
-  | "oidc_email_unverified"
-  | "oidc_account_unverified"
-  | "identity_taken"
-  | "password_required"
-  | "reauth_required"
-  | "two_factor_on"
-  /** A passkey no account here has, or a failed assertion (GEL-262). */
-  | "passkey_rejected"
-  /** Removing the account's last way to sign in (GEL-262). */
-  | "last_sign_in_method"
-  /** The account has the most passkeys it may have (GEL-262). */
-  | "passkey_limit"
-  | "oidc_wrong_origin"
-  | "session_changed"
-  | "join_request_required"
-  | "join_request_declined"
-  | "join_requests_full"
-  | "already_member"
-  | "owns_servers"
-  | "export_pending"
-  | "dm_not_allowed"
-  | "message_request_pending"
-  | "message_request_limit"
-  | "already_friends"
-  | "friend_request_declined"
-  | "friend_requests_full"
-  | "username_change_limit"
-  | "blocked"
-  | "dm_closed"
-  | "blocks_full"
-  /** The account keeps as many GIFs as it may (GEL-351). */
-  | "gif_favourites_full"
-  /** As many scheduled messages as an account may have (GEL-96). */
-  | "scheduled_full"
-  /** The conversation pins as many messages as it may (GEL-116). */
-  | "pins_full"
-  /** The server's whiteboard holds as many elements as it may (GEL-284). */
-  | "whiteboard_full"
-  /** A closed forum post takes no new replies (GEL-272). */
-  | "post_closed"
-  /** The forum has as many tags as it may (GEL-272). */
-  | "forum_tags_full"
-  /** As many saved messages as an account may have (GEL-120). */
-  | "bookmarks_full"
-  /** As many planned events as a server may have (GEL-280). */
-  | "events_full"
-  | "accounts_full"
-  | "role_hierarchy"
-  | "permission_not_held"
-  /** The server has as many bots as it may (GEL-292). */
-  | "bots_full"
-  /** The channel or its server has as many webhooks as it may (GEL-337). */
-  | "webhooks_full"
-  | "own_manage_server"
-  | "administrator_owner_only"
-  /** More distinct mentions than the server allows; the body's `limit`
-   * says how many (GEL-154). */
-  | "too_many_mentions"
-  /** The person's name contains a word the server blocks (GEL-154). */
-  | "name_blocked"
-  /** The caller has a timeout in the server; the body's `until` says
-   * until when (GEL-113). */
-  | "timed_out"
-  /** The caller is a new member still waiting in the server; the body's
-   * `until` says until when (GEL-157). */
-  | "waiting_period"
-  | "rules_not_accepted"
-  /** The server pauses joins right now (GEL-157). */
-  | "joins_paused"
-  /** A pause in a shared server holds back new direct messages (GEL-157). */
-  | "dms_paused"
-  /** A group would have more than ten members (GEL-311). */
-  | "group_full"
-  /** Someone cannot be added to a group (GEL-311). The message names
-   * them, in the reader's language, and never says why. */
-  | "group_member_refused"
-  /** The conversation cannot be called right now (GEL-322); why stays
-   * unsaid. */
-  | "call_unavailable"
-  /** No call runs in the conversation any more (GEL-322). */
-  | "call_over";
+  | "timeout";
 
 export class ApiError extends Error {
   readonly code: ApiErrorCode;
@@ -575,89 +581,7 @@ type ErrorBody = {
   retry_after?: number;
 };
 
-const KNOWN_CODES: ReadonlySet<string> = new Set<ApiErrorCode>([
-  "validation_failed",
-  "bad_request",
-  "unauthenticated",
-  "invalid_credentials",
-  "csrf_invalid",
-  "insecure_transport",
-  "forbidden",
-  "not_found",
-  "email_taken",
-  "email_unverified",
-  "token_invalid",
-  "theme_conflict",
-  "invite_invalid",
-  "template_invalid",
-  "banned",
-  "rate_limited",
-  "quota_exceeded",
-  "upstream_unavailable",
-  "upstream_quota",
-  "internal",
-  "invitation_required",
-  "invitation_invalid",
-  "account_disabled",
-  "account_deactivated",
-  "user_deactivated",
-  "peer_deleted",
-  "server_blocked",
-  "oidc_unavailable",
-  "oidc_email_unverified",
-  "oidc_account_unverified",
-  "identity_taken",
-  "password_required",
-  "reauth_required",
-  "two_factor_on",
-  "passkey_rejected",
-  "last_sign_in_method",
-  "passkey_limit",
-  "oidc_wrong_origin",
-  "session_changed",
-  "owns_servers",
-  "export_pending",
-  "join_request_required",
-  "join_request_declined",
-  "join_requests_full",
-  "already_member",
-  "dm_not_allowed",
-  "message_request_pending",
-  "message_request_limit",
-  "already_friends",
-  "friend_request_declined",
-  "friend_requests_full",
-  "username_change_limit",
-  "blocked",
-  "dm_closed",
-  "blocks_full",
-  "gif_favourites_full",
-  "scheduled_full",
-  "pins_full",
-  "whiteboard_full",
-  "post_closed",
-  "forum_tags_full",
-  "bookmarks_full",
-  "events_full",
-  "accounts_full",
-  "role_hierarchy",
-  "permission_not_held",
-  "bots_full",
-  "webhooks_full",
-  "own_manage_server",
-  "administrator_owner_only",
-  "too_many_mentions",
-  "name_blocked",
-  "timed_out",
-  "waiting_period",
-  "rules_not_accepted",
-  "joins_paused",
-  "dms_paused",
-  "group_full",
-  "group_member_refused",
-  "call_unavailable",
-  "call_over",
-]);
+const KNOWN_CODES: ReadonlySet<string> = new Set(SERVER_ERROR_CODES);
 
 function toErrorCode(raw: string | undefined): ApiErrorCode {
   return raw !== undefined && KNOWN_CODES.has(raw)
@@ -1000,12 +924,7 @@ function rememberServerClock(response: Response): void {
 
 async function send(path: string, options: RequestOptions): Promise<Response> {
   const method = options.method ?? "GET";
-  const headers = new Headers({
-    Accept: "application/json",
-    // Without it a v0.32 server leaves forums out (GEL-272).
-    // remove in v0.34
-    "X-Gelabber-Knows": "forums",
-  });
+  const headers = new Headers({ Accept: "application/json" });
   // A Blob (avatar upload) goes out as is, typed by the browser.
   const raw = options.body instanceof Blob ? options.body : null;
   if (raw) {
@@ -1023,6 +942,13 @@ async function send(path: string, options: RequestOptions): Promise<Response> {
   );
 
   try {
+    const early =
+      method === "GET"
+        ? takeEarlyRead(path, () => readCookieState()?.generation)
+        : null;
+    // Its `Date` sets no clock: the answer may have waited for this script.
+    const answered = early && (await early);
+    if (answered) return answered;
     const response = await fetch(`${API_BASE}${path}`, {
       method,
       headers,

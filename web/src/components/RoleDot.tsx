@@ -1,5 +1,3 @@
-import type { CSSProperties } from "react";
-
 import { paletteColor, roleColorVar } from "../servers/roles.ts";
 import type { RoleColor } from "../servers/types.ts";
 import "./roleDot.css";
@@ -18,10 +16,6 @@ export function RoleDot({ color }: { color: RoleColor | "owner" | "base" }) {
         ? "var(--lr-muted)"
         : roleColorVar(shown);
   return (
-    <span
-      className="role-dot"
-      style={{ background } as CSSProperties}
-      aria-hidden="true"
-    />
+    <span className="role-dot" style={{ background }} aria-hidden="true" />
   );
 }

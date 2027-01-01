@@ -5,23 +5,25 @@
 //! shell draws the column itself (screens/shell.rs), the conversation is
 //! screens/chat's.
 
-use egui::{Color32, Id, Rect, Sense, Ui, Vec2, pos2};
+use egui::{Id, Rect, Sense, Ui, Vec2, pos2, vec2};
 use gelabber_client::store::conversation_call;
 use gelabber_i18n::chat as chat_texts;
 use gelabber_i18n::voice as texts;
 use uuid::Uuid;
 
-use super::session;
+use super::{chips, session};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::screens::layout::{self, ChatLayout};
 use crate::screens::shell::common::{self, line};
 // A preview counts and holds as a toast does (design review F3).
 use crate::screens::shell::overlays::message_toasts::{self, Countdown};
+use crate::screens::shell::overlays::shortcut_sheet;
 use crate::text::{self, TextStyle};
-use crate::theme::{Theme, corner};
+use crate::theme::{Theme, motion};
+use crate::widgets::motion::toggled_in;
 use crate::widgets::tooltip::{Side, Tooltip};
-use crate::widgets::{Button, IconButton, count_badge, eased};
+use crate::widgets::{Button, IconButton, count_badge};
 
 /// The chat of the voice channel on the page, as one pass lays it out.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -33,6 +35,8 @@ pub struct Plan {
     /// room (design review F1), else as `layout`.
     pub opening: ChatLayout,
     pub shown: bool,
+    /// How far the column is in, 0 to 1: it slides (vo51).
+    pub share: f32,
 }
 
 fn plan_id() -> Id {
@@ -49,11 +53,6 @@ fn preview_id() -> Id {
 
 pub fn toggle_id() -> Id {
     Id::unique("gelabber-voice-chat-toggle")
-}
-
-/// Whether the chat shows (`chatShown`): not in Kino.
-fn shown(kino: bool, open: bool) -> bool {
-    !kino && open
 }
 
 fn closed_id(conversation: Uuid) -> Id {
@@ -123,7 +122,6 @@ pub fn plan(
     app: &AppCtx,
     (server, channel): (Uuid, Uuid),
     page_width: f32,
-    kino: bool,
     fold: Option<f32>,
 ) -> Plan {
     leave(ctx, Some(channel));
@@ -141,12 +139,18 @@ pub fn plan(
         layout::reset_members_over_chat(ctx);
         set_opened(ctx, (server, channel), opening, true);
     }
+    let shown = opened(ctx, (server, channel), chat_layout);
+    let slide = toggled_in(ctx, ("voice-chat", channel), shown, motion::PANEL);
     let plan = Plan {
         server,
         channel,
         layout: chat_layout,
         opening,
-        shown: shown(kino, opened(ctx, (server, channel), chat_layout)),
+        shown,
+        share: match chat_layout {
+            ChatLayout::Column { .. } => slide,
+            ChatLayout::Panel => f32::from(u8::from(shown)),
+        },
     };
     ctx.data_mut(|d| d.insert_temp(plan_id(), plan));
     if plan.shown {
@@ -189,10 +193,10 @@ pub fn offered(ctx: &egui::Context, channel: Uuid) -> bool {
     planned(ctx).is_some_and(|p| p.channel == channel)
 }
 
-/// Whether the page showed the chat of `channel` in the last pass: the
-/// conversation in front, with its history and read marks.
+/// Whether the page showed the chat of `channel` in the last pass, be it on
+/// its way out: the conversation in front, with its history and read marks.
 pub fn showing(ctx: &egui::Context, channel: Uuid) -> bool {
-    planned(ctx).is_some_and(|p| p.channel == channel && p.shown)
+    planned(ctx).is_some_and(|p| p.channel == channel && (p.shown || p.share > 0.0))
 }
 
 /// The voice channel on the page whose chat is closed
@@ -227,13 +231,6 @@ pub fn ask(ctx: &egui::Context, channel: Uuid) {
 /// stage's place, the focus goes back to the header's button, which comes
 /// back with the stage.
 pub fn set_shown(ctx: &egui::Context, plan: Plan, shown: bool) {
-    // In Kino the chat opens once Kino has made way (design review F4):
-    // the page then lays it out as it is without Kino.
-    if shown && super::stage::kino(ctx) {
-        super::stage::set_kino(ctx, false);
-        ask(ctx, plan.channel);
-        return;
-    }
     layout::reset_members_over_chat(ctx);
     let how = if shown { plan.opening } else { plan.layout };
     set_opened(ctx, (plan.server, plan.channel), how, shown);
@@ -242,9 +239,8 @@ pub fn set_shown(ctx: &egui::Context, plan: Plan, shown: bool) {
     }
 }
 
-/// `chatKey`: C shows or hides the chat (design review F8), as K does
-/// Kino; keys with Strg, Alt, ⌘ or Umschalt stay the shell's, and so does
-/// the push-to-talk key.
+/// `chatKey`: C shows or hides the chat (design review F8); keys with Strg,
+/// Alt, ⌘ or Umschalt stay the shell's, and so does the push-to-talk key.
 pub fn chat_key(
     key: egui::Key,
     modifiers: egui::Modifiers,
@@ -258,13 +254,13 @@ pub fn chat_key(
 }
 
 /// Takes C from this frame's keys for the chat of `plan`, on the voice
-/// channel's page and in Kino: not while a field has the keys, a dialog
+/// channel's page: not while a field has the keys, a dialog
 /// is open or a picture fills the window.
 pub fn keys(ui: &Ui, plan: Plan) {
     let ctx = ui.ctx();
     if !super::zoom::keyboard_free(ctx)
         || super::page::dialog_over(ctx)
-        || super::page::fullscreen_open(ctx)
+        || super::fullscreen::is_open(ctx)
     {
         return;
     }
@@ -295,77 +291,53 @@ pub fn keys(ui: &Ui, plan: Plan) {
     }
 }
 
-/// The header's Chat button (`VoiceChatToggle`), ending at `right`: lit
-/// while the chat is open, with the unread badge while it is closed.
-pub fn button(ui: &mut Ui, app: &AppCtx, channel: Uuid, right: f32, mid: f32) {
+/// The header's Chat button, ending at `right`, with its `word` where there
+/// is room: lit while the chat is open, with the unread badge while it is
+/// closed. Returns where the button before it ends.
+pub fn button(ui: &mut Ui, app: &AppCtx, channel: Uuid, right: f32, mid: f32, word: bool) -> f32 {
     let Some(plan) = planned(ui.ctx()).filter(|p| p.channel == channel) else {
-        return;
+        return right;
     };
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let rect = Rect::from_min_size(pos2(right - 32.0, mid - 16.0), Vec2::splat(32.0));
+    let c = Theme::of(ui.ctx()).c;
     let badge = if plan.shown {
         gelabber_client::Badge::default()
     } else {
         let now = chrono::Utc::now();
         app.client.with_state(|s| s.channel_badge(channel, now))
     };
+    let name = chat_texts::voice_chat_title();
     let label = if plan.shown {
         texts::chat_hide()
     } else {
         texts::chat_show()
     };
-    let response = ui.interact(rect, toggle_id(), Sense::click());
-    // The name stays "Chat"; what is unread is the button's description,
-    // as the web's `aria-describedby` on its badge.
+    let tip = shortcut_sheet::tip(label, shortcut_sheet::Row::VoiceChat);
+    let word = word.then_some(name);
+    let icon = Icon::ChatLines;
+    let response = chips::header_button(ui, toggle_id(), right, mid, icon, word, plan.shown);
+    // The name stays "Chat"; what is unread is the button's description.
     response.widget_info(|| {
-        let mut info =
-            egui::WidgetInfo::labeled(egui::Role::Button, true, chat_texts::voice_chat_title());
+        let mut info = egui::WidgetInfo::labeled(egui::Role::Button, true, name);
         info.selected = Some(plan.shown);
         info
     });
     common::describe_unread(ui, &response, badge);
-    let lit = plan.shown || response.hovered();
-    let fill = eased(
-        ui.ctx(),
-        toggle_id().with("fill"),
-        lit,
-        Color32::TRANSPARENT,
-        c.hover,
-    );
-    ui.painter().rect_filled(rect, corner(7.0), fill);
-    if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
-        crate::widgets::focus_ring(ui.painter(), rect, 7.0, &theme);
-    }
-    icons::paint_centered(
-        ui.painter(),
-        Icon::ChatLines,
-        rect,
-        18.0,
-        if lit { c.text } else { c.muted },
-    );
-    // `.voice-chat-toggle-badge`: the count over the top right corner,
-    // ringed in the header's colour; a dot inside it.
+    // The count over the icon's top right corner, ringed in the header's
+    // colour, or a dot.
+    let corner = response.rect.left_top() + vec2(8.0 + icons::MD, 8.0);
     if badge.count > 0 {
-        count_badge(
-            ui.painter(),
-            ui,
-            pos2(rect.right() + 4.0, rect.top() - 4.0 + 18.0),
-            u32::try_from(badge.count).unwrap_or(u32::MAX),
-            Some(c.bg),
-        );
+        let count = u32::try_from(badge.count).unwrap_or(u32::MAX);
+        let at = corner + vec2(10.0, 6.0);
+        count_badge(ui.painter(), ui, at, count, Some(c.bg));
     } else if badge.dot {
-        let center = pos2(rect.right() - 2.0 - 4.0, rect.top() + 2.0 + 4.0);
-        ui.painter().circle_filled(center, 4.0 + 2.0, c.bg);
-        ui.painter().circle_filled(center, 4.0, c.accent);
+        ui.painter().circle_filled(corner, 6.0, c.bg);
+        ui.painter().circle_filled(corner, 4.0, c.accent);
     }
-    if response.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    Tooltip::new(label).on_hover(&response, Side::Below);
+    Tooltip::new(&tip).on_hover(&response, Side::Below);
     if response.clicked() {
         set_shown(ui.ctx(), plan, !plan.shown);
     }
+    response.rect.left() - 4.0
 }
 
 /// A new message of the closed chat (`ChatPreview`).
@@ -423,7 +395,7 @@ fn hold_preview(ctx: &egui::Context, held: bool, now: f64) {
     }
 }
 
-/// "Jonas · 2 neu" for a burst, as a toast counts it.
+/// "Jonas, 2 neu" for a burst, as a toast counts it.
 fn preview_who(preview: &Preview, count: u32) -> String {
     if count > 1 {
         chat_texts::toast_new_count(&preview.author, u64::from(count))
@@ -478,7 +450,7 @@ const OFF_HEIGHT: f32 = 32.0;
 
 /// Draws the preview over the top right corner of `stage`, under the Chat
 /// button it opens (`.voice-chat-preview`, design review F17): `top` under
-/// its upper edge, clear of the stage's header or Kino's picture buttons,
+/// its upper edge, clear of the stage's header,
 /// `right` in from its side, and under the window's message toasts where
 /// they reach over that corner. A click opens the chat; "Vorschau
 /// ausschalten" on the card turns the setting off.
@@ -503,8 +475,8 @@ pub fn preview(ui: &mut Ui, app: &mut AppCtx, stage: Rect, top: f32, right: f32)
     let mut y_top = stage.top() + top;
     // Where the message toasts reach over that corner the card starts 12
     // under them.
-    if let Some(bottom) = message_toasts::bottom(&ctx)
-        && message_toasts::left(ctx.content_rect()) < left + width
+    if let Some(bottom) = crate::notices::bottom(&ctx)
+        && crate::notices::left(&ctx) < left + width
     {
         y_top = y_top.max((bottom + 12.0).ceil());
     }
@@ -609,14 +581,6 @@ mod tests {
     }
 
     #[test]
-    fn an_open_chat_shows_but_not_in_kino() {
-        assert!(shown(false, true));
-        assert!(!shown(false, false));
-        // Kino hides everything but the stage.
-        assert!(!shown(true, true));
-    }
-
-    #[test]
     fn a_preview_stays_as_long_as_a_toast_and_counts_from_the_newest() {
         let ctx = egui::Context::default();
         let lobby = Uuid::from_u128(1);
@@ -664,25 +628,6 @@ mod tests {
         assert!(preview_at(&ctx, lobby, HOLD * 3.0 + RELEASE_MIN).is_none());
     }
 
-    /// Design review F4: opening the chat in Kino (its preview, C) leaves
-    /// Kino, and the chat opens as the page lays it out without Kino.
-    #[test]
-    fn opening_the_chat_in_kino_leaves_kino() {
-        let ctx = egui::Context::default();
-        let lobby = Uuid::from_u128(1);
-        crate::screens::voice::stage::set_kino(&ctx, true);
-        let plan = Plan {
-            server: Uuid::from_u128(9),
-            channel: lobby,
-            layout: ChatLayout::Panel,
-            opening: ChatLayout::Panel,
-            shown: false,
-        };
-        set_shown(&ctx, plan, true);
-        assert!(!crate::screens::voice::stage::kino(&ctx));
-        assert_eq!(ctx.data(|d| d.get_temp::<Uuid>(ask_id())), Some(lobby));
-    }
-
     /// Design review F8: C alone, as `chatKey`.
     #[test]
     fn c_alone_is_the_chats_key() {
@@ -717,6 +662,7 @@ mod tests {
                         layout: ChatLayout::Panel,
                         opening: ChatLayout::Panel,
                         shown,
+                        share: f32::from(u8::from(shown)),
                     },
                 )
             })

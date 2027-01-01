@@ -1,9 +1,10 @@
-// "Uploads" in Settings → Konto: how much of today's upload quota is used
+// "Uploads" in Settings → Sicherheit: how much of today's upload quota is used
 // and when it resets (GEL-227), so the limit is no surprise. Deleting files
 // gives nothing back, which the section says as well.
 
 import { useQuery } from "@tanstack/react-query";
 
+import { ActionRow } from "../components/ActionRow.tsx";
 import { LoadError } from "../components/LoadError.tsx";
 import { SkeletonRows } from "../components/ui/Skeleton.tsx";
 import { translate, useT } from "../i18n/catalog.ts";
@@ -23,20 +24,18 @@ export function quotaLine(quota: UploadQuota): string {
   });
 }
 
-export function UploadQuotaSection({ userId }: { userId: string }) {
+export function UploadQuotaRow({ userId }: { userId: string }) {
   const t = useT(settings);
   const query = useQuery(uploadQuotaQuery(userId));
-  return (
-    <section
-      className="settings-group settings-action-section"
-      aria-labelledby="upload-quota-heading"
-    >
-      <h3 id="upload-quota-heading" className="settings-group-title">
-        {t("uploadQuota.title")}
-      </h3>
-      {query.data ? (
-        <UploadQuotaRows quota={query.data} />
-      ) : query.isError ? (
+  return query.data ? (
+    <ActionRow
+      setting="uploads"
+      title={t("uploadQuota.title")}
+      hint={quotaLine(query.data)}
+    />
+  ) : (
+    <li>
+      {query.isError ? (
         <LoadError
           message={t("uploadQuota.loadFailed")}
           pending={query.isFetching}
@@ -45,16 +44,6 @@ export function UploadQuotaSection({ userId }: { userId: string }) {
       ) : (
         <SkeletonRows count={1} />
       )}
-    </section>
-  );
-}
-
-export function UploadQuotaRows({ quota }: { quota: UploadQuota }) {
-  const t = useT(settings);
-  return (
-    <>
-      <p>{quotaLine(quota)}</p>
-      <p className="settings-hint">{t("uploadQuota.kept")}</p>
-    </>
+    </li>
   );
 }

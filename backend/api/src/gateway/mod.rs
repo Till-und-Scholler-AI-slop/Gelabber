@@ -4,20 +4,19 @@
 //! compact JSON frames, Redis 8.10 Pub/Sub for fan-out, bounded Redis
 //! lists for reconnect catch-up. No Socket.IO, no LiveKit.
 //!
-//! **Issue 5 (REST messages)** owns create/edit/delete persistence. A write
-//! queues its event in the transactional outbox ([`delivery`]), whose worker
-//! publishes it. This module does not add message tables or
-//! `/api/.../messages` routes.
+//! **Messages:** the REST routes store them. A write queues its event in the
+//! transactional outbox ([`delivery`]), whose worker publishes it.
 //!
-//! **Issue 8 (presence / typing)** uses ephemeral `op: "p"` / `op: "y"`
+//! **Presence / typing** uses ephemeral `op: "p"` / `op: "y"`
 //! over Redis keys + TTL and Pub/Sub. They are not sequenced and never
 //! enter the chat replay log.
 //!
-//! **Issue 10 (signaling)** uses `op: "sig"` for presence (join/leave,
+//! **Signaling** uses `op: "sig"` for presence (join/leave,
 //! pub/unpub, mute/deafen). SDP and ICE go to the media socket, not `/ws`.
 //! Those frames are not mixed into `op: "e"`.
 
 mod budget;
+mod checks;
 mod conn;
 pub mod delivery;
 mod hub;
@@ -42,6 +41,7 @@ use crate::auth::session::CurrentSession;
 use crate::error::ApiError;
 use crate::state::AppState;
 
+pub(crate) use conn::roster_seen_by;
 pub use hub::{ConnId, ConnTable, EventLog, Gateway, Recheck, VoiceRoster};
 pub use leases::{ROOM_SEATS, SEAT_CHANGES, STATUS_CHANGES, SeatChange, StatusChange, VoiceJoin};
 pub use live::{ModeCheck, Present};
@@ -193,8 +193,7 @@ pub async fn publish_channel(
         .await
 }
 
-/// Publish on a **server** topic (structural events later; the subscribe
-/// path is already here).
+/// Publish on a **server** topic.
 pub async fn publish_server(
     state: &AppState,
     server_id: Uuid,

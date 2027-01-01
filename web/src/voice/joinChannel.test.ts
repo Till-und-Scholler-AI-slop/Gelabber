@@ -21,7 +21,7 @@ import type { Conversation } from "../dms/types.ts";
 import { queryClient, setQueryScope } from "../queryClient.ts";
 import { endPreview, startPreview } from "../servers/preview.ts";
 import { serverKeys } from "../servers/queries.ts";
-import type { Permission, ServerDetail } from "../servers/types.ts";
+import type { Permission } from "../servers/types.ts";
 import {
   acceptCall,
   canJoinVoice,
@@ -31,6 +31,7 @@ import {
 } from "./joinChannel.ts";
 import { applyVoiceJoin, applyVoiceLeave, resetVoiceRoster } from "./roster.ts";
 import { IDLE_VOICE, useVoice } from "./voiceStore.ts";
+import { fakeServerDetail } from "../servers/fixtures.testing.ts";
 
 beforeEach(() => session.joinVoice.mockClear());
 afterEach(() => endPreview());
@@ -213,7 +214,7 @@ describe("joining behind a content warning", () => {
 
   it("confirms the server's, then the channel's, then joins", async () => {
     joinChannel(membership, sofa);
-    (await asked("Diese Inhalte sind nur für Erwachsene"))(true);
+    (await asked("Nur für Erwachsene"))(true);
     (await asked("Dieser Kanal enthält Spoiler"))(true);
     await vi.waitFor(() => expect(session.joinVoice).toHaveBeenCalledOnce());
     expect(calls.map((path) => path.replace(/^.*\/api/, ""))).toEqual([
@@ -227,41 +228,13 @@ describe("joining behind a content warning", () => {
     queryClient.removeQueries({
       queryKey: serverKeys.detail("lena", scopeGeneration(), "s1"),
     });
-    const detail: ServerDetail = {
+    const detail = fakeServerDetail({
       id: "s1",
       name: "Runde",
-      rail_folder: null,
-      stats_since: "2026-12-21T00:00:00Z",
-      adult: false,
-      adult_notice: false,
-      accent: null,
-      whiteboard: true,
-      webhooks: true,
       owner_id: "jonas",
-      created_at: "2026-12-01T00:00:00Z",
       role: "member",
       permissions: ["join_voice"],
       member_permissions: ["join_voice"],
-      blocked: false,
-      timeout_until: null,
-      waiting_until: null,
-      joins_pause: null,
-      default_notify_level: "all",
-      afk_channel_id: null,
-      afk_timeout_s: 900,
-      system_channel_id: null,
-      banner_url: null,
-      description: "",
-      role_choice: false,
-      join_approval: false,
-      join_request_prompt: null,
-      join_message_required: false,
-      needs_rules: false,
-      welcome: null,
-      directory_join_mode: null,
-      forums: true,
-      rules: null,
-      categories: [],
       channels: [
         {
           ...sofa,
@@ -278,10 +251,7 @@ describe("joining behind a content warning", () => {
         },
       ],
       channel_notices: ["sofa"],
-      members: [],
-      roles: [],
-      emoji: [],
-    };
+    });
     vi.stubGlobal("fetch", async (path: RequestInfo | URL) =>
       String(path).endsWith("/acknowledge")
         ? new Response(null, { status: 204 })
@@ -302,7 +272,7 @@ describe("joining behind a content warning", () => {
     joinCall({ serverId: "s1", channelId: "sofa", channelName: "Sofa" });
     await vi.waitFor(() =>
       expect(useToasts.getState().toasts[0]?.message).toContain(
-        "Der Server konnte nicht geladen werden.",
+        "Server nicht geladen.",
       ),
     );
     expect(session.joinVoice).not.toHaveBeenCalled();
@@ -311,7 +281,7 @@ describe("joining behind a content warning", () => {
 
   it("neither confirms nor joins when it is turned down", async () => {
     joinChannel(membership, sofa);
-    (await asked("Diese Inhalte sind nur für Erwachsene"))(false);
+    (await asked("Nur für Erwachsene"))(false);
     await vi.waitFor(() => expect(useConfirm.getState().pending).toBeNull());
     expect(calls).toEqual([]);
     expect(session.joinVoice).not.toHaveBeenCalled();
@@ -433,7 +403,7 @@ describe("joining a channel someone blocked is in", () => {
     applyVoiceJoin("s1", "max", "kino");
     join("kino");
     expect(asked()).toMatchObject({
-      title: "Eine Person, die du blockiert hast, ist in diesem Kanal.",
+      title: "In diesem Kanal ist jemand, den du blockierst.",
       message: "Ihr werdet euch gegenseitig hören.",
       confirmLabel: "Trotzdem beitreten",
     });
@@ -495,7 +465,7 @@ describe("joining a channel someone blocked is in", () => {
     expect(asked()?.confirmLabel).toBe("Trotzdem beitreten");
     await answer(true);
     expect(joined()).toEqual([]);
-    expect(asked()?.confirmLabel).toBe("Hierher holen");
+    expect(asked()?.confirmLabel).toBe("Hierher wechseln");
     await answer(true);
     expect(session.joinVoice.mock.calls).toEqual([
       [
@@ -595,9 +565,7 @@ describe("a conversation's call", () => {
     );
     applyVoiceJoin("d9", "lena", "d9");
     joinCall(dm("d1"));
-    expect(asked()?.title).toBe(
-      "Du bist auf einem anderen Gerät im Anruf: Mia.",
-    );
+    expect(asked()?.title).toBe("Anruf auf einem anderen Gerät: Mia");
     await answer(true);
     expect(session.joinVoice.mock.calls).toEqual([
       [{ ...dm("d1"), takeOver: true }],

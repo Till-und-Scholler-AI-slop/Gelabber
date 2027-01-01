@@ -41,9 +41,9 @@ import { FloatingLivePart } from "../voice/floatingLivePart.ts";
 import { popOut } from "../voice/popout.ts";
 import { IDLE_VOICE, useVoice } from "../voice/voiceStore.ts";
 import { AppShell } from "./AppShell.tsx";
+import { signIn } from "../auth/session.testing.ts";
 
-const view = () =>
-  page.getByRole("region", { name: /in der schwebenden Ansicht$/ });
+const view = () => page.getByRole("region", { name: /^Schwebendes Live von/ });
 
 beforeAll(() => FloatingLivePart.preload());
 
@@ -74,25 +74,9 @@ async function mount(path: string) {
   return router;
 }
 
-function signIn() {
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "lena",
-      email: "lena@example.com",
-      name: "Lena",
-      username: "lena",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
-}
-
 /** Lena in the call in sofa, watching Jonas's Live. */
 function watchingJonas() {
-  signIn();
+  signIn("lena", "Lena");
   useVoice.setState({
     ...IDLE_VOICE,
     status: "joined",
@@ -147,7 +131,7 @@ describe("the app shell", () => {
   });
 
   it("shows a theme tried on across the pages until signing out (GEL-224)", async () => {
-    signIn();
+    signIn("lena", "Lena");
     const router = await mount("/s/s1/c/plaudern");
     await render(<ThemeController />);
     const background = () =>
@@ -176,7 +160,7 @@ describe("the app shell", () => {
       endThemePreview();
       setDeviceTheme(null);
     });
-    signIn();
+    signIn("lena", "Lena");
     await mount("/s/s1/c/plaudern");
     await render(<ThemeController />);
     const background = () =>

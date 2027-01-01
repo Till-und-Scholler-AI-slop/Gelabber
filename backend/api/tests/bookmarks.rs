@@ -2,7 +2,7 @@
 //! left of one whose message is gone, how many there are, and what goes out
 //! when a reminder is due.
 
-use crate::common;
+use crate::common::{self, World, post_for_id as post, world};
 
 use axum::http::{Method, StatusCode};
 use chrono::{TimeDelta, Utc};
@@ -14,55 +14,10 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-async fn person(state: &AppState, email: &str, name: &str) -> Client {
-    let mut client = Client::from_state(state.clone());
-    client.bootstrap().await;
-    let res = client.register(email, "test-pass-123", name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
-
 /// The tests run the passes themselves.
 fn by_hand(mut state: AppState) -> AppState {
     state.workers.reminders = None;
     state
-}
-
-struct World {
-    /// Owns the server.
-    ada: Client,
-    /// An ordinary member.
-    bob: Client,
-    server: String,
-    channel: String,
-}
-
-async fn world(state: &AppState) -> World {
-    let mut ada = person(state, "ada@example.com", "Ada").await;
-    let mut bob = person(state, "bob@example.com", "Bob").await;
-    let made = call(
-        &mut ada,
-        Method::POST,
-        "/api/servers",
-        json!({ "name": "Club" }),
-    )
-    .await;
-    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
-    let server = text(&made.body["id"]);
-    let channel = made.body["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["kind"] == "text")
-        .map(|c| text(&c["id"]))
-        .unwrap();
-    join(&mut ada, &server, &mut bob).await;
-    World {
-        ada,
-        bob,
-        server,
-        channel,
-    }
 }
 
 fn text(value: &Value) -> String {
@@ -81,17 +36,7 @@ async fn join(owner: &mut Client, server: &str, guest: &mut Client) {
     let invites = format!("/api/servers/{server}/invites");
     let invite = call(owner, Method::POST, &invites, json!({})).await;
     let code = text(&invite.body["code"]);
-    let joined = guest
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
-}
-
-async fn post(client: &mut Client, channel: &str, content: &str) -> String {
-    let path = format!("/api/channels/{channel}/messages");
-    let sent = call(client, Method::POST, &path, json!({ "content": content })).await;
-    assert_eq!(sent.status, StatusCode::CREATED, "{}", sent.body);
-    text(&sent.body["id"])
+    common::join_by_code(guest, &code).await;
 }
 
 async fn bookmark(client: &mut Client, method: Method, message: &str, body: Value) -> Response {
@@ -146,7 +91,7 @@ async fn save_due(pool: &PgPool, client: &mut Client, message: &str) {
     .unwrap();
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_newest_saved_comes_first_and_only_its_owner_sees_it(pool: PgPool) {
     let state = by_hand(common::state(pool));
     let World {
@@ -193,7 +138,7 @@ async fn the_newest_saved_comes_first_and_only_its_owner_sees_it(pool: PgPool) {
     assert_eq!(texts(&mut bob).await, [Some("first".to_owned())]);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_direct_message_names_the_other_person(pool: PgPool) {
     let state = by_hand(common::state(pool));
     let World {
@@ -216,7 +161,7 @@ async fn a_direct_message_names_the_other_person(pool: PgPool) {
 
 /// Nothing of a message leaks once access to it is lost, and its bookmark
 /// stays until its owner removes it.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_message_out_of_reach_stays_without_its_content(pool: PgPool) {
     let state = by_hand(common::state(pool));
     let World {
@@ -260,7 +205,7 @@ async fn a_message_out_of_reach_stays_without_its_content(pool: PgPool) {
 
 /// Who joins without the right to read the history does not read it through
 /// a bookmark from an earlier membership either.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_history_before_joining_stays_hidden(pool: PgPool) {
     let state = by_hand(common::state(pool));
     let World {
@@ -287,7 +232,7 @@ async fn the_history_before_joining_stays_hidden(pool: PgPool) {
     assert_eq!(refused.status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_501st_is_refused(pool: PgPool) {
     let state = by_hand(common::state(pool.clone()));
     let World {
@@ -321,7 +266,7 @@ async fn the_501st_is_refused(pool: PgPool) {
     save(&mut bob, &late).await;
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_reminder_is_set_moved_and_done(pool: PgPool) {
     let state = by_hand(common::state(pool));
     let World {
@@ -355,7 +300,7 @@ async fn a_reminder_is_set_moved_and_done(pool: PgPool) {
     assert_eq!(texts(&mut bob).await, [Some("plan".to_owned())]);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_due_reminder_goes_out_once_to_its_owner(pool: PgPool) {
     let state = by_hand(common::ws_state(pool.clone()));
     let addr = common::serve_ws_state(state.clone()).await;
@@ -407,7 +352,7 @@ async fn a_due_reminder_goes_out_once_to_its_owner(pool: PgPool) {
 
 /// The reminder of a message its owner can no longer read turns due in the
 /// list and tells nothing of the message.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_reminder_without_access_says_nothing(pool: PgPool) {
     let state = by_hand(common::ws_state(pool.clone()));
     let addr = common::serve_ws_state(state.clone()).await;

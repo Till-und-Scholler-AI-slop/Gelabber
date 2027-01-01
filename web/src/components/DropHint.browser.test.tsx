@@ -9,11 +9,11 @@ vi.mock("../gifs/queries.ts", () => ({
   useGifStatus: () => ({ data: { enabled: false } }),
 }));
 
-import { useSession } from "../auth/store.ts";
 import { Composer } from "./Composer.tsx";
 import { DropHint } from "./DropHint.tsx";
 import { Modal } from "./Modal.tsx";
 import { clearToasts, useToasts } from "./toasts.ts";
+import { signIn } from "../auth/session.testing.ts";
 
 const hint = () =>
   page.getByText("Zieh Dateien auf den Chat, um sie anzuhängen.");
@@ -22,19 +22,7 @@ const toasts = () => useToasts.getState().toasts.map((toast) => toast.message);
 beforeEach(() => {
   clearToasts();
   // The composer keeps its draft per signed-in account.
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "u1",
-      email: "ada@example.com",
-      name: "Ada",
-      username: "ada",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("u1", "Ada");
 });
 
 async function open({ signedIn = true, dialog = false } = {}) {

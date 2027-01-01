@@ -28,20 +28,13 @@ import type { Permission, ServerDetail } from "../servers/types.ts";
 import { LiveHint } from "./LiveHint.tsx";
 import { onLivePreviewFrame } from "./livePreviews.ts";
 import { applyVoiceSig, resetVoiceRoster } from "./roster.ts";
+import { fakeMember } from "../servers/fixtures.testing.ts";
 
-const member = (user_id: string, name: string) => ({
-  user_id,
-  name,
-  username: user_id,
-  avatar_url: null,
-  nickname: null,
-  server_avatar_url: null,
-  joined_at: "2026-09-13T00:00:00Z",
-  deactivated: false,
-  bot: false,
-  role: "member",
-  role_ids: [],
-});
+const member = (user_id: string, name: string) =>
+  fakeMember(user_id, name, {
+    username: user_id,
+    joined_at: "2026-09-13T00:00:00Z",
+  });
 const server = (permissions: Permission[] = ["join_voice"]) =>
   ({
     id: "s1",
@@ -226,27 +219,27 @@ describe("at the Live badge of the channel list", () => {
 });
 
 describe("in the header of a text channel", () => {
-  const pill = shown(".lr-live-pill");
+  const line = shown(".lr-live-hint");
 
-  it("is small in the pill, and larger on hover", async () => {
+  it("is small in the line under it, and larger on hover", async () => {
     current = 16;
-    await render(<LiveHint server={server()} variant="pill" />);
-    await expect.poll(pill).toBe(16);
+    await render(<LiveHint server={server()} />);
+    await expect.poll(line).toBe(16);
     await userEvent.hover(document.querySelector(".live-preview-thumb")!);
     await expect.poll(shown(".live-preview-card")).toBe(16);
     lp();
-    await expect.poll(pill).toBeNull();
+    await expect.poll(line).toBeNull();
     expect(document.querySelector(".live-preview-card")).toBeNull();
   });
 
-  it("is not asked for where the pill is hidden or names the own Live first", async () => {
+  it("is not asked for where the line is narrow or names the own Live first", async () => {
     current = 16;
     await page.viewport(500, 800);
-    const narrow = await render(<LiveHint server={server()} variant="pill" />);
+    const narrow = await render(<LiveHint server={server()} />);
     await narrow.unmount();
     await page.viewport(1280, 800);
     sig("p", "lena");
-    await render(<LiveHint server={server()} variant="pill" />);
+    await render(<LiveHint server={server()} />);
     await expect.element(page.getByText(/Du und Jonas/)).toBeVisible();
     expect(asked).not.toHaveBeenCalled();
   });

@@ -59,20 +59,28 @@ function path(channelId: string, kind: SharedKind, before: string | undefined) {
   return `/channels/${channelId}/${list}?${params}`;
 }
 
-export function useShared<K extends SharedKind>(channelId: string, kind: K) {
+/** The list, read on mount and again when a message changes it. With
+ *  `reads` false it only shows what the component above it reads. */
+export function useShared<K extends SharedKind>(
+  channelId: string,
+  kind: K,
+  reads = true,
+) {
   const client = useQueryClient();
   const userId = useUserId();
   const generation = scopeGeneration();
   useEffect(
     () =>
-      attachSharedRefresh(
-        client,
-        { userId, generation },
-        channelId,
-        kind,
-        getGateway(),
-      ),
-    [client, userId, generation, channelId, kind],
+      reads
+        ? attachSharedRefresh(
+            client,
+            { userId, generation },
+            channelId,
+            kind,
+            getGateway(),
+          )
+        : undefined,
+    [client, userId, generation, channelId, kind, reads],
   );
   return useInfiniteQuery({
     queryKey: sharedKey({ userId, generation }, channelId, kind),
@@ -83,7 +91,7 @@ export function useShared<K extends SharedKind>(channelId: string, kind: K) {
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (page) => page.before,
     enabled: userId.length > 0,
-    refetchOnMount: "always",
+    refetchOnMount: reads ? "always" : false,
     retry: false,
   });
 }
@@ -94,7 +102,7 @@ export function attachSharedRefresh(
   stamp: ScopeStamp,
   channelId: string,
   kind: SharedKind,
-  gateway: Pick<Gateway, "onEvent" | "onGap" | "onReady" | "onResync">,
+  gateway: Pick<Gateway, "onEvent" | "onGap" | "onCaughtUp" | "onResync">,
 ): () => void {
   const queryKey = sharedKey(stamp, channelId, kind);
   const refresh = () => void client.invalidateQueries({ queryKey });
@@ -112,7 +120,7 @@ export function attachSharedRefresh(
     gateway.onGap((gap) => {
       if (gap.c === channelId) refresh();
     }),
-    gateway.onReady(refresh),
+    gateway.onCaughtUp(refresh),
     gateway.onResync(refresh),
   ];
   return () => {

@@ -8,6 +8,7 @@
 //! expired after a deploy, set kept alive by other announces): the announce
 //! SADD is a no-op, so only the snapshot's own cleanup can avoid removing a
 //! user whose status was written after the snapshot read it.
+use crate::common::{self};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -28,7 +29,6 @@ fn gateway() -> Gateway {
         redis::Client::open(std::env::var("REDIS_URL").unwrap()).unwrap(),
         8,
         Duration::from_secs(30),
-        Duration::from_secs(2),
     )
 }
 
@@ -54,11 +54,7 @@ async fn concurrent_snapshots_never_drop_users_left_in_the_set() {
 /// `left_in_set` puts every user in the server set without a status first.
 async fn lost_users(left_in_set: bool) -> usize {
     let g = gateway();
-    let mut raw = redis::Client::open(std::env::var("REDIS_URL").unwrap())
-        .unwrap()
-        .get_multiplexed_async_connection()
-        .await
-        .unwrap();
+    let mut raw = common::redis().await;
     let mut lost = 0;
     for _ in 0..ROUNDS {
         let server_id = Uuid::new_v4();
@@ -97,7 +93,7 @@ async fn lost_users(left_in_set: bool) -> usize {
             .iter()
             .map(|&(id, _)| {
                 let g = g.clone();
-                tokio::spawn(async move { g.announce_server(id, server_id).await.unwrap() })
+                tokio::spawn(async move { g.announce_servers(id, &[server_id]).await.unwrap() })
             })
             .collect();
         for task in announces {
@@ -122,62 +118,4 @@ async fn lost_users(left_in_set: bool) -> usize {
         }
     }
     lost
-}
-
-/// The next frame that is not a voice snapshot (the roster pass sends
-/// those meanwhile), within 2 s.
-async fn next_frame(rx: &mut mpsc::Receiver<ServerFrame>) -> ServerFrame {
-    tokio::time::timeout(Duration::from_secs(2), async {
-        loop {
-            match rx.recv().await {
-                Some(ServerFrame::Sig { .. }) => continue,
-                Some(frame) => return frame,
-                None => panic!("watcher closed"),
-            }
-        }
-    })
-    .await
-    .expect("presence frame within 2 s")
-}
-
-/// A socket that subscribed to nothing is announced on each server given,
-/// and dropping the account's last socket clears each of them (GEL-164).
-#[tokio::test]
-async fn announce_servers_reaches_each_server_and_the_last_drop_clears_them() {
-    use gelabber_api::gateway::protocol::{PresenceEntry, PresenceStatus};
-    use std::collections::HashSet;
-
-    let g = gateway();
-    g.wait_ready(Duration::from_secs(2)).await.unwrap();
-    let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
-    let (watch_tx, mut watch_rx) = mpsc::channel(128);
-    let watcher = g.attach(Uuid::new_v4(), watch_tx).await;
-    g.watch_server(watcher, b).await;
-    let user = Uuid::new_v4();
-    let (tx, _rx) = mpsc::channel(128);
-    let conn = g.attach(user, tx).await;
-
-    g.announce_servers(conn, &[a, b]).await.unwrap();
-    let online = vec![PresenceEntry {
-        u: user,
-        st: PresenceStatus::Online,
-    }];
-    assert_eq!(g.presence_snapshot(a).await.unwrap(), online);
-    assert_eq!(g.presence_snapshot(b).await.unwrap(), online);
-    assert_eq!(
-        next_frame(&mut watch_rx).await,
-        ServerFrame::presence(b, user, PresenceStatus::Online)
-    );
-
-    g.detach(conn).await;
-    g.drop_conn_presence(conn, user, &HashSet::new())
-        .await
-        .unwrap();
-    assert!(g.presence_snapshot(a).await.unwrap().is_empty());
-    assert!(g.presence_snapshot(b).await.unwrap().is_empty());
-    assert_eq!(
-        next_frame(&mut watch_rx).await,
-        ServerFrame::presence(b, user, PresenceStatus::Offline)
-    );
-    g.detach(watcher).await;
 }

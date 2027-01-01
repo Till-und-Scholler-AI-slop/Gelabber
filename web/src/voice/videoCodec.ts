@@ -229,10 +229,9 @@ async function probe(): Promise<Probed & { timedOut: boolean }> {
 }
 
 async function powerEfficient(contentType: string): Promise<boolean> {
-  const capabilities =
-    typeof navigator === "undefined" ? undefined : navigator.mediaCapabilities;
-  if (!capabilities?.encodingInfo) return false;
-  const info = await capabilities.encodingInfo({
+  const { mediaCapabilities } = navigator;
+  if (!mediaCapabilities?.encodingInfo) return false;
+  const info = await mediaCapabilities.encodingInfo({
     type: "webrtc",
     video: {
       contentType,
@@ -248,10 +247,9 @@ async function powerEfficient(contentType: string): Promise<boolean> {
 /** Whether the browser encodes VP9 in `VP9_SVC_MODE`. Chromium does so on
  * the CPU, so `powerEfficient` is not asked. */
 async function layeredVp9(): Promise<boolean> {
-  const capabilities =
-    typeof navigator === "undefined" ? undefined : navigator.mediaCapabilities;
-  if (!capabilities?.encodingInfo) return false;
-  const info = await capabilities.encodingInfo({
+  const { mediaCapabilities } = navigator;
+  if (!mediaCapabilities?.encodingInfo) return false;
+  const info = await mediaCapabilities.encodingInfo({
     type: "webrtc",
     video: {
       contentType: "video/VP9",
@@ -268,10 +266,9 @@ async function layeredVp9(): Promise<boolean> {
 /** Whether the browser decodes `contentType` at 4K without dropping frames;
  * a CPU decoder that keeps up is as good as a hardware one. */
 async function smoothDecoding(contentType: string): Promise<boolean> {
-  const capabilities =
-    typeof navigator === "undefined" ? undefined : navigator.mediaCapabilities;
-  if (!capabilities?.decodingInfo) return false;
-  const info = await capabilities.decodingInfo({
+  const { mediaCapabilities } = navigator;
+  if (!mediaCapabilities?.decodingInfo) return false;
+  const info = await mediaCapabilities.decodingInfo({
     type: "webrtc",
     video: {
       contentType,

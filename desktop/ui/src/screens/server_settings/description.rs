@@ -1,17 +1,13 @@
-//! The server's one description (GEL-130, web pages/ServerDescriptionField.tsx),
-//! under Allgemein and in the directory's form.
+//! The rules of the server's one description (GEL-130, web
+//! pages/ServerDescriptionField.tsx), which the card of "Auftritt" edits and
+//! the directory shows.
 
-use egui::Ui;
 use gelabber_i18n::server_settings as texts;
 
-use super::directory::label;
 use crate::rules::{Failure, FormErrors};
-use crate::screens::settings::controls;
-use crate::text;
-use crate::theme::{Theme, space};
 
 /// `DESCRIPTION_MAX` of web/src/discover/rules.ts.
-const MAX: usize = 300;
+pub(super) const MAX: usize = 300;
 
 /// `validateDescription`: required once listed, one line of at most
 /// [`MAX`] characters.
@@ -35,7 +31,7 @@ pub(super) fn line(value: &str, max: usize) -> Option<&'static str> {
 }
 
 /// `oneLine`: pasted line breaks become spaces.
-fn one_line(value: &str) -> String {
+pub(super) fn one_line(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     let mut breaking = false;
     for ch in value.chars() {
@@ -70,46 +66,6 @@ pub(super) fn refused(errors: &mut FormErrors, failure: &Failure, order: &[&str]
             .fields
             .insert("description".into(), message(code).into());
     }
-}
-
-/// The label, the 88px field, the count, the hint and the error; true once
-/// it was edited.
-pub(super) fn field(
-    ui: &mut Ui,
-    id: &str,
-    value: &mut String,
-    hint: Option<&str>,
-    error: Option<&str>,
-) -> bool {
-    let c = Theme::of(ui.ctx()).c;
-    let width = ui.available_width();
-    label(ui, texts::directory_description());
-    let length = value.trim().chars().count();
-    let over = length > MAX;
-    let field = controls::textarea(
-        ui,
-        id,
-        texts::directory_description(),
-        value,
-        88.0,
-        error.is_some() || over,
-    );
-    let edited = field.changed();
-    if edited {
-        *value = one_line(value);
-    }
-    let count = texts::directory_description_count(length, MAX);
-    let said: Vec<&str> = [error, hint, Some(&*count)].into_iter().flatten().collect();
-    ui.ctx()
-        .accesskit_node_builder(field.id, |node| node.set_description(said.join(" ")));
-    let color = if over { c.danger } else { c.muted };
-    for (line, color) in [(Some(&*count), color), (hint, c.muted), (error, c.danger)] {
-        if let Some(line) = line {
-            ui.add_space(space::S1_5);
-            controls::paragraph(ui, line, text::META, color, width);
-        }
-    }
-    edited
 }
 
 #[cfg(test)]

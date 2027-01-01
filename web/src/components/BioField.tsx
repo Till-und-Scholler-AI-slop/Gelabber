@@ -23,12 +23,16 @@ export function BioField({
   onChange,
   error,
   placeholder,
+  placed = false,
 }: {
   id: string;
   value: string;
   onChange: (value: string) => void;
   error?: string | undefined;
   placeholder?: string | undefined;
+  /** In place on the profile card: as tall as its text, the count only once
+   * it matters. */
+  placed?: boolean;
 }) {
   const t = useT(settings);
   const tChat = useT(chat);
@@ -50,7 +54,9 @@ export function BioField({
     });
   };
   return (
-    <div className="ui-form-field">
+    <div
+      className={placed ? "ui-form-field bio-field--placed" : "ui-form-field"}
+    >
       <label htmlFor={id} className="ui-label">
         {t("card.bio")}
       </label>
@@ -60,7 +66,7 @@ export function BioField({
       <Textarea
         ref={input}
         id={id}
-        rows={4}
+        rows={placed ? 1 : 4}
         placeholder={placeholder}
         value={value}
         onChange={(event) => onChange(event.target.value)}
@@ -68,7 +74,7 @@ export function BioField({
         aria-describedby={[error ? `${id}-error` : null, countId]
           .filter(Boolean)
           .join(" ")}
-        className="resize-y"
+        className={placed ? undefined : "resize-y"}
       />
       {error ? (
         <p id={`${id}-error`} className="ui-field-error">
@@ -79,9 +85,10 @@ export function BioField({
         <p
           id={countId}
           className={length > BIO_MAX ? "ui-field-error" : "ui-hint"}
+          hidden={placed && length < BIO_MAX * 0.8}
         >
           {t("card.bio.count", {
-            // Strings: counts stay unformatted, as before.
+            // Strings: counts stay unformatted.
             length: String(length),
             max: String(BIO_MAX),
           })}

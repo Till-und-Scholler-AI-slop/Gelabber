@@ -7,7 +7,7 @@
       content="width=device-width, initial-scale=1.0, viewport-fit=cover"
     />
     <meta name="theme-color" content="#17191a" />
-    <title>Keine Verbindung · Gelabber</title>
+    <title>Keine Verbindung</title>
     <script>
       // The app's language, as index.html picks it: the one this device last
       // showed, else the browser's first German or English, else English.
@@ -29,7 +29,7 @@
         }
       }
       document.documentElement.lang = locale;
-      if (locale === "en") document.title = "No connection · Gelabber";
+      if (locale === "en") document.title = "No connection";
       // Same colours as the app: reuse the palette it cached for its own first
       // paint (theme/theme.ts). Anything unexpected keeps the dark default.
       try {
@@ -147,6 +147,10 @@
           retry();
         });
       addEventListener("online", retry);
+      // The network answered after the worker had given up on it (sw.js).
+      navigator.serviceWorker?.addEventListener("message", (event) => {
+        if (event.data?.type === "gelabber:answered") retry();
+      });
       // A phone can suspend this page while it is in the background and never
       // deliver `online`; check again when the user comes back to it.
       document.addEventListener("visibilitychange", () => {

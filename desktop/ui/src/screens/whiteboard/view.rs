@@ -7,8 +7,10 @@ use gelabber_client::BOARD_REACH;
 pub const MIN_SCALE: f32 = 0.25;
 pub const MAX_SCALE: f32 = 4.0;
 const STEP: f32 = 0.25;
-/// What "Alles zeigen" leaves free around everything, in screen px.
+/// What "Alles zeigen" leaves free around everything, in screen px, and
+/// how much of a small board at most.
 const MARGIN: f32 = 48.0;
+const MARGIN_SHARE: f32 = 0.08;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct View {
@@ -22,10 +24,11 @@ impl View {
     /// with 0, 0 in its middle.
     pub fn all(everything: Option<Rect>, size: Vec2) -> Self {
         let all = everything.unwrap_or(Rect::from_min_size(Pos2::ZERO, Vec2::ZERO));
-        let room = size - Vec2::splat(2.0 * MARGIN);
+        let margin = MARGIN.min(size.min_elem() * MARGIN_SHARE);
+        let room = size - Vec2::splat(2.0 * margin);
         let scale = (room.x / all.width().max(1.0))
             .min(room.y / all.height().max(1.0))
-            .clamp(MIN_SCALE, 1.0);
+            .clamp(0.01, 1.0);
         Self {
             corner: all.center() - size / scale / 2.0,
             scale,

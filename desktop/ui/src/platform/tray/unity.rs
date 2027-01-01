@@ -72,7 +72,7 @@ fn properties(count: u32) -> HashMap<&'static str, Value<'static>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::platform::testing::private_bus;
+    use gelabber_testing::private_bus;
     use zbus::MatchRule;
     use zbus::blocking::MessageIterator;
     use zbus::zvariant::OwnedValue;

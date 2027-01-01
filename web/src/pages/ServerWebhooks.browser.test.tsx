@@ -11,11 +11,11 @@ vi.mock("../api/client.ts", async (importOriginal) => ({
 vi.mock("../servers/clipboard.ts", () => ({ copyText: sent.copy }));
 
 import { ApiError } from "../api/client.ts";
-import { useSession } from "../auth/store.ts";
 import { ConfirmHost } from "../components/ConfirmHost.tsx";
 import { Toasts } from "../components/Toasts.tsx";
 import type { ServerDetail, Webhook } from "../servers/types.ts";
 import { WebhookList } from "./ServerWebhooks.tsx";
+import { signIn } from "../auth/session.testing.ts";
 
 const TOKEN = "gB7kq0Yp3vR9sT1uW5xZ2aC4dE6fG8hJ0kL2mN4pQ6r";
 const ADDRESS = `${window.location.origin}/api/webhooks/w1/${TOKEN}`;
@@ -62,19 +62,7 @@ beforeEach(() => {
     if (method === "DELETE") webhooks = [];
     return null;
   });
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "u1",
-      email: "ada@example.com",
-      name: "Ada",
-      username: "ada",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("u1", "Ada");
 });
 
 const show = () =>
@@ -89,12 +77,16 @@ const show = () =>
 const button = (name: string) =>
   page.getByRole("button", { name, exact: true });
 
+/** Picks `item` in the menu of the row of `name`. */
+const fromMenu = async (name: string, item: string) => {
+  await button(`Weitere Aktionen für ${name}`).click();
+  await page.getByRole("menuitem", { name: item }).click();
+};
+
 describe("the webhooks of a server (GEL-337)", () => {
   it("creates one for a text channel and shows its address this once", async () => {
     await show();
-    await expect
-      .element(page.getByText("Dieser Server hat noch keine Webhooks."))
-      .toBeVisible();
+    await expect.element(page.getByText("Noch keine Webhooks.")).toBeVisible();
     await button("Webhook erstellen").click();
     const dialog = page.getByRole("dialog", { name: "Webhook erstellen" });
     await dialog.getByRole("textbox", { name: "Name" }).fill(" Build ");
@@ -113,7 +105,7 @@ describe("the webhooks of a server (GEL-337)", () => {
     await expect.element(address).not.toBeInTheDocument();
 
     await expect
-      .element(page.getByText(/^#news · Adresse endet auf pQ6r · .*Ada/))
+      .element(page.getByTitle(/^Adresse endet auf pQ6r, .*Ada/))
       .toBeVisible();
     expect(document.body.innerHTML).not.toContain(TOKEN);
   });
@@ -142,7 +134,7 @@ describe("the webhooks of a server (GEL-337)", () => {
   it("renames one, allows its mentions, gives it a new address and deletes it", async () => {
     webhooks = [webhook("w1", "Build")];
     await show();
-    await button("Build bearbeiten").click();
+    await fromMenu("Build", "Webhook bearbeiten");
     const mentions = page.getByRole("switch", { name: /Erwähnungen erlauben/ });
     await mentions.click();
     await expect.element(mentions).toBeChecked();
@@ -150,7 +142,7 @@ describe("the webhooks of a server (GEL-337)", () => {
     await page.getByRole("textbox", { name: "Name" }).fill("Release");
     await button("Speichern").click();
 
-    await button("Neue Adresse für Release").click();
+    await fromMenu("Release", "Neue Adresse");
     await button("Neue Adresse").click();
     const address = page.getByRole("dialog", { name: "Adresse von Release" });
     await expect
@@ -159,23 +151,21 @@ describe("the webhooks of a server (GEL-337)", () => {
     await address.getByRole("button", { name: "Adresse kopieren" }).click();
     await address.getByRole("button", { name: "Fertig" }).click();
 
-    await button("Release löschen").click();
+    await fromMenu("Release", "Löschen");
     await button("Löschen").click();
-    await expect
-      .element(page.getByText("Dieser Server hat noch keine Webhooks."))
-      .toBeVisible();
+    await expect.element(page.getByText("Noch keine Webhooks.")).toBeVisible();
   });
 
   it("says who may allow mentions when it is refused", async () => {
     webhooks = [webhook("w1", "Build")];
     await show();
-    await button("Build bearbeiten").click();
+    await fromMenu("Build", "Webhook bearbeiten");
     const mentions = page.getByRole("switch", { name: /Erwähnungen erlauben/ });
     await expect.element(mentions).toBeVisible();
     sent.api.mockRejectedValue(new ApiError("permission_not_held", 403, ""));
     await mentions.click();
     await expect
-      .element(page.getByText(/wer selbst alle erwähnen darf/))
+      .element(page.getByText(/Dafür musst du selbst alle erwähnen dürfen/))
       .toBeVisible();
     await expect.element(mentions).not.toBeChecked();
   });

@@ -1,6 +1,6 @@
 import { useT } from "../i18n/catalog.ts";
 import { voiceSettings } from "../i18n/catalogs/voiceSettings.ts";
-import { Select } from "./settingsLayout.tsx";
+import { Select } from "../components/ui/Select.tsx";
 import {
   STREAM_PROFILES,
   VIDEO_FRAME_RATES,
@@ -37,7 +37,7 @@ export function StreamProfileFields({
   return (
     <>
       <div className="stream-quality-fields">
-        <Select
+        <Field
           id={`${name}-resolution`}
           label={t("quality.resolution")}
           value={automatic ? "auto" : String(height)}
@@ -52,11 +52,11 @@ export function StreamProfileFields({
             { id: "auto", label: t("quality.resolutionAuto") },
             ...VIDEO_RESOLUTIONS.map((resolution) => ({
               id: String(resolution),
-              label: resolution === 2160 ? "4K · 2160p" : `${resolution}p`,
+              label: resolution === 2160 ? "4K (2160p)" : `${resolution}p`,
             })),
           ]}
         />
-        <Select
+        <Field
           id={`${name}-fps`}
           label={t("quality.frameRate")}
           value={automatic ? "auto" : String(fps)}
@@ -78,18 +78,50 @@ export function StreamProfileFields({
           ]}
         />
       </div>
-      <ApplyNote apply={apply} />
+      <ApplyNote kind={kind} apply={apply} />
     </>
   );
 }
 
-function ApplyNote({ apply }: { apply: StreamApply }) {
+function Field({
+  id,
+  label,
+  value,
+  onChange,
+  options,
+}: {
+  id: string;
+  /** For assistive technology: the values say what they are. */
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  options: { id: string; label: string }[];
+}) {
+  return (
+    <Select
+      id={id}
+      aria-label={label}
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+    >
+      {options.map((option) => (
+        <option key={option.id} value={option.id}>
+          {option.label}
+        </option>
+      ))}
+    </Select>
+  );
+}
+
+/** What a running stream does not take over at once. */
+function ApplyNote({ kind, apply }: { kind: StreamKind; apply: StreamApply }) {
   const t = useT(voiceSettings);
-  if (apply === "live") {
-    return <p className="media-hint">{t("quality.appliedLive")}</p>;
-  }
-  if (apply === "next") {
-    return <p className="media-hint">{t("quality.appliesNext")}</p>;
-  }
-  return null;
+  if (apply !== "next") return null;
+  return (
+    <p className="media-hint">
+      {t(
+        kind === "camera" ? "quality.appliesNextCamera" : "quality.appliesNext",
+      )}
+    </p>
+  );
 }

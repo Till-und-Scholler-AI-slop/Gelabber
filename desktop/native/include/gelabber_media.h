@@ -2,8 +2,8 @@
  * Gelabber native media core: C ABI over libmediasoupclient + libwebrtc.
  *
  * Only this C surface leaves the shared library. libwebrtc, libmediasoupclient
- * and Chromium's libc++ stay hidden inside it so they cannot clash with the
- * libstdc++ that WebKitGTK/Tauri load into the same process. On Windows the
+ * and Chromium's libc++ stay hidden inside it so they cannot clash with a
+ * libstdc++ that the app or a driver loads into the same process. On Windows the
  * DLL links its own static C/C++ runtime for the same reason.
  *
  * Conventions
@@ -364,7 +364,9 @@ GM_API int gm_programs_set(gm_programs* programs, const char* id, const float* v
  * a stream that was playing ran dry or was cut back for being too far ahead.
  * Windows: WASAPI process loopback (Windows 10 2004 on), one client for ""
  * (all but this process's tree) or one per process tree of the chosen
- * binary; "streams" counts the clients. */
+ * binary; "streams" counts the clients. "state" is "interrupted" while ""
+ * has no client: Windows took it away, and it is opened again as soon as
+ * Windows lets it. */
 GM_API gm_source* gm_source_new_app_audio(gm_engine* engine, const char* options_json);
 /* Cameras: [{"id","name"}] (Linux: V4L2 devices; Windows: DirectShow; ids
  * are the module's unique ids). */

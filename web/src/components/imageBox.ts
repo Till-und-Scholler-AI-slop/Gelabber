@@ -14,9 +14,6 @@ export type ImageSize = { width: number; height: number };
 
 /** The largest box of a single picture, and the mosaic's width. */
 export const PICTURE_BOX = 400;
-/** Older name of the limits, kept for the row estimate's callers. */
-export const IMAGE_BOX_WIDTH = PICTURE_BOX;
-export const IMAGE_BOX_HEIGHT = PICTURE_BOX;
 /** Even a tiny picture stays a target to click (chat.css). */
 const IMAGE_BOX_MIN = 24;
 /** The most extreme shape a single box takes; beyond it, it crops. */

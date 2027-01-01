@@ -1,11 +1,13 @@
 //! "Über mich" as a form edits it (web BioField.tsx): the text, how much of
-//! it is used and the emoji button (GEL-87). The account's profile
-//! (card.rs) and the profile in a server (shell/server_profile.rs) have it.
+//! it is used and the emoji button (GEL-87). The profile in a server
+//! (shell/server_profile.rs) has it; the account's card
+//! (card_editor/face.rs) has the text in place and the same button.
 
 use egui::{Id, Rect, Ui, pos2, vec2};
 use gelabber_i18n::settings as texts;
 use uuid::Uuid;
 
+use super::card::BIO_MAX;
 use super::controls;
 use crate::icons::Icon;
 use crate::images::Images;
@@ -17,15 +19,14 @@ use crate::theme::{Theme, control};
 use crate::widgets::IconButton;
 use crate::widgets::field::layout_unit;
 
+/// The field's key in the window.
+const ID: &str = "bio";
+
 /// What a frame of the field does not keep.
 pub struct BioField<'a> {
-    /// The field's key in the window.
-    pub id: &'static str,
     /// Whose emoji the picker offers first.
     pub user: Uuid,
     pub placeholder: Option<&'a str>,
-    /// How many characters the server takes.
-    pub max: usize,
     pub error: Option<&'a str>,
 }
 
@@ -43,6 +44,55 @@ impl BioState {
     pub fn picking(&self) -> bool {
         self.emoji.is_some()
     }
+
+    /// The button at `rect` that opens the picker for the text field
+    /// `field`, and the picker; true when `text` changed. Drawn after the
+    /// field: a click elsewhere just took its focus away.
+    pub(super) fn emoji(
+        &mut self,
+        ui: &mut Ui,
+        images: &Images,
+        user: Uuid,
+        field: Id,
+        rect: Rect,
+        text: &mut String,
+    ) -> bool {
+        if std::mem::take(&mut self.focus) {
+            ui.memory_mut(|m| m.request_focus(field));
+        }
+        let label = gelabber_i18n::chat::composer_insert_emoji();
+        let button = IconButton::new(Icon::Smile, label)
+            .size(rect.width())
+            .icon_size(18.0)
+            .at(rect);
+        if ui.add(button).clicked() {
+            self.emoji = Some(Default::default());
+        }
+        let Some(picker) = &mut self.emoji else {
+            return false;
+        };
+        // Standard emoji only, in a server's profile too.
+        let own = OwnEmoji { list: &[], images };
+        let ctx = ui.ctx().clone();
+        match emoji::show(&ctx, ID, label, user, own, &[], picker) {
+            Some(PickerEvent::Picked { emoji, keep_open }) => {
+                emoji_usage::record(&ctx, user, &emoji, emoji_usage::Use::Insert);
+                insert_at_caret(&ctx, field, text, &emoji);
+                // With Shift the picker stays for the next one.
+                if !keep_open {
+                    self.emoji = None;
+                    self.focus = true;
+                }
+                true
+            }
+            Some(PickerEvent::Closed) => {
+                self.emoji = None;
+                self.focus = true;
+                false
+            }
+            None => false,
+        }
+    }
 }
 
 impl BioField<'_> {
@@ -56,27 +106,24 @@ impl BioField<'_> {
     ) -> bool {
         let c = Theme::of(ui.ctx()).c;
         let width = ui.available_width();
-        controls::paint(ui, ui.cursor().min, texts::card_bio(), text::UI, c.text);
-        ui.add_space(layout_unit(text::UI.line_px()) + 6.0);
+        let (style, color) = crate::widgets::field::label_look(&Theme::of(ui.ctx()));
+        controls::paint(ui, ui.cursor().min, texts::card_bio(), style, color);
+        ui.add_space(layout_unit(style.line_px()) + 6.0);
         let len = text.replace("\r\n", "\n").trim().chars().count();
-        let field = crate::widgets::field::field_id(self.id);
+        let field = crate::widgets::field::field_id(ID);
         let mut changed = controls::textarea_with(
             ui,
-            self.id,
+            ID,
             texts::card_bio(),
             text,
             100.0,
-            self.error.is_some() || len > self.max,
+            self.error.is_some() || len > BIO_MAX,
             controls::TextareaExtras {
                 placeholder: self.placeholder,
                 ..Default::default()
             },
         )
         .changed();
-        // After the field: a click elsewhere just took its focus away.
-        if std::mem::take(&mut state.focus) {
-            ui.memory_mut(|m| m.request_focus(field));
-        }
         if let Some(e) = self.error {
             ui.add_space(6.0);
             controls::paragraph(ui, e, text::META, c.danger, width);
@@ -87,44 +134,16 @@ impl BioField<'_> {
         controls::paint(
             ui,
             pos2(row.left(), row.center().y - text::META.line_px() / 2.0),
-            &texts::card_bio_count(len, self.max),
+            &texts::card_bio_count(len, BIO_MAX),
             text::META,
-            if len > self.max { c.danger } else { c.muted },
+            if len > BIO_MAX { c.danger } else { c.muted },
         );
-        let label = gelabber_i18n::chat::composer_insert_emoji();
-        let button = IconButton::new(Icon::Smile, label)
-            .size(control::SM)
-            .icon_size(18.0)
-            .at(Rect::from_min_size(
-                pos2(row.right() - control::SM, row.top()),
-                vec2(control::SM, control::SM),
-            ));
-        if ui.add(button).clicked() {
-            state.emoji = Some(Default::default());
-        }
+        let button = Rect::from_min_size(
+            pos2(row.right() - control::SM, row.top()),
+            vec2(control::SM, control::SM),
+        );
+        changed |= state.emoji(ui, images, self.user, field, button, text);
         ui.advance_cursor_after_rect(row);
-        // Standard emoji only, in a server's profile too.
-        if let Some(picker) = &mut state.emoji {
-            let own = OwnEmoji { list: &[], images };
-            let ctx = ui.ctx().clone();
-            match emoji::show(&ctx, self.id, label, self.user, own, &[], picker) {
-                Some(PickerEvent::Picked { emoji, keep_open }) => {
-                    emoji_usage::record(&ctx, self.user, &emoji, emoji_usage::Use::Insert);
-                    insert_at_caret(&ctx, field, text, &emoji);
-                    changed = true;
-                    // With Shift the picker stays for the next one.
-                    if !keep_open {
-                        state.emoji = None;
-                        state.focus = true;
-                    }
-                }
-                Some(PickerEvent::Closed) => {
-                    state.emoji = None;
-                    state.focus = true;
-                }
-                None => {}
-            }
-        }
         changed
     }
 }

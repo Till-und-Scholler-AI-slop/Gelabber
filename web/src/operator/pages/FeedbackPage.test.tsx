@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { formatDate } from "../../i18n/format.ts";
 import { setLocale } from "../../i18n/locale.ts";
 import type {
   FeedbackQuery,
@@ -44,8 +45,8 @@ vi.mock("../queries.ts", () => ({
   }),
   useOperatorRefresh: () => vi.fn(),
 }));
-vi.mock("../../components/ui/ChipGroup.tsx", () => ({
-  ChipGroup: (props: {
+vi.mock("../../components/ui/Strip.tsx", () => ({
+  Strip: (props: {
     label: string;
     value: string;
     options: { value: string; label: string }[];
@@ -57,6 +58,7 @@ vi.mock("../../components/ui/ChipGroup.tsx", () => ({
 
 import { ApiError } from "../../api/client.ts";
 import { FeedbackCard, FeedbackPage } from "./FeedbackPage.tsx";
+import { htmlText } from "../../html.testing.ts";
 
 const ago = (minutes: number) =>
   new Date(Date.now() - minutes * 60_000).toISOString();
@@ -106,11 +108,6 @@ beforeEach(() => {
 });
 afterEach(() => setLocale("de", { persist: false }));
 
-const text = (html: string) =>
-  html
-    .replace(/<[^>]+>/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
 const card = (props: Partial<Parameters<typeof FeedbackCard>[0]> = {}) =>
   renderToStaticMarkup(
     <FeedbackCard
@@ -155,7 +152,7 @@ describe("Feedback page", () => {
     expect(renderToStaticMarkup(<FeedbackPage />)).toContain("ui-skeleton");
     fixture.result = { isError: true };
     expect(renderToStaticMarkup(<FeedbackPage />)).toContain(
-      "Feedback konnte nicht geladen werden.",
+      "Feedback nicht geladen.",
     );
   });
 
@@ -184,11 +181,23 @@ describe("Feedback page", () => {
       .slice(1)
       .map((part) => `<article${part}`);
     expect(cards).toHaveLength(3);
-    expect(text(cards[0] ?? "")).toMatch(
+    expect(htmlText(cards[0] ?? "")).toMatch(
       /^Problem Tom tom@example\.org Antwort offen Mit Bild vor 5 Minuten Beim Bildschirm/,
     );
-    expect(text(cards[1] ?? "")).toMatch(/^Idee Besucher ada@example\.org vor/);
-    expect(text(cards[2] ?? "")).toMatch(/^Lob Gelöschtes Konto Antwort offen/);
+    expect(htmlText(cards[1] ?? "")).toMatch(
+      /^Idee Besucher ada@example\.org vor/,
+    );
+    expect(htmlText(cards[2] ?? "")).toMatch(
+      /^Lob Gelöschtes Konto Antwort offen/,
+    );
+    // The exact time on hover.
+    const [, at = "", title] =
+      /<time class="operator-feedback-when" dateTime="([^"]+)" title="([^"]+)"/.exec(
+        cards[0] ?? "",
+      ) ?? [];
+    expect(title).toBe(
+      formatDate(at, { dateStyle: "medium", timeStyle: "short" }),
+    );
     // Closed: a header button, nothing behind it yet.
     expect(cards[0]).toMatch(
       /<button type="button" id="[^"]+-head" class="operator-feedback-head" aria-expanded="false" aria-labelledby="([^"]+-line)">/,
@@ -224,7 +233,7 @@ describe("Feedback page", () => {
     const html = renderToStaticMarkup(<FeedbackPage entry="f9" />);
     expect(fixture.entryIds).toEqual(["f9"]);
     expect(html).toMatch(
-      /<section class="operator-feedback-mail" aria-labelledby="operator-feedback-mail"><h2 id="operator-feedback-mail" class="operator-feedback-mail-title">Aus der Mail<\/h2><article/,
+      /<section class="operator-feedback-mail" aria-labelledby="operator-feedback-mail"><h2 id="operator-feedback-mail" class="operator-feedback-mail-title">Aus der E-Mail<\/h2><article/,
     );
     expect(html).toContain('aria-expanded="true"');
     expect(html.indexOf("operator-feedback-mail")).toBeLessThan(
@@ -286,7 +295,7 @@ describe("an open feedback card", () => {
     expect(html).toMatch(
       /<button type="button" class="operator-feedback-image"><img src="\/api\/operator\/feedback\/f1\/image" alt="Angehängtes Bild"/,
     );
-    expect(text(html)).toContain(
+    expect(htmlText(html)).toContain(
       "Technische Angaben App Web-App System Linux Version 0.10.0 Sprache Deutsch Seite /s/home/c/sofa",
     );
     expect(html).toContain("<code>/s/home/c/sofa</code>");
@@ -332,32 +341,40 @@ describe("an open feedback card", () => {
         })),
       }),
     });
-    const thread = text(html.split("operator-feedback-thread")[1] ?? "");
-    expect(thread).toMatch(/Lena .* Mail verschickt Antwort m1/);
-    expect(thread).toMatch(/Lena .* Mail wird verschickt… Antwort m2/);
-    expect(html).toContain(
-      '<span class="ui-badge ui-badge--danger">Mail nicht zugestellt</span>',
+    const thread = htmlText(html.split("operator-feedback-thread")[1] ?? "");
+    expect(thread).toMatch(/Lena .* E-Mail verschickt Antwort m1/);
+    const at = /<time dateTime="([^"]+)"/.exec(
+      html.split("operator-feedback-thread")[1] ?? "",
+    )?.[1];
+    expect(thread).toContain(
+      formatDate(at ?? "", { dateStyle: "medium", timeStyle: "short" }),
     );
-    expect(text(html)).toContain("App Formular auf der Website System");
+    expect(thread).toMatch(/Lena .* E-Mail wird verschickt … Antwort m2/);
+    expect(html).toContain(
+      '<span class="ui-badge ui-badge--danger">E-Mail nicht zugestellt</span>',
+    );
+    expect(htmlText(html)).toContain(
+      "App Formular auf der Website System – keine Angabe",
+    );
   });
 
   it("puts the reply note per sender under the field", () => {
-    expect(text(card())).toContain(
-      "Antwort Tom sieht die Antwort unter Einstellungen → Feedback und bekommt eine Mail, dass es eine Antwort gibt.",
+    expect(htmlText(card())).toContain(
+      "Antwort Tom sieht die Antwort unter Einstellungen › Feedback und bekommt eine E-Mail, dass es eine Antwort gibt.",
     );
-    expect(text(card({ mail: false }))).toContain(
-      "Tom sieht die Antwort unter Einstellungen → Feedback. Antworten",
+    expect(htmlText(card({ mail: false }))).toContain(
+      "Tom sieht die Antwort unter Einstellungen › Feedback. Antworten",
     );
     const visitor = entry({
       sender: { type: "visitor", email: "ada@example.org", locale: "de" },
     });
-    expect(text(card({ entry: visitor }))).toContain(
-      "Geht per Mail an ada@example.org, mit deinem Text als Zitat.",
+    expect(htmlText(card({ entry: visitor }))).toContain(
+      "Geht per E-Mail an ada@example.org, mit deinem Text als Zitat.",
     );
     const off = card({ entry: visitor, mail: false });
     expect(off).not.toContain("<textarea");
     expect(off).toContain(
-      '<p class="operator-notice">Ohne Account-Mail erreicht eine Antwort diese Person nicht.</p>',
+      '<p class="operator-notice">Ohne E-Mail des Kontos erreicht eine Antwort diese Person nicht.</p>',
     );
     // The note describes the field.
     expect(card()).toMatch(/<textarea[^>]*aria-describedby="[^"]+-hint"/);
@@ -368,11 +385,11 @@ describe("an open feedback card", () => {
   });
 
   it("offers Erledigt on an open entry and Wieder öffnen on a done one", () => {
-    expect(text(card())).toMatch(/Erledigt$/);
+    expect(htmlText(card())).toMatch(/Erledigt$/);
     expect(card()).toContain('aria-label="Aktionen für Tom"');
     const done = card({
       entry: entry({ status: "done", done_at: ago(1) }),
     });
-    expect(text(done)).toMatch(/Wieder öffnen$/);
+    expect(htmlText(done)).toMatch(/Wieder öffnen$/);
   });
 });

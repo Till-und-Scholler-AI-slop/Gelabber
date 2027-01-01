@@ -16,13 +16,8 @@ impl Location {
         let (rest, fragment) = href.split_once('#').unwrap_or((href, ""));
         let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
         let path = if path.is_empty() { "/" } else { path };
-        let query = query
-            .split('&')
-            .filter(|p| !p.is_empty())
-            .map(|p| {
-                let (k, v) = p.split_once('=').unwrap_or((p, ""));
-                (decode(k), decode(v))
-            })
+        let query = url::form_urlencoded::parse(query.as_bytes())
+            .into_owned()
             .collect();
         Self {
             // With its query: `/discover` keeps its search in the route.
@@ -116,36 +111,6 @@ fn encode(s: &str) -> String {
         }
     }
     out
-}
-
-fn decode(s: &str) -> String {
-    let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            // Hex digits from the bytes: slicing the &str could split a
-            // multi-byte character and panic on hrefs like `%aé`.
-            b'%' if i + 2 < bytes.len() => {
-                match (hex_digit(bytes[i + 1]), hex_digit(bytes[i + 2])) {
-                    (Some(hi), Some(lo)) => {
-                        out.push(hi << 4 | lo);
-                        i += 3;
-                        continue;
-                    }
-                    _ => out.push(b'%'),
-                }
-            }
-            b'+' => out.push(b' '),
-            b => out.push(b),
-        }
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-fn hex_digit(b: u8) -> Option<u8> {
-    char::from(b).to_digit(16).map(|d| d as u8)
 }
 
 /// Where the user wanted to go while unsaved forms kept them (GEL-134).
@@ -362,6 +327,17 @@ impl Nav {
         }
     }
 
+    /// This entry opened something over the page before it, or over the
+    /// start page: it is taken back, and no way leads forward to it.
+    pub fn step_aside(&mut self) {
+        let before = (self.back.len() > self.before_sign_in)
+            .then(|| self.back.pop())
+            .flatten();
+        self.current = before.unwrap_or_else(|| Location::parse("/"));
+        self.changed = true;
+        self.unsaved = Unsaved::default();
+    }
+
     /// Back one entry; false when there is none.
     pub fn back(&mut self) -> bool {
         if self.back.last().is_some_and(|to| self.leaves_page(to)) && self.hold(Leaving::Back) {
@@ -420,7 +396,6 @@ impl Nav {
                         | Route::Whiteboard(_)
                         | Route::Dms
                         | Route::Friends
-                        | Route::DmRequests
                         | Route::OperatorMessages
                         | Route::Dm(_)
                         | Route::Discover(_)

@@ -32,10 +32,10 @@ import { useFormErrors } from "../auth/useFormErrors.ts";
 import { ActionRow } from "../components/ActionRow.tsx";
 import { CodeField } from "../components/CodeField.tsx";
 import { FormError } from "../components/FormError.tsx";
-import { GhostButton, Modal } from "../components/Modal.tsx";
+import { Modal } from "../components/Modal.tsx";
 import { QrCode } from "../components/QrCode.tsx";
 import { SubmitButton } from "../components/SubmitButton.tsx";
-import { Button } from "../components/ui/Button.tsx";
+import { Button, GhostButton } from "../components/ui/Button.tsx";
 import { CopyButton } from "../components/ui/CopyButton.tsx";
 import { PasswordField } from "../components/ui/PasswordField.tsx";
 import { useInlineStatus } from "../components/ui/useInlineStatus.ts";
@@ -43,7 +43,6 @@ import { translate, useT } from "../i18n/catalog.ts";
 import { auth } from "../i18n/catalogs/auth.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { settings } from "../i18n/catalogs/settings.ts";
-import { formatDate } from "../i18n/format.ts";
 import { copyText } from "../servers/clipboard.ts";
 
 /** The methods refetched: the date, and how many recovery codes are left. */
@@ -90,13 +89,12 @@ export function TwoFactorRow({
   };
   return (
     <ActionRow
-      section="two-factor"
+      setting="two-factor"
       title={t("security.twoFactor")}
       hint={
         twoFactor.since === null
           ? t("security.twoFactor.off")
           : t("security.twoFactor.on", {
-              date: formatDate(twoFactor.since),
               count: twoFactor.recovery_codes_left,
             })
       }
@@ -111,7 +109,7 @@ export function TwoFactorRow({
             {t("security.twoFactor.setUp")}
           </Button>
         ) : (
-          <div className="settings-action-row__buttons">
+          <>
             <Button
               size="sm"
               aria-describedby={describedBy}
@@ -126,7 +124,7 @@ export function TwoFactorRow({
             >
               {t("security.twoFactor.turnOff")}
             </Button>
-          </div>
+          </>
         )
       }
     >
@@ -161,7 +159,7 @@ type SetUpDialogProps = {
   provider: AuthProvider | null;
   /** The sign-in of an account without a password is too old: ask for a
    * fresh one first. */
-  confirmFirst?: boolean;
+  confirmFirst: boolean;
   onClose: () => void;
   onTurnedOn: () => void;
 };
@@ -171,11 +169,11 @@ type SetUpDialogProps = {
  * the owner out), the QR code with a first code of the app, the recovery
  * codes.
  */
-export function SetUpDialog({
+function SetUpDialog({
   open,
   hasPassword,
   provider,
-  confirmFirst = false,
+  confirmFirst,
   onClose,
   onTurnedOn,
 }: SetUpDialogProps) {
@@ -350,7 +348,7 @@ function groups(secret: string): string {
 }
 
 /** Step 2: the app scans the QR code and answers with its first code. */
-export function ScanStep({
+function ScanStep({
   setup,
   onCancel,
   onConfirmed,
@@ -390,7 +388,7 @@ export function ScanStep({
 }
 
 /** Step 3, and the end of "Neue Codes": the codes, shown only now. */
-export function RecoveryCodes({
+function RecoveryCodes({
   codes,
   onSaved,
   onDone,
@@ -467,7 +465,7 @@ function downloadCodes(codes: string[], email: string): void {
 }
 
 /** "Neue Codes": a code, then the ten new recovery codes. */
-export function NewCodesDialog({
+function NewCodesDialog({
   open,
   onClose,
   onCreated,
@@ -524,7 +522,7 @@ export function NewCodesDialog({
 }
 
 /** "Abschalten", with a code. */
-export function TurnOffDialog({
+function TurnOffDialog({
   open,
   onClose,
   onTurnedOff,

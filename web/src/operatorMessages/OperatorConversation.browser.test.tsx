@@ -14,6 +14,7 @@ import { cleanup, render } from "vitest-browser-react";
 // From the session module, as the app has it before its first request:
 // voice/diagnostics.ts imports it late, and a request on the wire when the
 // API client takes its session from it reads as stale (GEL-630).
+import { formatDate } from "../i18n/format.ts";
 import { useSession } from "../auth/session.ts";
 import "../components/ui/ui.css";
 import "../index.css";
@@ -22,12 +23,14 @@ import {
   OperatorConversationEntry,
   OperatorConversationPage,
 } from "./OperatorConversation.tsx";
+import { signIn } from "../auth/session.testing.ts";
 
 type Request = { method: string; path: string };
 
 const fixture = vi.hoisted(() => ({
   requests: [] as Request[],
   inbox: null as unknown as OperatorInbox,
+  refuses: false,
 }));
 
 const message = (
@@ -39,25 +42,14 @@ const message = (
 
 beforeEach(() => {
   fixture.requests = [];
+  fixture.refuses = false;
   fixture.inbox = {
     instance: "gelabber.example",
     contact: null,
     unread: 0,
     messages: [],
   };
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "lena",
-      email: "lena@example.com",
-      name: "Lena",
-      username: "lena",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("lena", "Lena");
   // The page is in front: what it shows is read.
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
   vi.stubGlobal(
@@ -69,6 +61,8 @@ beforeEach(() => {
       };
       fixture.requests.push(request);
       if (request.method === "PUT") {
+        if (fixture.refuses)
+          return Response.json({ error: "internal" }, { status: 500 });
         fixture.inbox = {
           ...fixture.inbox,
           unread: 0,
@@ -79,9 +73,7 @@ beforeEach(() => {
         };
         return new Response(null, { status: 204 });
       }
-      return new Response(JSON.stringify(fixture.inbox), {
-        headers: { "Content-Type": "application/json" },
-      });
+      return Response.json(fixture.inbox);
     }),
   );
 });
@@ -206,11 +198,7 @@ describe("the operators' conversation", () => {
       .toBeVisible();
     await expect.element(page.getByText("Offiziell")).toBeVisible();
     await expect
-      .element(
-        page.getByText(
-          "Nachrichten der Betreiber dieser Instanz. Antworten ist hier nicht möglich.",
-        ),
-      )
+      .element(page.getByText("Antworten geht hier nicht."))
       .toBeVisible();
     const items = page
       .getByRole("list", { name: "Nachrichten der Betreiber" })
@@ -222,6 +210,12 @@ describe("the operators' conversation", () => {
     expect(
       items.first().element().querySelector("time")?.getAttribute("datetime"),
     ).toBe("2026-12-14T10:00:00Z");
+    expect(items.first().element().textContent).toContain(
+      formatDate("2026-12-14T10:00:00Z", {
+        dateStyle: "medium",
+        timeStyle: "short",
+      }),
+    );
     expect(items.last().element().textContent).toContain("Alles wieder da.");
     // Nobody answers here.
     expect(page.getByRole("textbox").query()).toBeNull();
@@ -275,6 +269,27 @@ describe("the operators' conversation", () => {
     // Read again afterwards, and not marked a second time.
     await vi.waitFor(() => expect(reads()).toHaveLength(2));
     expect(marks()).toHaveLength(1);
+  });
+
+  // GEL-806
+  it("asks a server that refuses again only when the window comes back", async () => {
+    fixture.inbox = {
+      ...fixture.inbox,
+      unread: 1,
+      messages: [message("m1", "Hallo", false)],
+    };
+    fixture.refuses = true;
+    await renderAt("/d/operator");
+    await vi.waitFor(() => expect(reads()).toHaveLength(2));
+    // Long enough for the refusal to be drawn and answered.
+    for (let frame = 0; frame < 10; frame += 1)
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    expect(marks()).toHaveLength(1);
+
+    fixture.refuses = false;
+    window.dispatchEvent(new Event("focus"));
+    await vi.waitFor(() => expect(fixture.inbox.unread).toBe(0));
+    expect(marks()).toHaveLength(2);
   });
 
   it("marks nothing when everything is read already", async () => {

@@ -4,19 +4,17 @@
 //! ([`gelabber_client::store::State::detail`]); nothing here asks the
 //! server for anything.
 
-use egui::Context;
+use egui::{Context, Ui};
 use gelabber_i18n::{roles as role_texts, shell as texts};
 use uuid::Uuid;
 
 use super::{channel_sidebar, state};
 use crate::app::AppCtx;
-use crate::platform::update::{self, NoticeButton};
+use crate::notices::{self, NoticeButton};
 use crate::route::Route;
 
-/// Its place among the top notices.
+/// Its place among the notices.
 const KEY: &str = "gelabber-preview-notice";
-/// Below the shell's 52px header, as the other top notices.
-const TOP: f32 = 52.0 + 8.0;
 
 /// Previews `server` as "Alle Mitglieder" and `role` (`None`: "Alle
 /// Mitglieder" alone), and opens its workspace: the channel last open
@@ -55,17 +53,17 @@ fn shown(app: &AppCtx, route: &Route) -> Option<(Uuid, Option<Uuid>, String)> {
 /// "Vorschau als {Rolle}" with "Beenden" under the top bar, while the
 /// route's server is previewed: "Beenden" ends the preview and goes back
 /// to Server settings › Rollen with that role chosen.
-pub fn banner(ctx: &Context, app: &mut AppCtx, route: &Route) {
+pub fn banner(ui: &Ui, app: &mut AppCtx, route: &Route) {
+    let ctx = ui.ctx();
     let Some((server, role, name)) = shown(app, route) else {
         return;
     };
     let end = [NoticeButton {
         label: texts::preview_end(),
-        primary: true,
         external: false,
     }];
     let text = texts::preview_as(&name);
-    if update::paint_notice(ctx, KEY, TOP, &text, None, &end, true).is_some() {
+    if notices::said(ui, KEY, &text, &end, true).is_some() {
         app.client.end_preview();
         crate::screens::server_settings::open_role(ctx, app, server, role);
     }
@@ -81,13 +79,13 @@ mod tests {
 
     use crate::Launcher;
     use crate::app::testkit::{
-        ALLGEMEIN, FakeApi, HOME, MODERATION, Reply, click, click_role, launcher, lena, wait_for,
+        ALLGEMEIN, FakeApi, HOME, MODERATION, Reply, click, click_role, launcher, wait_for,
         wait_for_label, wait_until, wait_until_idle, workspace,
     };
     use crate::platform::paths::testing::TempConfig;
 
     const VOICE: &str = "00000000-0000-4000-8000-0000000000c2";
-    const SENDS_NOTHING: &str = "Vorschau: Hier wird nichts gesendet.";
+    const SENDS_NOTHING: &str = "Vorschau, nichts wird gesendet.";
 
     fn id(text: &str) -> Uuid {
         text.parse().expect("an id")
@@ -107,21 +105,10 @@ mod tests {
         h.state_mut().app().expect("the app").nav().route().path()
     }
 
-    /// [`workspace`] on a server of this version, which knows `create_invites`.
-    fn current(method: &str, path: &str, _: &str) -> Option<Reply> {
-        if (method, path) == ("GET", "/auth/session") {
-            return Some(Reply::json(json!({
-                "user": lena(), "csrf_token": "csrf", "operator": false,
-                "server_version": env!("CARGO_PKG_VERSION")
-            })));
-        }
-        workspace(method, path)
-    }
-
-    /// [`current`] where "Alle Mitglieder" also writes and joins voice
+    /// [`workspace`] where "Alle Mitglieder" also writes and joins voice
     /// channels, and #allgemein lets only Moderation write.
-    fn talking(method: &str, path: &str, body: &str) -> Option<Reply> {
-        let mut reply = current(method, path, body)?;
+    fn talking(method: &str, path: &str, _: &str) -> Option<Reply> {
+        let mut reply = workspace(method, path)?;
         let flags = json!([
             "view_channels",
             "create_invites",
@@ -156,7 +143,7 @@ mod tests {
     #[test]
     fn the_channel_list_shows_what_the_role_sees() {
         let _config = TempConfig::new("preview-sidebar");
-        let api = FakeApi::start(true, current);
+        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
         let mut h = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
         wait_for_label(&mut h, "spiele");
         wait_until_idle(&mut h);
@@ -184,18 +171,14 @@ mod tests {
     #[test]
     fn the_banner_ends_the_preview_back_in_the_role_editor() {
         let _config = TempConfig::new("preview-banner");
-        let api = FakeApi::start(true, current);
+        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
         let mut h = launcher(&api, &format!("/s/{HOME}/settings"));
         wait_for_label(&mut h, "Rollen");
         click_role(&mut h, A11y::Link, "Rollen");
         wait_until_idle(&mut h);
         click_role(&mut h, A11y::Button, "Stammgäste");
         wait_until_idle(&mut h);
-        // Stammgäste unlocks #spiele and is named in no other list.
-        assert!(has(&h, "#spiele"));
-        assert_eq!(h.query_all_by_label("Keine Kanäle").count(), 2);
-        h.get_by_label("Als diese Rolle ansehen").scroll_to_me();
-        h.run_steps(4);
+        click_role(&mut h, A11y::Button, "Weitere Aktionen für die Rolle");
         click(&mut h, "Als diese Rolle ansehen");
         wait_until(&mut h, "the server's workspace", |h| {
             path(h).starts_with(&format!("/s/{HOME}/c/"))

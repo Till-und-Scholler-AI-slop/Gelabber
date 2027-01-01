@@ -14,7 +14,7 @@ app", the parity part). What the README does not say:
   package `desktop/native/libwebrtc-packages.sha256` lists (`<key>` is its
   name without `.tar.zst`) from the `libwebrtc-packages` release, checks its
   SHA-256 and unpacks it; point `GELABBER_LIBWEBRTC_DIR` at `<dir>`.
-- **Stack.** Services through the `test-services` skill, a separate database
+- **Stack.** Services as `.claude/skills/test-services/SKILL.md` says, a separate database
   for parity, the API with the README's environment and `API_RATE_AUTH_PER_MIN=0` for local scene resets, Vite on port 5180 with
   `GELABBER_DEV_PUBLIC_PAGES`, then in `web/`: `node scripts/parity/seed.mjs`
   and `node scripts/parity/shots.mjs <web-dir>`. `GELABBER_PARITY_BROWSER`

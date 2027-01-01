@@ -1,7 +1,11 @@
 // Apply sequenced chat/server events and kick/ban errors to the query
 // cache. Message deletes land immediately; the list pin lives in MessagePane.
 
-import { useQueryClient, type QueryClient } from "@tanstack/react-query";
+import {
+  useQueryClient,
+  type Query,
+  type QueryClient,
+} from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
 
@@ -50,7 +54,6 @@ import { forgetVoiceServer } from "../voice/roster.ts";
 import { leaveVoice, useVoice } from "../voice/session.ts";
 import { getGateway, type GapRecovery, type Gateway } from "./client.ts";
 import { WHITEBOARD_REFUSED, type ChatEvent } from "./protocol.ts";
-import { shouldLeaveView } from "./leaveView.ts";
 import { translate } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
 import { auth } from "../i18n/catalogs/auth.ts";
@@ -101,19 +104,6 @@ export function isAccessChange(event: ChatEvent): boolean {
   );
 }
 
-/** Reads the server's detail and the server list again, after the caller's
- * own role or server writes of it have settled: the caller's rights and the
- * channels they see may have changed. An open channel that is gone sends
- * `ChannelPage` to the server's first channel. */
-export function applyAccessChange(
-  client: QueryClient,
-  userId: string,
-  generation: number,
-  serverId: string,
-): void {
-  refetchOnAccessChange(client, userId, generation, serverId);
-}
-
 /** How long a server stays quiet before its change is read (GEL-278). */
 export const ACCESS_CHANGE_QUIET_MS = 250;
 
@@ -122,7 +112,7 @@ const accessTimers = new WeakMap<
   Map<string, ReturnType<typeof setTimeout>>
 >();
 
-/** [`applyAccessChange`] once the server's changes have been quiet for
+/** [`refetchOnAccessChange`] once the server's changes have been quiet for
  * `ACCESS_CHANGE_QUIET_MS`: a burst of edits reads it once. */
 export function scheduleAccessChange(
   client: QueryClient,
@@ -141,7 +131,7 @@ export function scheduleAccessChange(
     key,
     setTimeout(() => {
       timers.delete(key);
-      applyAccessChange(client, userId, generation, serverId);
+      refetchOnAccessChange(client, userId, generation, serverId);
     }, ACCESS_CHANGE_QUIET_MS),
   );
 }
@@ -212,7 +202,7 @@ export function applyAccountDeleted(
 export const READY_SPREAD_MS = 1_000;
 
 const isHistory = (query: { queryKey: readonly unknown[] }) =>
-  query.queryKey[3] === "messages";
+  query.queryKey[3] === "messages" || query.queryKey[3] === "message-window";
 
 /**
  * Says on the window that a read the gateway started has landed: a recovery
@@ -236,13 +226,62 @@ export function attachRealtimeRecovery(
   let queued = false;
   let force = false;
   let running: Promise<void> | null = null;
-  /** The running round is still in its spread wait and has read nothing. */
+  /** The running round still waits, for the answers to the subscribes or in
+   * its spread, and has read nothing. */
   let spreading = false;
+  let offCaughtUp: (() => void) | undefined;
+  const caughtUp = () =>
+    new Promise<void>((done) => {
+      offCaughtUp = gateway.onCaughtUp(() => {
+        offCaughtUp?.();
+        done();
+      });
+    });
   let attempt = 0;
   let rediscover = gateway.pendingResync !== undefined;
   let discoveryVersion = 0;
   const pendingDms = new Set(gateway.dmDiscoveries());
   const alive = () => active && stampHolds(stamp);
+  const landing = new Map<Query, { round: boolean; done: Promise<void> }>();
+  /**
+   * Reads a query again once the read under way has landed. On the page's
+   * first connection that read missed no more than its successor will bring:
+   * cancelling it only shows the content later (GEL-1011). The round and the
+   * first subscribe of a topic share the second read.
+   *
+   * One that failed is sent again only by the round, and only if it was not
+   * tried again since: the page's own tries are bounded (GEL-1015).
+   */
+  const readAfterLanding = (query: Query, round: boolean): Promise<void> => {
+    const waiting = landing.get(query);
+    if (waiting) {
+      waiting.round ||= round;
+      return waiting.done;
+    }
+    const wait = { round, done: Promise.resolve() };
+    landing.set(query, wait);
+    wait.done = (async () => {
+      await query.promise?.catch(() => undefined);
+      landing.delete(query);
+      // Navigation may have replaced the bridge; the second read is still due.
+      if (!stampHolds(stamp)) return;
+      const { status, data, fetchFailureCount } = query.state;
+      if (
+        status === "error" &&
+        (fetchFailureCount > 1 || (!wait.round && data === undefined))
+      )
+        return;
+      await client.invalidateQueries(
+        {
+          queryKey: query.queryKey,
+          exact: true,
+          refetchType: isHistory(query) ? "active" : "all",
+        },
+        { cancelRefetch: true, throwOnError: false },
+      );
+    })();
+    return wait.done;
+  };
   const schedule = (newConnection = false) => {
     if (!alive()) return;
     force ||= newConnection;
@@ -275,33 +314,57 @@ export function attachRealtimeRecovery(
       const filters = {
         queryKey: ["user", stamp.userId, stamp.generation],
         predicate: (query: { queryKey: readonly unknown[] }) =>
-          ["messages", "servers", "dms"].includes(String(query.queryKey[3])),
+          isHistory(query) ||
+          ["servers", "dms"].includes(String(query.queryKey[3])),
       };
       const request = (async () => {
         // Every client of a restarted server reconnects within about a
         // second; a random wait spreads their refetches over another one.
         // Gap notices, resyncs and DM announcements that arrive meanwhile
         // join this round instead of starting a second one.
-        if (restart && readySpreadMs > 0) {
+        // The reads come after the answers to the subscribes, not beside
+        // them (GEL-1026).
+        const waits = gateway.catchingUp;
+        if (restart && (waits || readySpreadMs > 0)) {
           spreading = true;
-          try {
+          if (waits) await caughtUp();
+          if (readySpreadMs > 0)
             await new Promise((done) =>
               setTimeout(done, Math.random() * readySpreadMs),
             );
-          } finally {
-            spreading = false;
-          }
+          spreading = false;
           if (!alive() || attempt !== version) return;
         }
         snapshot();
-        // Cancel initial reads too: invalidateQueries alone shares a pending
-        // request without data, which may have started before the gap.
-        await client.cancelQueries(filters);
-        if (!alive() || attempt !== version) return;
         const skipped = (query: { queryKey: readonly unknown[] }) =>
           discover &&
           ["servers", "dms"].includes(String(query.queryKey[3])) &&
           query.queryKey[4] === "list";
+        const mayLand =
+          !gateway.reconnected && gaps.length === 0 && resync === undefined;
+        const underWay = new Set(
+          mayLand
+            ? client
+                .getQueryCache()
+                .findAll({ ...filters, fetchStatus: "fetching" })
+                // One between two tries has nothing to show: it starts over.
+                .filter(
+                  (query) =>
+                    !skipped(query) && query.state.fetchFailureCount === 0,
+                )
+            : [],
+        );
+        const landed = Promise.all(
+          [...underWay].map((query) => readAfterLanding(query, true)),
+        );
+        // Cancel initial reads too: invalidateQueries alone shares a pending
+        // request without data, which may have started before the gap.
+        await client.cancelQueries({
+          ...filters,
+          predicate: (query) =>
+            filters.predicate(query) && !underWay.has(query),
+        });
+        if (!alive() || attempt !== version) return;
         const options = { cancelRefetch: true, throwOnError: false };
         // Only histories on screen are read again. An inactive one stays
         // invalidated (live patches keep that flag), so it refetches when it
@@ -309,11 +372,14 @@ export function attachRealtimeRecovery(
         // Workspace lists and details are small and always read again: their
         // live patches do not keep the flag.
         await Promise.all([
+          landed,
           client.invalidateQueries(
             {
               ...filters,
               predicate: (query) =>
-                filters.predicate(query) && isHistory(query),
+                filters.predicate(query) &&
+                isHistory(query) &&
+                !underWay.has(query),
               refetchType: "active",
             },
             options,
@@ -324,7 +390,8 @@ export function attachRealtimeRecovery(
               predicate: (query) =>
                 filters.predicate(query) &&
                 !isHistory(query) &&
-                !skipped(query),
+                !skipped(query) &&
+                !underWay.has(query),
               refetchType: "all",
             },
             options,
@@ -462,21 +529,35 @@ export function attachRealtimeRecovery(
   const offFresh = gateway.onFresh((topic) => {
     const channel = topic.c;
     if (!alive() || !channel) return;
-    void client
-      .invalidateQueries(
-        {
-          queryKey: messageKeys.channel(
-            stamp.userId,
-            stamp.generation,
-            channel,
-          ),
-          refetchType: "active",
-        },
-        { cancelRefetch: true, throwOnError: false },
-      )
-      .then(() => {
-        if (alive()) announceRead({ channel });
-      });
+    const queryKey = messageKeys.channel(
+      stamp.userId,
+      stamp.generation,
+      channel,
+    );
+    const query = client.getQueryCache().find({ queryKey, exact: true });
+    const under = query?.state.fetchStatus === "fetching";
+    const failed =
+      !under &&
+      query?.state.status === "error" &&
+      query.state.data === undefined;
+    const read =
+      under && !gateway.reconnected
+        ? readAfterLanding(query, false)
+        : failed && spreading && running
+          ? // The round about to start reads it, and once is enough.
+            running.catch(() => undefined)
+          : client.invalidateQueries(
+              { queryKey, refetchType: "active" },
+              { cancelRefetch: true, throwOnError: false },
+            );
+    for (const window of client.getQueryCache().findAll({
+      queryKey: messageKeys.window(stamp.userId, stamp.generation, channel),
+      type: "active",
+    }))
+      void readAfterLanding(window, false);
+    void read.then(() => {
+      if (alive()) announceRead({ channel });
+    });
   });
   const offReady = gateway.onReady(() => schedule(true));
   const offResync = gateway.onResync(() => {
@@ -495,6 +576,7 @@ export function attachRealtimeRecovery(
     schedule();
   return () => {
     active = false;
+    offCaughtUp?.();
     offGap();
     offFresh();
     offReady();
@@ -634,7 +716,7 @@ export function applyGatewayEvent(
   // After an ownership move, the new owner's rights and the old owner's
   // role changed too.
   if (isOwnerChange(event)) {
-    applyAccessChange(client, userId, generation, event.s);
+    refetchOnAccessChange(client, userId, generation, event.s);
     return null;
   }
   const member = changedMember(event);
@@ -710,7 +792,8 @@ export function useRealtimeBridge(
       dropVoice(serverId);
       onSelfRemoved?.(serverId);
       notify(removalNotice(removal));
-      if (shouldLeaveView(viewingServerId, serverId)) {
+      // A removal from one server must not take the user out of another.
+      if (viewingServerId === serverId) {
         forgetServer(client, userId, serverId, { keepDetail: true });
         void navigate({ to: "/", replace: true, ignoreBlocker: true }).then(
           () => {
@@ -765,7 +848,7 @@ export function useRealtimeBridge(
         if (!applyServerBlocked(client, userId, generation, serverId)) return;
         onSelfRemoved?.(serverId);
         notify(translate(auth, "error.serverBlocked"));
-        if (shouldLeaveView(viewingServerId, serverId))
+        if (viewingServerId === serverId)
           void navigate({ to: "/", replace: true, ignoreBlocker: true });
       }
     });

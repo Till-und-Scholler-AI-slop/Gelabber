@@ -4,25 +4,22 @@
 //! gone at its end by the clock.
 
 use chrono::Utc;
-use egui::{Context, Rangef};
+use egui::Ui;
 use gelabber_client::{JoinsPause, OpState};
 use gelabber_i18n::servers;
 
 use crate::app::AppCtx;
-use crate::platform::update::{self, NoticeButton};
+use crate::notices::{self, NoticeButton};
 use crate::route::Route;
 use crate::screens::chat::time::format_when;
 
-/// Its place among the top notices.
+/// Its place among the notices.
 const KEY: &str = "gelabber-joins-pause";
-/// Below the shell's 52px header, as the other top notices.
-const TOP: f32 = 52.0 + 8.0;
-/// Between it and a notice above it.
-const GAP: f32 = 8.0;
 
 /// Shows the banner while the route's server pauses its ways in; a preview
 /// of the server as a role (GEL-110) shows none.
-pub fn banner(ctx: &Context, app: &mut AppCtx, route: &Route) {
+pub fn banner(ui: &Ui, app: &mut AppCtx, route: &Route) {
+    let ctx = ui.ctx();
     let Some(server) = route.server() else {
         return;
     };
@@ -53,16 +50,11 @@ pub fn banner(ctx: &Context, app: &mut AppCtx, route: &Route) {
         (None, false) => servers::joins_paused_open().to_owned(),
         (None, true) => servers::joins_paused_open_dms().to_owned(),
     };
-    // Under the notices above it, as the operator's notice stacks.
-    let middle = ctx.content_rect().center().x;
-    let top = super::top_notices::bottom_over_others(ctx, Rangef::new(middle, middle), KEY)
-        .map_or(TOP, |bottom| (bottom + GAP).max(TOP));
     let resume = [NoticeButton {
         label: servers::joins_resume(),
-        primary: true,
         external: false,
     }];
-    if update::paint_notice(ctx, KEY, top, &text, None, &resume, !busy).is_some() && !busy {
+    if notices::said(ui, KEY, &text, &resume, !busy).is_some() {
         app.client.resume_joins(server);
     }
 }
@@ -77,10 +69,11 @@ mod tests {
     use serde_json::{Value, json};
 
     use crate::app::testkit::{
-        FakeApi, HOME, Reply, click, click_role, launcher, lena, wait_for, wait_for_label,
+        FakeApi, HOME, Reply, click, click_role, launcher, wait_for, wait_for_label,
         wait_until_idle, workspace,
     };
     use crate::platform::paths::testing::TempConfig;
+    use crate::screens::shell::overlays;
 
     /// [`workspace`] whose server carries `pause` as `joins_pause`, in the
     /// list entry and the detail.
@@ -88,12 +81,6 @@ mod tests {
         pause: Arc<Mutex<Value>>,
     ) -> impl Fn(&str, &str, &str) -> Option<Reply> + Send + Sync + 'static {
         move |method, path, _| {
-            if (method, path) == ("GET", "/auth/session") {
-                return Some(Reply::json(json!({
-                    "user": lena(), "csrf_token": "csrf", "operator": false,
-                    "server_version": env!("CARGO_PKG_VERSION")
-                })));
-            }
             let mut reply = workspace(method, path)?;
             match &mut reply.body {
                 Value::Array(servers) => {
@@ -110,11 +97,11 @@ mod tests {
         }
     }
 
-    /// GEL-157: the server menu pauses every way in for the length chosen,
+    /// GEL-157: the question pauses every way in for the length chosen,
     /// with new direct messages if asked; the banner says until when, and
     /// "Fortsetzen" resumes them.
     #[test]
-    fn joins_are_paused_from_the_menu_and_resumed_from_the_banner() {
+    fn joins_are_paused_and_resumed_from_the_banner() {
         let _config = TempConfig::new("joins-pause");
         let pause = Arc::new(Mutex::new(Value::Null));
         let sent = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
@@ -137,15 +124,14 @@ mod tests {
         wait_for_label(&mut h, "allgemein");
         wait_until_idle(&mut h);
         assert!(h.query_by_label_contains("pausiert").is_none());
-        click_role(&mut h, A11y::DisclosureTriangle, "Wohnzimmer");
-        wait_for_label(&mut h, "Beitritte pausieren…");
-        click(&mut h, "Beitritte pausieren…");
+        let server = HOME.parse().expect("id");
+        overlays::ask(&h.ctx, overlays::Question::pause_joins(server));
         wait_for_label(&mut h, "Beitritte pausieren");
-        click_role(&mut h, A11y::RadioButton, "6 Stunden");
+        click_role(&mut h, A11y::RadioButton, "6 Std.");
         click_role(
             &mut h,
             A11y::CheckBox,
-            "Auch neue Direktnachrichten zwischen Mitgliedern pausieren, die nicht befreundet sind",
+            "Auch Direktnachrichten unter Nicht-Freunden pausieren",
         );
         click_role(&mut h, A11y::Button, "Pausieren");
         wait_for(&mut h, "the pause", |_| !sent.lock().is_empty());
@@ -160,7 +146,7 @@ mod tests {
             .and_then(|t| t.parse().ok())
             .expect("the end");
         let banner = format!(
-            "Beitritte und neue Direktnachrichten pausiert bis {}",
+            "Beitritte und Direktnachrichten pausiert bis {}",
             crate::screens::chat::time::format_when(until, chrono::Utc::now())
         );
         wait_for_label(&mut h, &banner);
@@ -181,11 +167,11 @@ mod tests {
         for (pause, shown) in [
             (
                 json!({"until": null, "dms": false}),
-                Some("Beitritte pausiert, bis du sie fortsetzt"),
+                Some("Beitritte pausiert"),
             ),
             (
                 json!({"until": null, "dms": true}),
-                Some("Beitritte und neue Direktnachrichten pausiert, bis du sie fortsetzt"),
+                Some("Beitritte und neue Direktnachrichten pausiert"),
             ),
             (json!({"until": ended, "dms": false}), None),
         ] {

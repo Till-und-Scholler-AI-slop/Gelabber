@@ -3,7 +3,7 @@
 //! allowlisted origin, GIFs as ordinary messages in channels and DMs, and
 //! the GIFs an account keeps (GEL-351).
 
-use crate::common;
+use crate::common::{self, create_server, join, registered as user, text_channel_id};
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -15,16 +15,14 @@ use axum::http::header::{CONTENT_TYPE, COOKIE, ETAG, IF_NONE_MATCH, LOCATION};
 use axum::http::{HeaderMap, Method, Request, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use futures_util::{SinkExt, StreamExt};
 use gelabber_api::config::GifConfig;
 use gelabber_api::{AppState, Config};
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use tokio_tungstenite::tungstenite::Message as WsMessage;
-use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tower::ServiceExt;
 
 use common::Client;
+use common::ws::{connect, send, until};
 
 const KEY: &str = "test-klipy-key";
 const WEBP: &[u8] = b"RIFF\x10\x00\x00\x00WEBPVP8 fake";
@@ -61,7 +59,6 @@ async fn feed(
     State(klipy): State<Klipy>,
     Path((key, kind)): Path<(String, String)>,
     Query(query): Query<Vec<(String, String)>>,
-    headers: HeaderMap,
 ) -> Response {
     let q = query
         .iter()
@@ -73,7 +70,6 @@ async fn feed(
         .lock()
         .unwrap()
         .push(format!("GET {key} {kind} {q}"));
-    let _ = headers;
     let title = query
         .iter()
         .find(|(k, _)| k == "q")
@@ -221,32 +217,9 @@ fn app_state_with_cache(
     AppState::with_pool(&config, pool).expect("state")
 }
 
-async fn user(state: &AppState, email: &str, name: &str) -> Client {
-    let mut client = Client::with_state(state.clone());
-    client.bootstrap().await;
-    let res = client.register(email, "test-pass-123", name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
-
 async fn text_channel(client: &mut Client) -> String {
-    let res = client
-        .send(
-            Method::POST,
-            "/api/servers",
-            Some(json!({ "name": "Team" })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    res.body["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|ch| ch["kind"] == "text")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned()
+    let res = create_server(client, "Team").await;
+    text_channel_id(&res)
 }
 
 fn media_path(url: &str) -> String {
@@ -255,7 +228,7 @@ fn media_path(url: &str) -> String {
     format!("/api/gifs/media?{}", encoded.finish())
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn without_a_key_gifs_are_off_and_nothing_is_relayed(pool: PgPool) {
     let state = app_state(pool, None, &[]);
     let mut ada = user(&state, "ada@example.com", "Ada").await;
@@ -283,7 +256,7 @@ async fn without_a_key_gifs_are_off_and_nothing_is_relayed(pool: PgPool) {
     assert_eq!(res.body["fields"]["gif"], "unavailable");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn routes_require_a_session(pool: PgPool) {
     let klipy = klipy().await;
     let state = app_state(pool, Some(&klipy), &[]);
@@ -309,7 +282,7 @@ async fn routes_require_a_session(pool: PgPool) {
     assert!(klipy.seen().is_empty());
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn trending_and_search_are_relayed_without_exposing_the_key(pool: PgPool) {
     let klipy = klipy().await;
     let state = app_state(pool, Some(&klipy), &[]);
@@ -376,7 +349,7 @@ async fn trending_and_search_are_relayed_without_exposing_the_key(pool: PgPool) 
     assert_eq!(klipy.seen().len(), 2, "invalid requests stay local");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn search_and_trending_pages_are_shared_through_the_cache(pool: PgPool) {
     let klipy = klipy().await;
     let key = format!("cache-{}", uuid::Uuid::new_v4().simple());
@@ -429,7 +402,7 @@ async fn search_and_trending_pages_are_shared_through_the_cache(pool: PgPool) {
     ));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn search_has_its_own_rate_limit(pool: PgPool) {
     let klipy = klipy().await;
     let state = app_state(pool, Some(&klipy), &[("API_RATE_GIF_PER_MIN", "2")]);
@@ -444,7 +417,7 @@ async fn search_has_its_own_rate_limit(pool: PgPool) {
     assert_eq!(klipy.seen().len(), 2);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_gif_is_sent_as_its_own_message(pool: PgPool) {
     let klipy = klipy().await;
     let state = app_state(pool, Some(&klipy), &[]);
@@ -530,7 +503,7 @@ async fn a_gif_is_sent_as_its_own_message(pool: PgPool) {
 /// #581: Klipy's search results name a GIF `<slug>--<token>`, which its
 /// items lookup does not know. A GIF picked from a search must still send,
 /// stored under its base slug; the share trigger keeps the token.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_gif_picked_from_search_results_is_sent(pool: PgPool) {
     let klipy = klipy().await;
     let state = app_state(pool, Some(&klipy), &[]);
@@ -587,7 +560,7 @@ async fn a_gif_picked_from_search_results_is_sent(pool: PgPool) {
 
 /// A real slug that only looks like `<slug>--<token>` is sent as itself,
 /// even when Klipy also knows the shorter slug (#581 review).
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_slug_with_a_double_dash_is_kept_when_klipy_knows_it(pool: PgPool) {
     let klipy = klipy().await;
     let state = app_state(pool, Some(&klipy), &[]);
@@ -608,7 +581,7 @@ async fn a_slug_with_a_double_dash_is_kept_when_klipy_knows_it(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_gif_can_be_sent_in_a_dm(pool: PgPool) {
     let klipy = klipy().await;
     let state = app_state(pool, Some(&klipy), &[]);
@@ -637,7 +610,7 @@ async fn a_gif_can_be_sent_in_a_dm(pool: PgPool) {
     assert_eq!(res.body["messages"][0]["gif"]["slug"], "hello-hi-662");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn media_is_streamed_only_from_the_allowed_origin(pool: PgPool) {
     let klipy = klipy().await;
     let state = app_state(pool, Some(&klipy), &[]);
@@ -711,7 +684,7 @@ fn api_count(klipy: &Klipy) -> usize {
         .count()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn media_loads_have_their_own_rate_limit(pool: PgPool) {
     let klipy = klipy().await;
     let state = app_state(
@@ -751,7 +724,7 @@ async fn media_loads_have_their_own_rate_limit(pool: PgPool) {
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn provider_failures_are_upstream_errors_not_the_users_limit(pool: PgPool) {
     let klipy = klipy().await;
     let state = app_state(pool, Some(&klipy), &[]);
@@ -773,7 +746,7 @@ async fn provider_failures_are_upstream_errors_not_the_users_limit(pool: PgPool)
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn klipys_429_pauses_every_klipy_call_and_says_so(pool: PgPool) {
     let klipy = klipy().await;
     let state = app_state(pool, Some(&klipy), &[]);
@@ -815,7 +788,47 @@ async fn klipys_429_pauses_every_klipy_call_and_says_so(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+/// A load whose body is not read yet: it holds its slot.
+async fn open_load(client: &Client, path: &str) -> Response {
+    let jar = client.jar.iter().map(|(k, v)| format!("{k}={v}"));
+    let request = Request::builder()
+        .uri(path)
+        .header(COOKIE, jar.collect::<Vec<_>>().join("; "))
+        .body(Body::empty())
+        .unwrap();
+    client.app.clone().oneshot(request).await.unwrap()
+}
+
+/// Many people load the GIF just posted in the same moment (GEL-1112): the
+/// 129th load gets its picture as soon as one of the others is through.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn a_load_past_the_limit_waits_for_a_free_slot(pool: PgPool) {
+    let klipy = klipy().await;
+    let state = app_state(pool, Some(&klipy), &[]);
+    let path = media_path(&format!("{}/media/a.webp", klipy.origin));
+    let mut held = Vec::new();
+    for name in ["Ada", "Bob", "Cem", "Dora"] {
+        let client = user(&state, &format!("{name}@example.com"), name).await;
+        for _ in 0..32 {
+            held.push(open_load(&client, &path).await);
+        }
+    }
+    assert!(held.iter().all(|res| res.status() == StatusCode::OK));
+    let emil = user(&state, "emil@example.com", "Emil").await;
+    let late = tokio::spawn({
+        let path = path.clone();
+        async move { open_load(&emil, &path).await }
+    });
+    // It waits until then, or is refused before.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    drop(held.pop());
+    let late = late.await.unwrap();
+    assert_eq!(late.status(), StatusCode::OK);
+    let picture = to_bytes(late.into_body(), 1 << 20).await.unwrap();
+    assert_eq!(picture, WEBP);
+}
+
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn oversized_media_is_refused_or_cut_off(pool: PgPool) {
     let klipy = klipy().await;
     let state = app_state(pool, Some(&klipy), &[]);
@@ -851,7 +864,7 @@ async fn oversized_media_is_refused_or_cut_off(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn sending_a_gif_needs_send_messages_before_klipy_is_asked(pool: PgPool) {
     let klipy = klipy().await;
     let state = app_state(pool, Some(&klipy), &[]);
@@ -866,33 +879,8 @@ async fn sending_a_gif_needs_send_messages_before_klipy_is_asked(pool: PgPool) {
         .await;
     let server = res.body;
     let server_id = server["id"].as_str().unwrap();
-    let channel = server["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|ch| ch["kind"] == "text")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let invite = owner
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server_id}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    let res = member
-        .send(
-            Method::POST,
-            &format!(
-                "/api/invites/{}/join",
-                invite.body["code"].as_str().unwrap()
-            ),
-            None,
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let channel = text_channel_id(&server);
+    join(&mut owner, &mut member, &server_id).await;
     let res = owner
         .send(
             Method::PATCH,
@@ -913,7 +901,7 @@ async fn sending_a_gif_needs_send_messages_before_klipy_is_asked(pool: PgPool) {
     assert!(klipy.seen().is_empty(), "{:?}", klipy.seen());
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn sending_a_gif_counts_against_the_gif_bucket(pool: PgPool) {
     let klipy = klipy().await;
     let state = app_state(pool, Some(&klipy), &[("API_RATE_GIF_PER_MIN", "1")]);
@@ -939,7 +927,7 @@ async fn sending_a_gif_counts_against_the_gif_bucket(pool: PgPool) {
 
 /// GEL-351: the text and the GIF are one message. Its text reads like any
 /// other (reply excerpt, edit), and may go while the GIF stays.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_gif_goes_out_together_with_text(pool: PgPool) {
     let klipy = klipy().await;
     let state = app_state(pool, Some(&klipy), &[]);
@@ -1015,7 +1003,7 @@ async fn favourite_slugs(client: &mut Client) -> Vec<String> {
         .collect()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn favourites_follow_the_account_and_open_without_klipy(pool: PgPool) {
     let klipy = klipy().await;
     let state = app_state(pool, Some(&klipy), &[]);
@@ -1064,7 +1052,7 @@ async fn favourites_follow_the_account_and_open_without_klipy(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_101st_favourite_is_refused_and_none_is_dropped(pool: PgPool) {
     let klipy = klipy().await;
     let state = app_state(pool.clone(), Some(&klipy), &[]);
@@ -1114,14 +1102,11 @@ async fn the_101st_favourite_is_refused_and_none_is_dropped(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_gif_message_reaches_subscribers_through_the_gateway(pool: PgPool) {
     let klipy = klipy().await;
     let state = app_state(pool, Some(&klipy), &[]);
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let router = gelabber_api::app(state.clone());
-    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let addr = common::serve_ws_state(state.clone()).await;
 
     let mut ada = user(&state, "ada@example.com", "Ada").await;
     let bob = user(&state, "bob@example.com", "Bob").await;
@@ -1135,38 +1120,9 @@ async fn a_gif_message_reaches_subscribers_through_the_gateway(pool: PgPool) {
         .await;
     let dm = res.body["id"].as_str().unwrap().to_owned();
 
-    let mut request = format!("ws://{addr}/ws").into_client_request().unwrap();
-    let cookie = format!("{}={}", common::SESSION, bob.jar[common::SESSION]);
-    request
-        .headers_mut()
-        .insert(COOKIE, cookie.parse().unwrap());
-    let (mut ws, _) = tokio_tungstenite::connect_async(request).await.unwrap();
-    let subscribe = json!({ "op": "s", "s": dm, "c": dm }).to_string();
-    ws.send(WsMessage::Text(subscribe.into())).await.unwrap();
-    let mut next = async || -> Value {
-        loop {
-            let frame = tokio::time::timeout(Duration::from_secs(5), ws.next())
-                .await
-                .expect("ws frame")
-                .expect("ws open")
-                .expect("ws ok");
-            if let WsMessage::Text(text) = frame {
-                let frame: Value = serde_json::from_str(text.as_str()).unwrap();
-                if frame["op"] == "h" {
-                    let pong = json!({ "op": "h" }).to_string();
-                    ws.send(WsMessage::Text(pong.into())).await.unwrap();
-                    continue;
-                }
-                return frame;
-            }
-        }
-    };
-    loop {
-        let frame = next().await;
-        if frame["op"] == "ok" && frame["c"] == dm {
-            break;
-        }
-    }
+    let mut ws = connect(addr, &bob).await;
+    send(&mut ws, json!({ "op": "s", "s": dm, "c": dm })).await;
+    until(&mut ws, |f| f["op"] == "ok" && f["c"] == dm).await;
 
     let posted = ada
         .send(
@@ -1176,12 +1132,7 @@ async fn a_gif_message_reaches_subscribers_through_the_gateway(pool: PgPool) {
         )
         .await;
     assert_eq!(posted.status, StatusCode::CREATED, "{}", posted.body);
-    let event = loop {
-        let frame = next().await;
-        if frame["op"] == "e" && frame["t"] == "c" && frame["c"] == dm {
-            break frame;
-        }
-    };
+    let event = until(&mut ws, |f| f["op"] == "e" && f["t"] == "c" && f["c"] == dm).await;
     assert_eq!(event["i"], posted.body["id"]);
     assert_eq!(event["d"]["content"], "");
     assert_eq!(event["d"]["gif"], posted.body["gif"]);

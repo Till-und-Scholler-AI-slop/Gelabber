@@ -2,25 +2,26 @@
 //! picture and roles, a new token, and deleting it. A token shows once, in
 //! the dialog of the call that made it.
 
-use egui::{Rect, Sense, Ui, UiBuilder, Vec2, pos2, vec2};
+use egui::{Rect, Sense, Ui, Vec2, pos2, vec2};
 use gelabber_client::{ApiError, Bot, BotToken, Member, ServerDetail};
 use gelabber_i18n::{common, server_settings as texts};
 use uuid::Uuid;
 
 use super::account_form::{Form, PictureChange, Pictured, Secret};
-use super::{Load, list_top, medium_date, medium_date_time, roles, row_frame};
+use super::dates::{medium_date, medium_date_time};
+use super::rows::{self, list_top, row_frame};
+use super::{Load, roles};
 use crate::app::AppCtx;
 use crate::bot_label::BotLabel;
-use crate::icons::Icon;
 use crate::platform::update::REPOSITORY;
 use crate::rules::{Failure, failure_message};
 use crate::screens::settings::controls::{self, Confirm, Status};
 use crate::screens::settings::me;
 use crate::screens::shell::common::line;
 use crate::task::{Pending, poll};
-use crate::text::{self, Block};
+use crate::text;
 use crate::theme::{Theme, control, space};
-use crate::widgets::{Avatar, Button, IconButton, InlineStatus, Link, Modal};
+use crate::widgets::{Avatar, Button, InlineStatus, Link, Modal, StatusTone};
 
 /// How many a server may have.
 const BOTS_MAX: usize = 10;
@@ -199,35 +200,26 @@ pub(super) fn section(
         return false;
     };
     let full = list.len() >= BOTS_MAX;
-    controls::row(ui, 12.0, 36.0, |ui| {
+    rows::list_head(ui, texts::bots_title(), |ui| {
         let create = Button::new(texts::bots_create()).small().disabled(full);
         if ui.add(create).clicked() {
             s.status.clear();
             s.dialog = Some(Dialog::new(None));
         }
-        let said = if full {
-            texts::bots_full().to_owned()
-        } else {
-            texts::bots_count(list.len(), BOTS_MAX)
-        };
-        let muted = Theme::of(ui.ctx()).c.muted;
-        let block = Block::single(ui, &said, controls::HINT, muted);
-        let (rect, read) = ui.allocate_exact_size(block.size(), Sense::hover());
-        block.paint(ui.painter(), rect.min);
-        crate::widgets::announce(&read, egui::Role::Label, &said);
         let docs = Link::new(texts::bots_docs())
             .style(controls::HINT)
             .external();
         if ui.add(docs).clicked() {
             let url = format!("{REPOSITORY}/blob/main/docs/native/bot-api.md");
-            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+            crate::platform::open_link(ui.ctx(), &url);
         }
     });
-    if let Some((m, t)) = s.status.current(ui) {
-        ui.add_space(space::S2);
+    let refused = s.status.current(ui);
+    if full || refused.is_some() {
+        let (m, t) = refused.unwrap_or_else(|| (texts::bots_full().into(), StatusTone::Neutral));
         ui.add(InlineStatus::new(Some(&m), t));
+        ui.add_space(space::S3);
     }
-    ui.add_space(14.0);
     if list.is_empty() {
         controls::hint(ui, texts::bots_empty());
         return false;
@@ -263,12 +255,11 @@ fn row(
     let may_change = member.is_none_or(|m| may_change(app, detail, m));
     let mut right = rect.right();
     if may_change {
-        let width = 3.0 * control::SM + 2.0 * 8.0;
         let place = Rect::from_min_size(
-            pos2(right - width, middle - control::SM / 2.0),
-            vec2(width, control::SM),
+            pos2(right - control::SM, middle - control::SM / 2.0),
+            Vec2::splat(control::SM),
         );
-        buttons(ui, s, bot, place);
+        menu(ui, s, bot, place);
         right = place.left() - 12.0;
     }
     let mut manage = false;
@@ -310,11 +301,10 @@ fn row(
         || texts::bots_unused().to_owned(),
         |at| texts::bots_used(&medium_date_time(at)),
     );
-    let about = format!("{created} · {used}");
     let label = BotLabel::of(ui, true);
     let label_w = crate::bot_label::width(label.as_ref());
     let name = line(ui, &bot.name, text::UI, c.text, (room - label_w).max(0.0));
-    let hint = line(ui, &about, controls::HINT, c.muted, room);
+    let hint = line(ui, &used, controls::HINT, c.muted, room);
     let y = middle - (name.height() + 2.0 + hint.height()) / 2.0;
     name.paint(ui.painter(), pos2(left, y));
     if let Some(label) = &label {
@@ -326,52 +316,58 @@ fn row(
         ui.make_persistent_id(("server-bot", bot.user_id)),
         Sense::hover(),
     );
-    crate::widgets::announce(&read, egui::Role::Label, &format!("{} {about}", bot.name));
-    if hint.width() >= room - 1.0 {
-        read.on_hover_text(&about);
-    }
+    crate::widgets::announce(&read, egui::Role::Label, &format!("{}, {used}", bot.name));
+    read.on_hover_text(created);
     manage
 }
 
-/// "Bearbeiten", "Neues Token" and "Löschen" of a row.
-fn buttons(ui: &mut Ui, s: &mut Bots, bot: &Bot, place: Rect) {
-    let busy = s.token.is_some() || s.deleting.is_some();
-    let layout = egui::Layout::left_to_right(egui::Align::Center);
-    controls::place(ui, UiBuilder::new().max_rect(place).layout(layout), |ui| {
-        ui.spacing_mut().item_spacing.x = 8.0;
-        let button = |ui: &mut Ui, icon, label: &str| {
-            let button = IconButton::new(icon, label)
-                .size(control::SM)
-                .disabled(busy);
-            ui.add(button).clicked()
-        };
-        if button(ui, Icon::Pencil, &texts::bots_edit_label(&bot.name)) {
+#[derive(Clone, Copy)]
+enum Pick {
+    Edit,
+    Token,
+    Delete,
+}
+
+/// "…" of a row: "Bearbeiten", "Neues Token" and "Löschen".
+fn menu(ui: &mut Ui, s: &mut Bots, bot: &Bot, place: Rect) {
+    let items = [
+        (common::edit(), Pick::Edit),
+        (texts::bots_token_confirm(), Pick::Token),
+        (common::delete(), Pick::Delete),
+    ];
+    let label = texts::more_actions_for(&bot.name);
+    let picked = rows::more_menu(ui, ("bot", bot.user_id), place, &label, &items, |pick| {
+        matches!(pick, Pick::Delete)
+    });
+    // One call at a time: its answer names the bot the question was about.
+    if s.token.is_some() || s.deleting.is_some() {
+        return;
+    }
+    let (key, title, message, confirm) = match picked {
+        None => return,
+        Some(Pick::Edit) => {
             s.status.clear();
             s.dialog = Some(Dialog::new(Some(bot)));
+            return;
         }
-        let mut ask = |ui: &Ui, key, title: &str, message, confirm| {
-            s.asking = Some(bot.user_id);
-            controls::ask(
-                ui.ctx(),
-                Confirm::danger(key, format!("{title}?"), Some(message), confirm),
-            );
-        };
-        let label = texts::bots_token_label(&bot.name);
-        if button(ui, Icon::Key, &label) {
-            let confirm = texts::bots_token_confirm();
-            ask(ui, NEW_TOKEN, &label, texts::bots_token_message(), confirm);
-        }
-        let label = texts::bots_delete_label(&bot.name);
-        if button(ui, Icon::Trash, &label) {
-            ask(
-                ui,
-                DELETE,
-                &label,
-                texts::bots_delete_message(),
-                common::delete(),
-            );
-        }
-    });
+        Some(Pick::Token) => (
+            NEW_TOKEN,
+            texts::bots_token_label(&bot.name),
+            texts::bots_token_message(),
+            texts::bots_token_confirm(),
+        ),
+        Some(Pick::Delete) => (
+            DELETE,
+            texts::bots_delete_label(&bot.name),
+            texts::bots_delete_message(),
+            common::delete(),
+        ),
+    };
+    s.asking = Some(bot.user_id);
+    controls::ask(
+        ui.ctx(),
+        Confirm::danger(key, format!("{title}?"), Some(message), confirm),
+    );
 }
 
 /// What a frame of the name dialog leads to.
@@ -447,10 +443,10 @@ impl Dialog {
                         change = change
                             .take()
                             .or(self.form.picture_row(ui, app, &of, saving));
-                        ui.add_space(space::S5);
+                        ui.add_space(space::S4);
                     }
                     let entered = self.form.name_field(ui, "server-bot-name");
-                    ui.add_space(space::S5);
+                    ui.add_space(space::S4);
                     let waiting = pending.then_some(waiting);
                     let (submitted, cancelled) = self.form.actions(ui, submit, waiting);
                     (entered || submitted, cancelled)
@@ -523,14 +519,14 @@ mod tests {
     use serde_json::{Value, json};
 
     use crate::app::testkit::{
-        FakeApi, HOME, LENA, Reply, click, click_last, click_node, id_of, launcher, wait_for,
-        wait_for_label, workspace,
+        FakeApi, HOME, LENA, Reply, click, click_last, launcher, wait_for, wait_for_label,
+        workspace,
     };
     use crate::platform::paths::testing::TempConfig;
     use crate::setup::Launcher;
 
     const WETTER: &str = "00000000-0000-4000-8000-0000000000b9";
-    const ABOUT: &str = "Erstellt von Lena am 01.12.2026 · Token noch nicht benutzt";
+    const NEW: &str = "Token noch nicht benutzt";
 
     fn bot(id: &str, name: &str) -> Value {
         json!({
@@ -606,7 +602,7 @@ mod tests {
     }
 
     fn settings() -> String {
-        format!("/s/{HOME}/settings")
+        super::super::testing::at("bots")
     }
 
     /// The token's field, while its dialog shows.
@@ -615,11 +611,27 @@ mod tests {
             .and_then(|n| n.accesskit_node().value())
     }
 
-    /// Scrolls to the button first: Bots is far down the page.
-    fn click_far(harness: &mut Harness<'_, Launcher>, label: &str) {
-        harness.get_by_label(label).scroll_to_me();
-        harness.run_steps(4);
-        click(harness, label);
+    /// Picks `item` in the menu "…" of `name`.
+    fn act(harness: &mut Harness<'_, Launcher>, name: &str, item: &str) {
+        click(harness, &format!("Weitere Aktionen für {name}"));
+        click_last(harness, Role::Button, item);
+    }
+
+    #[test]
+    fn the_documentation_opens_in_the_browser() {
+        let _config = TempConfig::new("server-bots-docs");
+        let opened = crate::platform::open_testing::Recording::start();
+        let api = api(&Sent::default(), Vec::new());
+        let mut harness = launcher(&api, &settings());
+        wait_for_label(&mut harness, "Noch keine Bots.");
+        click(&mut harness, super::texts::bots_docs());
+        assert_eq!(
+            opened.opened(),
+            [format!(
+                "{}/blob/main/docs/native/bot-api.md",
+                super::REPOSITORY
+            )]
+        );
     }
 
     /// The new bot's token shows until "Fertig", and never again.
@@ -629,8 +641,8 @@ mod tests {
         let sent: Sent = Arc::default();
         let api = api(&sent, Vec::new());
         let mut harness = launcher(&api, &settings());
-        wait_for_label(&mut harness, "0 von 10");
-        click_far(&mut harness, "Bot erstellen");
+        wait_for_label(&mut harness, "Noch keine Bots.");
+        click(&mut harness, "Bot erstellen");
         wait_for(&mut harness, "the name's field", |h| {
             h.query_all_by_label("Name")
                 .any(|n| n.accesskit_node().is_focused())
@@ -649,8 +661,7 @@ mod tests {
         click_last(&mut harness, Role::Button, "Token kopieren");
         click_last(&mut harness, Role::Button, "Fertig");
         wait_for(&mut harness, "the dialog to close", |h| token(h).is_none());
-        wait_for_label(&mut harness, &format!("Wetter {ABOUT}"));
-        harness.get_by_label("1 von 10");
+        wait_for_label(&mut harness, &format!("Wetter, {NEW}"));
     }
 
     /// Closed meanwhile, the token would be lost: it never shows again.
@@ -660,8 +671,8 @@ mod tests {
         let sent: Sent = Arc::default();
         let api = api(&sent, Vec::new());
         let mut harness = launcher(&api, &settings());
-        wait_for_label(&mut harness, "0 von 10");
-        click_far(&mut harness, "Bot erstellen");
+        wait_for_label(&mut harness, "Noch keine Bots.");
+        click(&mut harness, "Bot erstellen");
         wait_for(&mut harness, "the name's field", |h| {
             h.query_all_by_label("Name")
                 .any(|n| n.accesskit_node().is_focused())
@@ -686,14 +697,14 @@ mod tests {
         let sent: Sent = Arc::default();
         let api = api(&sent, vec![bot(WETTER, "Wetter")]);
         let mut harness = launcher(&api, &settings());
-        wait_for_label(&mut harness, &format!("Wetter {ABOUT}"));
-        click_far(&mut harness, "Wetter bearbeiten");
+        wait_for_label(&mut harness, &format!("Wetter, {NEW}"));
+        act(&mut harness, "Wetter", "Bearbeiten");
         wait_for_label(&mut harness, "Bot bearbeiten");
         // The field has the focus, at the end of the name.
         harness.event(egui::Event::Text("bot".into()));
         harness.run_steps(2);
         harness.key_press(egui::Key::Enter);
-        wait_for_label(&mut harness, &format!("Wetterbot {ABOUT}"));
+        wait_for_label(&mut harness, &format!("Wetterbot, {NEW}"));
         assert_eq!(
             sent_to(&sent, &format!("PATCH /servers/{HOME}/bots/{WETTER}")),
             Some(json!({"name": "Wetterbot"}))
@@ -713,8 +724,8 @@ mod tests {
             h.query_by_role_and_label(Role::Button, "Entfernen")
                 .is_some()
         };
-        wait_for_label(&mut harness, &format!("Wetter {ABOUT}"));
-        click_far(&mut harness, "Wetter bearbeiten");
+        wait_for_label(&mut harness, &format!("Wetter, {NEW}"));
+        act(&mut harness, "Wetter", "Bearbeiten");
         wait_for(&mut harness, "the picture", removable);
         // The stand-in answers once it can note the request.
         let held = sent.lock();
@@ -725,7 +736,7 @@ mod tests {
             h.query_by_label("Bot bearbeiten").is_none()
         });
         drop(held);
-        click_far(&mut harness, "Wetter bearbeiten");
+        act(&mut harness, "Wetter", "Bearbeiten");
         wait_for_label(&mut harness, "Bot bearbeiten");
         wait_for(&mut harness, "no picture", |h| !removable(h));
     }
@@ -738,9 +749,9 @@ mod tests {
         let api = api(&sent, vec![bot(WETTER, "Wetter")]);
         let one = format!("/servers/{HOME}/bots/{WETTER}");
         let mut harness = launcher(&api, &settings());
-        wait_for_label(&mut harness, &format!("Wetter {ABOUT}"));
+        wait_for_label(&mut harness, &format!("Wetter, {NEW}"));
 
-        click_far(&mut harness, "Neues Token für Wetter");
+        act(&mut harness, "Wetter", "Neues Token");
         wait_for_label(&mut harness, "Neues Token für Wetter?");
         assert!(sent.lock().is_empty());
         click_last(&mut harness, Role::Button, "Neues Token");
@@ -752,31 +763,47 @@ mod tests {
         click_last(&mut harness, Role::Button, "Fertig");
         wait_for(&mut harness, "the dialog to close", |h| token(h).is_none());
 
-        click_far(&mut harness, "Wetter löschen");
+        act(&mut harness, "Wetter", "Löschen");
         wait_for_label(&mut harness, "Wetter löschen?");
         assert!(sent_to(&sent, &format!("DELETE {one}")).is_none());
         click_last(&mut harness, Role::Button, "Löschen");
-        wait_for_label(&mut harness, "0 von 10");
+        wait_for_label(&mut harness, "Noch keine Bots.");
         assert!(sent_to(&sent, &format!("DELETE {one}")).is_some());
     }
 
-    /// The bot stands under Mitglieder too, with a "+" of its own there.
     #[test]
     fn a_bots_roles_open_once() {
         let _config = TempConfig::new("server-bots-roles");
         let api = api(&Arc::default(), vec![bot(WETTER, "Wetter")]);
         let mut harness = launcher(&api, &settings());
-        let row = format!("Wetter {ABOUT}");
-        wait_for_label(&mut harness, &row);
-        harness.get_by_label(&row).scroll_to_me();
-        harness.run_steps(4);
-        let middle = harness.get_by_label(&row).rect().center().y;
-        click_node(&mut harness, "the bot's plus", |h| {
-            h.query_all_by_role_and_label(Role::Button, "Rollen für Wetter")
-                .find(|n| (n.rect().center().y - middle).abs() < 28.0)
-                .map(id_of)
-        });
+        wait_for_label(&mut harness, &format!("Wetter, {NEW}"));
+        click(&mut harness, "Rollen für Wetter");
         wait_for_label(&mut harness, "Rollen verwalten");
+    }
+
+    /// GEL-844: another admin made the tenth bot meanwhile; the dialog
+    /// says why the server refuses this one.
+    #[test]
+    fn a_server_filled_meanwhile_says_why_it_takes_no_bot() {
+        let _config = TempConfig::new("server-bots-refused");
+        let api = FakeApi::start(true, |method, path, _| match (method, path) {
+            ("GET", _) if path == format!("/servers/{HOME}/bots") => Some(Reply::json(json!([]))),
+            ("POST", _) if path == format!("/servers/{HOME}/bots") => {
+                Some(Reply::error(409, "bots_full"))
+            }
+            _ => workspace(method, path),
+        });
+        let mut harness = launcher(&api, &settings());
+        wait_for_label(&mut harness, "Noch keine Bots.");
+        click(&mut harness, "Bot erstellen");
+        wait_for(&mut harness, "the name's field", |h| {
+            h.query_all_by_label("Name")
+                .any(|n| n.accesskit_node().is_focused())
+        });
+        harness.event(egui::Event::Text("Wetter".into()));
+        harness.run_steps(2);
+        harness.key_press(egui::Key::Enter);
+        wait_for_label(&mut harness, "Höchstens 10 Bots.");
     }
 
     #[test]
@@ -792,10 +819,7 @@ mod tests {
             .collect();
         let api = api(&Arc::default(), bots);
         let mut harness = launcher(&api, &settings());
-        wait_for_label(
-            &mut harness,
-            "Dieser Server hat schon 10 Bots. Lösche zuerst einen.",
-        );
+        wait_for_label(&mut harness, "Höchstens 10 Bots.");
         let create = harness.get_by_label("Bot erstellen");
         assert!(create.accesskit_node().is_disabled());
     }

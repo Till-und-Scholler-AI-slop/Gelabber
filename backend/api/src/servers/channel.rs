@@ -15,6 +15,8 @@
 //! `apply-access` copies the category's onto them. Nothing follows the
 //! category later by itself.
 
+use std::collections::HashMap;
+
 use axum::Router;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -774,6 +776,22 @@ pub async fn get<'e, E: sqlx::Executor<'e, Database = sqlx::Postgres>>(
     .await?)
 }
 
+/// Those of `channel_ids` that exist, by id.
+pub async fn by_ids<'e>(
+    db: impl PgExecutor<'e>,
+    channel_ids: &[Uuid],
+) -> Result<HashMap<Uuid, Channel>, ApiError> {
+    let channels = sqlx::query_as::<_, Channel>(concat!(
+        "SELECT ",
+        channel_columns!(),
+        " FROM channels c WHERE c.id = ANY($1)"
+    ))
+    .bind(channel_ids)
+    .fetch_all(db)
+    .await?;
+    Ok(channels.into_iter().map(|c| (c.id, c)).collect())
+}
+
 /// A category id from the client is only usable if it belongs to the same
 /// server; anything else is reported as an invalid field, not as a 404 that
 /// would confirm the foreign id exists.
@@ -1061,14 +1079,13 @@ async fn apply_category_access(
 
     // Exactly the category's lists, so single members of the channels go.
     let lists = RoleLists::default().or_category(&category);
-    let before = access::snapshot(&mut tx, server_id).await?;
+    let before = access::snapshot(&state, &mut tx, server_id).await?;
     for channel in &channels {
         lists
             .write(&mut tx, &CHANNEL, server_id, channel.id)
             .await?;
     }
-    let after = access::snapshot(&mut tx, server_id).await?;
-    access::after_change(&state, server_id, &before, &after).await?;
+    access::after_change(&state, &mut tx, server_id, &before).await?;
     audit::record(
         &mut tx,
         server_id,
@@ -1143,7 +1160,7 @@ async fn create_channel(
         None => lists,
     };
     lists.check(&mut tx, server_id).await?;
-    let before = access::snapshot(&mut tx, server_id).await?;
+    let before = access::snapshot(&state, &mut tx, server_id).await?;
     let created = insert_channel(
         &mut *tx,
         server_id,
@@ -1158,8 +1175,7 @@ async fn create_channel(
         .write(&mut tx, &CHANNEL, server_id, created.id)
         .await?;
     let channel = get(&mut *tx, created.id).await?.ok_or(ApiError::NotFound)?;
-    let after = access::snapshot(&mut tx, server_id).await?;
-    access::after_change(&state, server_id, &before, &after).await?;
+    access::after_change(&state, &mut tx, server_id, &before).await?;
     audit::record(
         &mut tx,
         server_id,
@@ -1240,7 +1256,7 @@ async fn update_channel(
         member.require(Permission::ManageChannels)?;
         let lists = touched.resolve(|list| locked.setting(list))?;
         lists.check(&mut tx, server_id).await?;
-        let before = access::snapshot(&mut tx, server_id).await?;
+        let before = access::snapshot(&state, &mut tx, server_id).await?;
         lists
             .write(&mut tx, &CHANNEL, server_id, channel_id)
             .await?;
@@ -1284,8 +1300,7 @@ async fn update_channel(
     .await?
     .ok_or(ApiError::NotFound)?;
     if let Some(before) = &before {
-        let after = access::snapshot(&mut tx, server_id).await?;
-        access::after_change(&state, server_id, before, &after).await?;
+        access::after_change(&state, &mut tx, server_id, before).await?;
     }
     let mut changes = Changes::default()
         .field("name", &old.name, &updated.name)

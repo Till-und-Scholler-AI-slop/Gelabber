@@ -16,9 +16,10 @@ vi.mock("./queries.ts", () => ({
   markFeedbackRead: vi.fn(() => Promise.resolve()),
 }));
 
+import { formatDate } from "../i18n/format.ts";
 import { setLocale } from "../i18n/locale.ts";
 import { FeedbackArea } from "./FeedbackArea.tsx";
-import { entriesToRead, rememberNew, sentAlongLine } from "./thread.ts";
+import { entriesToRead, rememberNew } from "./thread.ts";
 
 const entry = (overrides: Partial<FeedbackEntry> = {}): FeedbackEntry => ({
   id: "e1",
@@ -84,16 +85,14 @@ describe("Einstellungen → Feedback", () => {
     };
     const html = render();
     expect(html).toContain('role="alert"');
-    expect(html).toContain("Feedback konnte nicht geladen werden.");
+    expect(html).toContain("Feedback nicht geladen.");
     expect(html).toContain("Erneut versuchen");
   });
 
   it("explains an empty list", () => {
     const html = render();
-    expect(html).toContain("Du hast noch kein Feedback geschickt.");
-    expect(html).toContain(
-      "Ideen, Probleme und Lob gehen direkt an die Betreiber dieser Instanz.",
-    );
+    expect(html).toContain("Noch kein Feedback.");
+    expect(html).toContain("Ideen, Probleme und Lob gehen an den Betreiber.");
   });
 
   it("shows each entry as a thread with Du and Betreiber", () => {
@@ -124,11 +123,15 @@ describe("Einstellungen → Feedback", () => {
     expect(html).toContain("3. November 2026");
     expect(html).toContain("Das Vorschaubild\nbleibt schwarz.");
     expect(html).toContain("<summary>Mitgeschickt</summary>");
-    expect(html).toContain(
-      "Web-App · Linux · 0.10.0 · Deutsch · /s/home/c/sofa",
-    );
+    expect(html).toContain("Web-App, Linux, 0.10.0, Deutsch, /s/home/c/sofa");
     expect(html).toMatch(/<strong>Betreiber<\/strong>.*Welchen Browser/s);
     expect(html).toMatch(/<strong>Du<\/strong>.*Firefox\./s);
+    expect(html).toContain(
+      formatDate("2026-11-03T12:00:00Z", {
+        dateStyle: "medium",
+        timeStyle: "short",
+      }),
+    );
     expect(html).not.toContain(">Neu<");
     expect(html).not.toContain("als erledigt markiert");
     expect(html).toContain(">Antworten</button>");
@@ -153,9 +156,7 @@ describe("Einstellungen → Feedback", () => {
     const html = render();
     expect(html).toContain('ui-badge--success">Erledigt</span>');
     expect(html).toContain('ui-badge--accent">Neu</span>');
-    expect(html).toContain(
-      "Die Betreiber haben das als erledigt markiert. Wenn du antwortest, ist es wieder offen.",
-    );
+    expect(html).toContain("Erledigt. Eine Antwort öffnet es wieder.");
   });
 
   it("shows the image as a button that enlarges it", () => {
@@ -208,7 +209,7 @@ describe("Einstellungen → Feedback", () => {
       expect(html).toContain("<strong>Operators</strong>");
       expect(html).toContain(">New</span>");
       expect(html).toContain(
-        "Desktop app · Unknown · 0.10.0 · English · /settings/appearance",
+        "Desktop app, Unknown, 0.10.0, English, /settings/appearance",
       );
     } finally {
       setLocale("de", { persist: false });
@@ -256,17 +257,5 @@ describe("the visit's read state", () => {
     // The same set: nothing to store, and the mark stays.
     expect(after).toBe(first);
     expect(after.has("m1")).toBe(true);
-  });
-
-  it("leaves out what was not sent along", () => {
-    expect(
-      sentAlongLine({
-        client: "web",
-        os: null,
-        app_version: null,
-        locale: "de",
-        page: null,
-      }),
-    ).toBe("Web-App · Deutsch");
   });
 });

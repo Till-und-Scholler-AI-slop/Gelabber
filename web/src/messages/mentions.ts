@@ -11,13 +11,14 @@ import { formatMoment } from "../components/messageTime.ts";
 import { translate } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { memberPicture } from "../people/displayName.ts";
+import { folded } from "../people/nameSearch.ts";
 import type {
   Member,
   RoleColor,
   ServerDetail,
   ServerEmoji,
 } from "../servers/types.ts";
-import { linkLengthAt, proseSpans } from "./markdown.ts";
+import { codeSpanEnd, linkLengthAt, proseSpans } from "./markdown.ts";
 import { emojiToken } from "./serverEmoji.ts";
 import type { Typed } from "./typed.ts";
 import type { Message } from "./types.ts";
@@ -48,15 +49,50 @@ export type MentionRole = {
   holders: readonly string[];
 };
 
+/** People a name or a token can mean. `partial`: more of them are still on
+ * their way (`useOpenServer`), so who is not in it is not unknown. */
+export type MentionMembers = readonly MentionMember[] & {
+  readonly partial?: boolean;
+  /** Their list failed to come: what is typed goes out without it. */
+  readonly overdue?: boolean;
+  /** Who the names in one draft can mean, asked for meanwhile: those found
+   * are in the list. */
+  readonly named?: NamedAnswer;
+};
+
+/** The server's answer for the draft `text`: how many members the server
+ * has, or null where it gave none. */
+export type NamedAnswer = { text: string; memberCount: number | null };
+
 /** A server's members for mentions, with their pictures there. */
-export const mentionMembers = (members: readonly Member[]): MentionMember[] =>
-  members.map((member) => ({
+export const mentionMembers = (
+  members: readonly Member[],
+  waiting?: Pick<MentionMembers, "overdue" | "named">,
+): MentionMembers => {
+  const list = members.map((member) => ({
     id: member.user_id,
     name: member.name,
     username: member.username,
     avatar_url: memberPicture(member),
     bot: member.bot,
   }));
+  return waiting ? Object.assign(list, { partial: true, ...waiting }) : list;
+};
+
+/** What follows each `@` of a draft that `toWire` could take for a name, as
+ * long as the longest name: whoever is named has one of these begin with
+ * their name. */
+export const textsAfterAt = (text: string): string[] => [
+  ...new Set(
+    [...text.matchAll(/(^|[^\p{L}\p{N}_@-])@(?=([^\n]{1,64}))/gu)].map(
+      (match) => match[2],
+    ),
+  ),
+];
+
+/** In place of the name of someone who is not in `members`. */
+export const unnamed = (members: MentionMembers): string =>
+  members.partial ? "…" : translate(chat, "mention.unknown");
 
 /** The server's roles for mentions. */
 export function mentionRoles(
@@ -71,6 +107,21 @@ export function mentionRoles(
       .filter((m) => m.role_ids.includes(role.id))
       .map((m) => m.user_id),
   }));
+}
+
+const indexes = new WeakMap<object, ReadonlyMap<string, unknown>>();
+
+/** `list` by id in lower case, made once per list and shared: every message
+ * row looks people up in the same thousands of members. A list is replaced
+ * when it changes, never changed in place. */
+export function byId<T extends { id: string }>(
+  list: readonly T[],
+): ReadonlyMap<string, T> {
+  const known = indexes.get(list) as ReadonlyMap<string, T> | undefined;
+  if (known) return known;
+  const index = new Map(list.map((one) => [one.id.toLowerCase(), one]));
+  indexes.set(list, index);
+  return index;
 }
 
 /** `<@id>` of a user, `<@&id>` of a role. */
@@ -148,8 +199,6 @@ export function splitMentions(
   members: readonly MentionMember[],
   roles: readonly MentionMember[] = [],
 ): TextPart[] {
-  const names = new Map(members.map((m) => [m.id.toLowerCase(), m.name]));
-  const roleNames = new Map(roles.map((r) => [r.id.toLowerCase(), r.name]));
   const parts: TextPart[] = [];
   const pushText = (text: string) => {
     if (!text) return;
@@ -175,8 +224,8 @@ export function splitMentions(
         const id = match[2].toLowerCase();
         parts.push(
           match[1]
-            ? { kind: "role", id, name: roleNames.get(id) ?? null }
-            : { kind: "user", id, name: names.get(id) ?? null },
+            ? { kind: "role", id, name: byId(roles).get(id)?.name ?? null }
+            : { kind: "user", id, name: byId(members).get(id)?.name ?? null },
         );
       } else {
         // The keyword alternative also matched the character before it.
@@ -207,7 +256,9 @@ function linkSpans(text: string): [number, number][] {
 }
 
 /** Alternating prose and code: even entries are prose, odd ones code with
- * their backticks. An unclosed backtick run is prose. */
+ * their backticks. An unclosed backtick run is prose. Ends as on the server
+ * (`prose` in backend/api/src/previews/urls.rs), which decides who is told:
+ * a block at the next three backticks, a span at a run of its own length. */
 function codeSegments(content: string): string[] {
   const out: string[] = [];
   let prose = "";
@@ -215,17 +266,18 @@ function codeSegments(content: string): string[] {
   for (;;) {
     const start = rest.indexOf("`");
     if (start < 0) break;
-    const fence = /^`+/.exec(rest.slice(start))![0];
-    const end = rest.indexOf(fence, start + fence.length);
+    const run = /^`+/.exec(rest.slice(start))![0].length;
+    const block = run >= 3 ? rest.indexOf("```", start + 3) : -1;
+    const end = block < 0 ? codeSpanEnd(rest, start, run) : block + 3;
     if (end < 0) {
-      prose += rest.slice(0, start + fence.length);
-      rest = rest.slice(start + fence.length);
+      prose += rest.slice(0, start + run);
+      rest = rest.slice(start + run);
       continue;
     }
     out.push(prose + rest.slice(0, start));
-    out.push(rest.slice(start, end + fence.length));
+    out.push(rest.slice(start, end));
     prose = "";
-    rest = rest.slice(end + fence.length);
+    rest = rest.slice(end);
   }
   out.push(prose + rest);
   return out;
@@ -233,18 +285,18 @@ function codeSegments(content: string): string[] {
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** What the composer shows for each token, by the token: `@Name` for
- * `<@id>` and `<@&id>`, `#name` for `<#id>`. */
-function tokenNames(
+/** What the composer shows for a token, by the `kind` and `id` that `NAMED`
+ * matches: `@Name` for `<@id>` and `<@&id>`, `#name` for `<#id>`. */
+function tokenName(
+  kind: string,
+  id: string,
   members: readonly MentionMember[],
   roles: readonly MentionMember[],
   channels: readonly LinkedChannel[],
-): Map<string, string> {
-  return new Map([
-    ...members.map((m) => [`<@${m.id.toLowerCase()}>`, `@${m.name}`] as const),
-    ...roles.map((r) => [`<@&${r.id.toLowerCase()}>`, `@${r.name}`] as const),
-    ...channels.map((c) => [`<#${c.id.toLowerCase()}>`, `#${c.name}`] as const),
-  ]);
+): string | undefined {
+  const list = kind === "#" ? channels : kind === "@&" ? roles : members;
+  const named = byId<{ id: string; name: string }>(list).get(id.toLowerCase());
+  return named && `${kind === "#" ? "#" : "@"}${named.name}`;
 }
 
 const emojiNames = (emoji: readonly ServerEmoji[]) =>
@@ -260,10 +312,13 @@ export function fromWire(
   channels: readonly LinkedChannel[] = [],
   emoji: readonly ServerEmoji[] = [],
 ): string {
-  const names = tokenNames(members, roles, channels);
   const codes = emojiNames(emoji);
   return content
-    .replace(NAMED, (token) => names.get(token.toLowerCase()) ?? token)
+    .replace(
+      NAMED,
+      (token, kind: string, id: string) =>
+        tokenName(kind, id, members, roles, channels) ?? token,
+    )
     .replace(EMOJI, (token, _, id: string, at: number, text: string) =>
       BLOCKS_EMOJI_CODE.test(text.slice(0, at))
         ? token
@@ -304,19 +359,18 @@ export function readableEmoji(
  * server's own emoji as `readableEmoji` does. */
 export function readableMentions(
   content: string,
-  members: readonly MentionMember[],
+  members: MentionMembers,
   roles: readonly MentionMember[] = [],
   channels: readonly LinkedChannel[] = [],
   emoji: readonly ServerEmoji[] = [],
 ): string {
-  const names = tokenNames(members, roles, channels);
   return readableEmoji(content, emoji)
     .replace(TIME, (_, at: string) => formatMoment(Number(at), "f"))
-    .replace(NAMED, (token, kind: string) => {
-      const name = names.get(token.toLowerCase());
+    .replace(NAMED, (_, kind: string, id: string) => {
+      const name = tokenName(kind, id, members, roles, channels);
       if (name) return name;
       if (kind === "#") return translate(chat, "channel.unknown");
-      return `@${translate(chat, kind === "@&" ? "mention.unknownRole" : "mention.unknown")}`;
+      return `@${kind === "@&" ? translate(chat, "mention.unknownRole") : unnamed(members)}`;
     });
 }
 
@@ -329,10 +383,9 @@ export function namesIn(
   roles: readonly MentionMember[] = [],
   channels: readonly LinkedChannel[] = [],
 ): Map<string, string> {
-  const names = tokenNames(members, roles, channels);
   const picked = new Map<string, string>();
-  for (const [token, kind, id] of content.matchAll(NAMED)) {
-    const name = names.get(token.toLowerCase());
+  for (const [, kind, id] of content.matchAll(NAMED)) {
+    const name = tokenName(kind, id, members, roles, channels);
     if (name) picked.set(kind === "#" ? name : name.slice(1), id);
   }
   return picked;
@@ -401,6 +454,7 @@ function peopleIn(
   roles: readonly MentionMember[],
   picked: ReadonlyMap<string, string>,
 ): Named[] {
+  if (!text.includes("@")) return [];
   const named = [
     ...members.map((m) => ({ ...m, token: `<@${m.id}>` })),
     ...roles.map((r) => ({ ...r, token: `<@&${r.id}>` })),
@@ -408,7 +462,7 @@ function peopleIn(
     .filter((m) => m.name.trim())
     .filter((m) => !/^(everyone|here)$/i.test(m.name))
     .sort((a, b) => b.name.length - a.name.length);
-  if (!named.length || !text.includes("@")) return [];
+  if (!named.length) return [];
   const pattern = new RegExp(
     `(^|[^\\p{L}\\p{N}_@-])@(${named.map((m) => escape(m.name)).join("|")})(?![\\p{L}\\p{N}_-])`,
     "gu",
@@ -444,10 +498,11 @@ function channelsIn(
   channels: readonly LinkedChannel[],
   picked: ReadonlyMap<string, string>,
 ): Named[] {
+  if (!text.includes("#")) return [];
   const named = channels
     .filter((c) => c.name.trim())
     .sort((a, b) => b.name.length - a.name.length);
-  if (!named.length || !text.includes("#")) return [];
+  if (!named.length) return [];
   const pattern = new RegExp(
     `(^|[^\\p{L}\\p{N}_#&/<-])#(${named.map((c) => escape(c.name)).join("|")})(?![\\p{L}\\p{N}_-])`,
     "gu",
@@ -493,15 +548,13 @@ export type Suggestion =
   | { kind: "everyone" | "here" };
 
 /** Names that start with the query first, then those that contain it. A
- * nickname and a username count as a name. */
+ * nickname and a username count as a name; case and accents do not. */
 export function matching<
   T extends { name: string; nickname?: string; username?: string },
 >(query: string, list: readonly T[]): T[] {
-  const q = query.toLocaleLowerCase();
+  const q = folded(query);
   const names = (m: T) =>
-    [m.name, m.nickname ?? "", m.username ?? ""].map((name) =>
-      name.toLocaleLowerCase(),
-    );
+    [m.name, m.nickname ?? "", m.username ?? ""].map(folded);
   const starts = list.filter((m) =>
     names(m).some((name) => name.startsWith(q)),
   );

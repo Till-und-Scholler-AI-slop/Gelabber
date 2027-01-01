@@ -1,5 +1,5 @@
-//! Kick, ban, unban (issue #15). They need `moderate_members` (v0.10; before,
-//! `manage_server`). Kick and ban reach only members ranked below the caller
+//! Kick, ban, unban (issue #15). They need `moderate_members`. Kick
+//! and ban reach only members ranked below the caller
 //! (GEL-317, [`membership::Rank`]); the owner reaches everyone. A ban row
 //! survives membership, so an invite cannot bring the user back, and it
 //! reaches an account that is no member. Pruning (GEL-126) kicks every
@@ -33,10 +33,10 @@ use crate::directory::requests;
 use crate::error::{ApiError, FieldErrors};
 use crate::gateway::{EventKind, Recheck, publish_server};
 use crate::json::Body;
-use crate::messages;
 use crate::path::{Id, Ids};
 use crate::servers::access;
 use crate::servers::audit::{self, Action, Changes, Entry};
+use crate::servers::ban_deletion;
 use crate::servers::membership::{self, Membership, Rank};
 use crate::servers::permissions::Permission;
 use crate::servers::stats::{self, Tally};
@@ -471,8 +471,7 @@ async fn kick(
     )
     .await?;
     info!(server_id = %server_id, users = ?targets, "members kicked");
-    let channel_ids = channel_ids(&mut tx, server_id).await?;
-    after_removal_with(state, server_id, targets, &channel_ids, "kicked").await?;
+    after_removal(state, &mut tx, server_id, targets, "kicked").await?;
     tx.commit().await?;
     state
         .gateway
@@ -482,8 +481,8 @@ async fn kick(
 }
 
 /// Bans `targets`, the accounts [`decide`] allowed, in the locked `tx` and
-/// commits it, then deletes each one's messages of `window`. Nobody to ban
-/// writes nothing.
+/// commits it. Each one's messages of `window` go with it
+/// ([`ban_deletion`]). Nobody to ban writes nothing.
 async fn ban(
     state: &AppState,
     mut tx: Transaction<'_, Postgres>,
@@ -516,13 +515,10 @@ async fn ban(
     .bind(reason)
     .execute(&mut *tx)
     .await?;
-    let banned_at: Vec<(Uuid, DateTime<Utc>)> = sqlx::query_as(
-        "SELECT user_id, banned_at FROM server_bans WHERE server_id = $1 AND user_id = ANY($2)",
-    )
-    .bind(server_id)
-    .bind(targets)
-    .fetch_all(&mut *tx)
-    .await?;
+    let deletions = match window {
+        Some(window) => ban_deletion::store(&mut tx, server_id, targets, window).await?,
+        None => Vec::new(),
+    };
     // Their links would let a second account of theirs back in, and once
     // banned they can no longer revoke them themselves.
     sqlx::query("DELETE FROM invites WHERE server_id = $1 AND created_by = ANY($2)")
@@ -542,9 +538,10 @@ async fn ban(
     )
     .await?;
     info!(server_id = %server_id, users = ?targets, "members banned");
-    let channel_ids = channel_ids(&mut tx, server_id).await?;
-    after_removal_with(state, server_id, targets, &channel_ids, "banned").await?;
+    after_removal(state, &mut tx, server_id, targets, "banned").await?;
     tx.commit().await?;
+    // Outside the server lock: banned, they write nothing new here.
+    let deleting = ban_deletion::spawn(state, deletions);
     state
         .gateway
         .announce_recheck(recheck(server_id, targets))
@@ -552,13 +549,9 @@ async fn ban(
     if waited {
         requests::publish_queue(state, server_id).await;
     }
-    // Outside the server lock: banned, they write nothing new here. Should
-    // this fail, the ban holds and repeating it deletes the rest.
-    if let Some(window) = window {
-        for (user_id, at) in banned_at {
-            messages::delete_recent_in_server(state, server_id, user_id, at - window).await?;
-        }
-    }
+    // Ordinary amounts are gone when the answer arrives; the rest of a large
+    // one goes on without the request.
+    let _ = tokio::time::timeout(state.ban_deletion_wait, deleting).await;
     Ok(())
 }
 
@@ -622,8 +615,7 @@ async fn prune_members(
     .await?;
     info!(server_id = %server_id, count = removed.len(), days = params.days, "members pruned");
     if !removed.is_empty() {
-        let channel_ids = channel_ids(&mut tx, server_id).await?;
-        after_removal_with(&state, server_id, &removed, &channel_ids, "kicked").await?;
+        after_removal(&state, &mut tx, server_id, &removed, "kicked").await?;
     }
     tx.commit().await?;
     if !removed.is_empty() {
@@ -773,7 +765,7 @@ async fn set_timeout(
         .await?
         .ok_or(ApiError::NotFound)?;
 
-    let before = access::snapshot(&mut tx, server_id).await?;
+    let before = access::snapshot(&state, &mut tx, server_id).await?;
     let until: DateTime<Utc> = sqlx::query_scalar(
         "INSERT INTO server_timeouts (server_id, user_id, until) \
          VALUES ($1, $2, now() + make_interval(secs => $3)) \
@@ -785,8 +777,7 @@ async fn set_timeout(
     .bind(seconds as f64)
     .fetch_one(&mut *tx)
     .await?;
-    let after = access::snapshot(&mut tx, server_id).await?;
-    access::after_change(&state, server_id, &before, &after).await?;
+    access::after_change(&state, &mut tx, server_id, &before).await?;
     audit::record(
         &mut tx,
         server_id,
@@ -870,11 +861,11 @@ pub(super) async fn after_removal(
     state: &AppState,
     db: &mut sqlx::PgConnection,
     server_id: Uuid,
-    user_id: Uuid,
+    user_ids: &[Uuid],
     reason: &'static str,
 ) -> Result<(), ApiError> {
     let channel_ids = channel_ids(db, server_id).await?;
-    after_removal_with(state, server_id, &[user_id], &channel_ids, reason).await
+    after_removal_with(state, server_id, user_ids, &channel_ids, reason).await
 }
 
 /// The server's channels, whose voice and subscriptions a removal revokes.

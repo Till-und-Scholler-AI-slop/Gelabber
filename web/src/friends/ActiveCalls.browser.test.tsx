@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
@@ -34,6 +34,18 @@ vi.mock("../blocks/api.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../blocks/api.ts")>()),
   listBlocks: api.listBlocks,
 }));
+/** Whose friend row was drawn; only those hold a `PresenceAvatar` here. */
+const drawn = vi.hoisted(() => [] as string[]);
+vi.mock("../components/PresenceAvatar.tsx", async (importOriginal) => {
+  const { PresenceAvatar } =
+    await importOriginal<typeof import("../components/PresenceAvatar.tsx")>();
+  return {
+    PresenceAvatar: (props: ComponentProps<typeof PresenceAvatar>) => {
+      drawn.push(props.name);
+      return <PresenceAvatar {...props} />;
+    },
+  };
+});
 
 import { scopeGeneration } from "../auth/scope.ts";
 import { useSession } from "../auth/store.ts";
@@ -125,11 +137,18 @@ const friend = (name: string) => ({
   status: "o",
 });
 
+/** What the friend's row says under the name. */
+const saidOf = (name: string, text: string) =>
+  page
+    .getByRole("listitem")
+    .filter({ hasText: `@${id(name)}` })
+    .getByText(text, { exact: true });
+
 let client: QueryClient;
 const wrap = (node: ReactNode) =>
   render(<QueryClientProvider client={client}>{node}</QueryClientProvider>);
 
-const section = () => page.getByRole("region", { name: "Gerade aktiv" });
+const section = () => page.getByRole("region", { name: "Im Anruf" });
 /** Each row's channel and its button's word. */
 const rows = () =>
   [...document.querySelectorAll<HTMLElement>(".active-call")].map((item) => [
@@ -179,9 +198,9 @@ afterEach(() => {
   useVoiceRoster.setState({ byServer: {}, live: {} });
 });
 
-describe("Gerade aktiv on the friends page (GEL-241)", () => {
+describe("the running calls on the friends page (GEL-241)", () => {
   it("lists the calls of every server, and is gone without one", async () => {
-    await wrap(<FriendsPage tab="all" />);
+    await wrap(<FriendsPage />);
     await expect
       .element(page.getByText("@mira", { exact: false }))
       .toBeVisible();
@@ -194,31 +213,19 @@ describe("Gerade aktiv on the friends page (GEL-241)", () => {
       ["Lounge", "Beitreten"],
     ]);
     await expect
-      .element(section().getByText("Spieleabend · 1 Person"))
+      .element(section().getByText("Spieleabend, 1 Person"))
       .toBeVisible();
     await expect
-      .element(section().getByText("Wohnzimmer · 2 Personen"))
+      .element(section().getByText("Wohnzimmer, 2 Personen"))
       .toBeVisible();
 
     roster({ s1: {}, s2: {} });
     await expect.poll(() => section().query()).toBeNull();
   });
 
-  it("stands on Online too, not on Ausstehend (GEL-285)", async () => {
-    roster({ s1: { Lounge: ["Jonas"] } });
-    const shown = await wrap(<FriendsPage tab="online" />);
-    await expect.element(section()).toBeVisible();
-    await shown.rerender(
-      <QueryClientProvider client={client}>
-        <FriendsPage tab="pending" />
-      </QueryClientProvider>,
-    );
-    await expect.poll(() => section().query()).toBeNull();
-  });
-
   it("joins from Beitreten and watches muted from Zuschauen", async () => {
     roster({ s1: { Lounge: ["Jonas"] }, s2: { Kino: ["Bo*", "Cy*"] } });
-    await wrap(<FriendsPage tab="all" />);
+    await wrap(<FriendsPage />);
     await userEvent.click(page.getByRole("button", { name: "Beitreten" }));
     opened("s1", "lounge");
     expect(joinVoice).toHaveBeenCalledExactlyOnceWith(
@@ -247,7 +254,7 @@ describe("Gerade aktiv on the friends page (GEL-241)", () => {
       channelId: "lounge",
     });
     roster({ s1: { Lounge: ["Lena", "Jonas*"] }, s2: { Kino: ["Bo"] } });
-    await wrap(<FriendsPage tab="all" />);
+    await wrap(<FriendsPage />);
     await expect.poll(rows).toEqual([
       ["Lounge", "Zum Anruf"],
       ["Kino", "Öffnen"],
@@ -260,7 +267,7 @@ describe("Gerade aktiv on the friends page (GEL-241)", () => {
   it("leaves out a server the operator blocked", async () => {
     servers.s2!.blocked = true;
     roster({ s1: { Lounge: ["Jonas"] }, s2: { Kino: ["Bo"] } });
-    await wrap(<FriendsPage tab="all" />);
+    await wrap(<FriendsPage />);
     await expect.poll(rows).toEqual([["Lounge", "Beitreten"]]);
     expect(api.getServer.mock.calls.map(([server]) => server)).toEqual(["s1"]);
   });
@@ -268,7 +275,7 @@ describe("Gerade aktiv on the friends page (GEL-241)", () => {
   it("does not name blocked people, but counts them", async () => {
     api.listBlocks.mockResolvedValue([{ id: "jonas", name: "Jonas" }]);
     roster({ s1: { Lounge: ["Jonas", "Ada"] } });
-    await wrap(<FriendsPage tab="all" />);
+    await wrap(<FriendsPage />);
     await expect
       .poll(() =>
         [...document.querySelectorAll(".active-call__people li")].map(
@@ -277,7 +284,7 @@ describe("Gerade aktiv on the friends page (GEL-241)", () => {
       )
       .toEqual(["Ada"]);
     await expect
-      .element(section().getByText("Wohnzimmer · 2 Personen"))
+      .element(section().getByText("Wohnzimmer, 2 Personen"))
       .toBeVisible();
   });
 
@@ -289,7 +296,7 @@ describe("Gerade aktiv on the friends page (GEL-241)", () => {
         rooms.map((room, index) => [room, [PEOPLE[index + 1]!]]),
       ),
     });
-    await wrap(<FriendsPage tab="all" />);
+    await wrap(<FriendsPage />);
     await expect.poll(() => rows().length).toBe(5);
     await userEvent.click(page.getByRole("button", { name: "Alle anzeigen" }));
     expect(rows()).toHaveLength(6);
@@ -301,7 +308,7 @@ describe("Gerade aktiv on the friends page (GEL-241)", () => {
 
   it("keeps the rows in place under the pointer", async () => {
     roster({ s1: { Lounge: ["Jonas", "Ada"], Garten: ["Cy"] } });
-    await wrap(<FriendsPage tab="all" />);
+    await wrap(<FriendsPage />);
     const lounge = page.getByRole("button", { name: "Beitreten" }).first();
     await userEvent.hover(lounge);
     roster({ s1: { Garten: ["Cy"] }, s2: { Kino: ["Bo*"] } });
@@ -322,7 +329,7 @@ describe("Gerade aktiv on the friends page (GEL-241)", () => {
 
   it("reads a server again for a call in a channel made since", async () => {
     roster({ s1: { Lounge: ["Jonas"] } });
-    await wrap(<FriendsPage tab="all" />);
+    await wrap(<FriendsPage />);
     await expect.poll(rows).toEqual([["Lounge", "Beitreten"]]);
     servers.s1!.rooms.push("Neu");
     roster({ s1: { Lounge: ["Jonas"], Neu: ["Ada", "Bo"] } });
@@ -334,10 +341,55 @@ describe("Gerade aktiv on the friends page (GEL-241)", () => {
 
   it("says in the friend's row where they are", async () => {
     roster({ s1: { Lounge: ["Mira"] }, s2: { Kino: ["Mira*"] } });
-    await wrap(<FriendsPage tab="all" />);
+    await wrap(<FriendsPage />);
     await expect
-      .element(page.getByText("@mira", { exact: false }))
-      .toHaveTextContent("@mira · Online · Live in Kino · Spieleabend");
+      .element(saidOf("Mira", "Live in Kino, Spieleabend"))
+      .toBeVisible();
+  });
+});
+
+describe("the friend rows drawn again (GEL-886)", () => {
+  const FRIENDS = ["Ada", "Bo", "Cy", "Dee", "Mira"];
+  const list = (away?: string) => ({
+    friends: FRIENDS.map((name) => ({
+      ...friend(name),
+      status: name === away ? "i" : "o",
+    })),
+    incoming: [],
+    outgoing: [],
+  });
+
+  beforeEach(async () => {
+    api.listFriends.mockResolvedValue(list());
+    roster({ s1: { Lounge: ["Mira", "Jonas"] } });
+    await wrap(<FriendsPage />);
+    await expect.element(saidOf("Mira", "In Lounge, Wohnzimmer")).toBeVisible();
+    drawn.length = 0;
+  });
+
+  it("is only the one who changed the channel", async () => {
+    roster({ s1: { Garten: ["Mira"], Lounge: ["Jonas"] } });
+    await expect.element(saidOf("Mira", "In Garten, Wohnzimmer")).toBeVisible();
+    expect(new Set(drawn)).toEqual(new Set(["Mira"]));
+  });
+
+  it("is none when somebody else joins a call", async () => {
+    roster({ s1: { Lounge: ["Mira", "Jonas"] }, s2: { Kino: ["Lena"] } });
+    await expect.poll(rows).toContainEqual(["Kino", "Beitreten"]);
+    expect(drawn).toEqual([]);
+  });
+
+  it("is only the one whose status the next list changes", async () => {
+    api.listFriends.mockResolvedValue(list("Bo"));
+    await client.invalidateQueries();
+    await expect.element(saidOf("Bo", "Abwesend")).toBeVisible();
+    expect(new Set(drawn)).toEqual(new Set(["Bo"]));
+  });
+
+  it("is none while a search keeps them all", async () => {
+    await page.getByRole("searchbox", { name: "Freunde suchen" }).fill("@");
+    await expect.element(saidOf("Dee", "@dee")).toBeVisible();
+    expect(drawn).toEqual([]);
   });
 });
 
@@ -357,9 +409,7 @@ describe("a profile outside a server (GEL-241)", () => {
   it("says In Lounge with Beitreten", async () => {
     roster({ s1: { Lounge: ["Jonas"] } });
     const onClose = await profile();
-    await expect
-      .element(page.getByText("In Lounge · Wohnzimmer"))
-      .toBeVisible();
+    await expect.element(page.getByText("In Lounge, Wohnzimmer")).toBeVisible();
     await userEvent.click(page.getByRole("button", { name: "Beitreten" }));
     expect(onClose).toHaveBeenCalledOnce();
     opened("s1", "lounge");
@@ -370,7 +420,7 @@ describe("a profile outside a server (GEL-241)", () => {
     roster({ s1: { Lounge: ["Jonas"] }, s2: { Kino: ["Jonas*"] } });
     await profile();
     await expect
-      .element(page.getByText("Live in Kino · Spieleabend"))
+      .element(page.getByText("Live in Kino, Spieleabend"))
       .toBeVisible();
     expect(page.getByText("In Lounge", { exact: false }).query()).toBeNull();
     await userEvent.click(page.getByRole("button", { name: "Zuschauen" }));

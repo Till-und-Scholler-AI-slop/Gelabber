@@ -1,5 +1,3 @@
-import type { CSSProperties } from "react";
-
 import { paletteColor, roleColorVar } from "../servers/roles.ts";
 import type { RoleColor } from "../servers/types.ts";
 import "./roleDot.css";
@@ -37,11 +35,7 @@ export function PaletteSwatches<C extends RoleColor>({
             type="radio"
             name={name}
             className={shown ? "role-swatch" : "role-swatch role-swatch--none"}
-            style={
-              shown
-                ? ({ background: roleColorVar(shown) } as CSSProperties)
-                : undefined
-            }
+            style={shown ? { background: roleColorVar(shown) } : undefined}
             aria-label={label(color)}
             title={label(color)}
             checked={checked === color}

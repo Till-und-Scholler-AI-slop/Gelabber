@@ -2,87 +2,16 @@
 //! what the one rung hears. The requests go to another API process than the
 //! sockets, as they may in production. Its push is in `push.rs`.
 
-use crate::common;
+use crate::common::{self, ok};
+use crate::voice_moderation::{Team, id, join, register, team, voice_channel};
 
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use common::ws::{Ws, connect, send, until};
-use common::{Client, Response, redis_url};
-
-/// Ada owns the server with the voice channel "Lounge"; Bob and Cara are
-/// members.
-struct Team {
-    ada: Client,
-    bob: Client,
-    cara: Client,
-    sid: Uuid,
-    lounge: Uuid,
-}
-
-async fn register(pool: &PgPool, name: &str) -> Client {
-    let mut client = Client::new(pool.clone());
-    client.bootstrap().await;
-    let res = client
-        .register(&format!("{name}@example.test"), "test-pass-123", name)
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
-
-fn id(value: &Value) -> Uuid {
-    value.as_str().unwrap().parse().unwrap()
-}
-
-async fn ok(client: &mut Client, method: Method, path: String, body: Value) -> Value {
-    let res = client.send(method, &path, Some(body)).await;
-    assert!(res.status.is_success(), "{path}: {}", res.body);
-    res.body
-}
-
-async fn team(pool: &PgPool) -> Team {
-    let mut ada = register(pool, "ada").await;
-    let mut bob = register(pool, "bob").await;
-    let mut cara = register(pool, "cara").await;
-    let team = json!({"name": "Team"});
-    let sid = id(&ok(&mut ada, Method::POST, "/api/servers".into(), team).await["id"]);
-    let invites = format!("/api/servers/{sid}/invites");
-    let invite = ok(&mut ada, Method::POST, invites, json!({})).await;
-    let code = invite["code"].as_str().unwrap();
-    for client in [&mut bob, &mut cara] {
-        ok(
-            client,
-            Method::POST,
-            format!("/api/invites/{code}/join"),
-            Value::Null,
-        )
-        .await;
-    }
-    let lounge = voice_channel(&mut ada, sid, json!({"name": "Lounge", "kind": "voice"})).await;
-    Team {
-        ada,
-        bob,
-        cara,
-        sid,
-        lounge,
-    }
-}
-
-async fn voice_channel(ada: &mut Client, sid: Uuid, body: Value) -> Uuid {
-    let path = format!("/api/servers/{sid}/channels");
-    id(&ok(ada, Method::POST, path, body).await["id"])
-}
-
-/// Joins `room` and waits until the server says so.
-async fn sit(ws: &mut Ws, client: &Client, sid: Uuid, room: Uuid) {
-    send(ws, json!({"op": "sig", "t": "j", "s": sid, "c": room})).await;
-    until(ws, |f| {
-        f["op"] == "sig" && f["t"] == "j" && f["u"] == client.user_id() && f["c"] == json!(room)
-    })
-    .await;
-}
+use common::ws::{Ws, connect, until};
+use common::{Client, Response};
 
 async fn ring(client: &mut Client, room: Uuid, person: &str) -> Response {
     client
@@ -138,11 +67,7 @@ async fn heard(ws: &mut Ws) -> Value {
 
 /// As if `caller`'s rings were all `seconds` older.
 async fn rung_earlier(caller: &Client, seconds: i64) {
-    let mut redis = redis::Client::open(redis_url())
-        .unwrap()
-        .get_multiplexed_async_connection()
-        .await
-        .unwrap();
+    let mut redis = common::redis().await;
     let key = format!("gb:ring:by:{}", caller.user_id());
     let people: Vec<String> = redis::cmd("ZRANGE")
         .arg(&key)
@@ -163,7 +88,7 @@ async fn rung_earlier(caller: &Client, seconds: i64) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_ring_reaches_every_device_until_one_answers(pool: PgPool) {
     let Team {
         mut ada,
@@ -171,10 +96,11 @@ async fn a_ring_reaches_every_device_until_one_answers(pool: PgPool) {
         cara,
         sid,
         lounge,
+        ..
     } = team(&pool).await;
     let (addr, _state) = common::serve_ws(pool).await;
     let mut ada_ws = connect(addr, &ada).await;
-    sit(&mut ada_ws, &ada, sid, lounge).await;
+    join(&mut ada_ws, &ada, sid, lounge).await;
     let mut phone = connect(addr, &bob).await;
     let mut laptop = connect(addr, &bob).await;
     let (bob_id, cara_id) = (bob.user_id().to_owned(), cara.user_id().to_owned());
@@ -207,13 +133,13 @@ async fn a_ring_reaches_every_device_until_one_answers(pool: PgPool) {
     assert_eq!(answer(&mut bob, lounge).await, StatusCode::NOT_FOUND);
 
     // In the channel he is neither offered nor rung.
-    sit(&mut phone, &bob, sid, lounge).await;
+    join(&mut phone, &bob, sid, lounge).await;
     assert_eq!(candidates(&mut ada, lounge).await, [(cara_id, false)]);
     rings(&mut ada, lounge, &bob_id).await;
     assert_eq!(answer(&mut bob, lounge).await, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn ringing_needs_a_seat_and_someone_who_may_join(pool: PgPool) {
     let Team {
         mut ada,
@@ -221,6 +147,7 @@ async fn ringing_needs_a_seat_and_someone_who_may_join(pool: PgPool) {
         mut cara,
         sid,
         lounge,
+        ..
     } = team(&pool).await;
     let stranger = register(&pool, "dora").await;
     let (addr, _state) = common::serve_ws(pool).await;
@@ -235,7 +162,7 @@ async fn ringing_needs_a_seat_and_someone_who_may_join(pool: PgPool) {
     )
     .await;
     let mut ada_ws = connect(addr, &ada).await;
-    sit(&mut ada_ws, &ada, sid, locked).await;
+    join(&mut ada_ws, &ada, sid, locked).await;
     refused(&mut ada, lounge, &bob_id, "forbidden").await;
 
     // Nobody but the owner sees the limited one.
@@ -245,7 +172,7 @@ async fn ringing_needs_a_seat_and_someone_who_may_join(pool: PgPool) {
 
     // Neither someone outside the server nor oneself.
     let mut bob_ws = connect(addr, &bob).await;
-    sit(&mut bob_ws, &bob, sid, lounge).await;
+    join(&mut bob_ws, &bob, sid, lounge).await;
     refused(&mut bob, lounge, stranger.user_id(), "forbidden").await;
     refused(&mut bob, lounge, &bob_id, "validation_failed").await;
 
@@ -258,7 +185,7 @@ async fn ringing_needs_a_seat_and_someone_who_may_join(pool: PgPool) {
     refused(&mut cara, lounge, &bob_id, "timed_out").await;
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_block_keeps_rings_away_and_shows_only_to_the_blocker(pool: PgPool) {
     let Team {
         mut ada,
@@ -266,15 +193,16 @@ async fn a_block_keeps_rings_away_and_shows_only_to_the_blocker(pool: PgPool) {
         mut cara,
         sid,
         lounge,
+        ..
     } = team(&pool).await;
     let (addr, _state) = common::serve_ws(pool).await;
     let (ada_id, cara_id) = (ada.user_id().to_owned(), cara.user_id().to_owned());
     let block = |user: &str| format!("/api/users/me/blocks/{user}");
     ok(&mut cara, Method::PUT, block(&ada_id), Value::Null).await;
     let mut ada_ws = connect(addr, &ada).await;
-    sit(&mut ada_ws, &ada, sid, lounge).await;
+    join(&mut ada_ws, &ada, sid, lounge).await;
     let mut bob_ws = connect(addr, &bob).await;
-    sit(&mut bob_ws, &bob, sid, lounge).await;
+    join(&mut bob_ws, &bob, sid, lounge).await;
     let mut cara_ws = connect(addr, &cara).await;
 
     // For Ada all is as with anyone, and Cara hears only Bob.
@@ -297,7 +225,7 @@ async fn a_block_keeps_rings_away_and_shows_only_to_the_blocker(pool: PgPool) {
     refused(&mut bob, lounge, &cara_id, "blocked").await;
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn rings_are_limited_per_person_and_per_caller(pool: PgPool) {
     let Team {
         mut ada,
@@ -305,6 +233,7 @@ async fn rings_are_limited_per_person_and_per_caller(pool: PgPool) {
         mut cara,
         sid,
         lounge,
+        ..
     } = team(&pool).await;
     let others: Vec<String> = sqlx::query_scalar(
         "WITH made AS (
@@ -320,9 +249,9 @@ async fn rings_are_limited_per_person_and_per_caller(pool: PgPool) {
     .unwrap();
     let (addr, _state) = common::serve_ws(pool).await;
     let mut ada_ws = connect(addr, &ada).await;
-    sit(&mut ada_ws, &ada, sid, lounge).await;
+    join(&mut ada_ws, &ada, sid, lounge).await;
     let mut cara_ws = connect(addr, &cara).await;
-    sit(&mut cara_ws, &cara, sid, lounge).await;
+    join(&mut cara_ws, &cara, sid, lounge).await;
     let mut bob_ws = connect(addr, &bob).await;
     let bob_id = bob.user_id().to_owned();
 
@@ -358,7 +287,7 @@ async fn rings_are_limited_per_person_and_per_caller(pool: PgPool) {
     assert_eq!(heard(&mut bob_ws).await.get("n"), None);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn do_not_disturb_and_a_muted_server_make_a_ring_quiet(pool: PgPool) {
     let Team {
         mut ada,
@@ -366,14 +295,15 @@ async fn do_not_disturb_and_a_muted_server_make_a_ring_quiet(pool: PgPool) {
         mut cara,
         sid,
         lounge,
+        ..
     } = team(&pool).await;
     let (addr, _state) = common::serve_ws(pool).await;
     let mut ada_ws = connect(addr, &ada).await;
-    sit(&mut ada_ws, &ada, sid, lounge).await;
+    join(&mut ada_ws, &ada, sid, lounge).await;
     let mut bob_ws = connect(addr, &bob).await;
     let mut cara_ws = connect(addr, &cara).await;
     let dnd = json!({"mode": "dnd", "duration": "1h"});
-    ok(&mut bob, Method::PUT, "/api/me/presence".into(), dnd).await;
+    ok(&mut bob, Method::PUT, "/api/me/presence", dnd).await;
     ok(
         &mut cara,
         Method::PUT,
@@ -391,7 +321,7 @@ async fn do_not_disturb_and_a_muted_server_make_a_ring_quiet(pool: PgPool) {
 
 /// GEL-171: a muted category makes a ring into its voice channels quiet,
 /// unless the channel has a level of its own.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_muted_category_makes_a_ring_quiet(pool: PgPool) {
     let Team {
         mut ada,
@@ -414,7 +344,7 @@ async fn a_muted_category_makes_a_ring_quiet(pool: PgPool) {
 
     let (addr, _state) = common::serve_ws(pool).await;
     let mut ada_ws = connect(addr, &ada).await;
-    sit(&mut ada_ws, &ada, sid, room).await;
+    join(&mut ada_ws, &ada, sid, room).await;
     let mut bob_ws = connect(addr, &bob).await;
     let mut cara_ws = connect(addr, &cara).await;
     for (client, ws, quiet) in [(&bob, &mut bob_ws, true), (&cara, &mut cara_ws, false)] {

@@ -12,7 +12,7 @@ use super::common::{self, line, paint_mid};
 use super::state;
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
-use crate::screens::voice::look::speaking_ring;
+use crate::screens::voice::look::{Voice, speaking as ring_of, speaking_ring};
 use crate::text::{self, Block};
 use crate::theme::{Theme, corner};
 
@@ -135,13 +135,10 @@ pub(super) fn row(
         .accesskit_node_builder(id, |node| node.set_expanded(crowd.open));
 
     let painter = ui.painter().clone();
-    let under = if response.hovered() {
-        common::fill(&painter, row, theme.radius.md, c.hover);
-        c.hover
-    } else {
-        c.panel
-    };
-    common::focus_visible(ui, &response, row, theme.radius.md);
+    let fill = crate::widgets::row_fill(&response, false);
+    common::fill(&painter, row, theme.radius.sm, fill);
+    let under = c.panel.blend(fill);
+    common::focus_visible(ui, &response, row, theme.radius.sm);
     if crowd.open {
         let count = line(
             ui,
@@ -157,13 +154,18 @@ pub(super) fn row(
     }
 
     // Who speaks lies on top, so no neighbour hides a ring.
+    let ringed: Vec<Voice> = seats
+        .iter()
+        .zip(&speaks)
+        .map(|(seat, speaks)| ring_of(ui, seat.user, Some(seat.user), *speaks))
+        .collect();
     for front in [false, true] {
         for (i, seat) in seats[..shown].iter().enumerate() {
-            if speaks[i] != front {
+            if (ringed[i].share > 0.0) != front {
                 continue;
             }
             let rect = face(i);
-            ring(ui, rect, front, under);
+            ring(ui, rect, ringed[i], under);
             let member = detail.members.iter().find(|m| m.user_id == seat.user);
             common::avatar(
                 ui,
@@ -177,13 +179,15 @@ pub(super) fn row(
                 under,
             );
         }
-        let hidden = &speaks[shown..];
-        if !hidden.is_empty() && hidden.contains(&true) == front {
-            let style = text::TextStyle::new(10.0, 600.0, 1.5);
+        let hidden = &ringed[shown..];
+        let loudest = hidden.iter().copied();
+        let loudest = loudest.fold(Voice::SILENT, |a, b| if b.share > a.share { b } else { a });
+        if !hidden.is_empty() && (loudest.share > 0.0) == front {
+            let style = text::TIME.weight(600.0);
             let more = Block::single(ui, &format!("+{}", hidden.len()), style, c.muted);
             let mut pill = face(shown);
             pill.set_width((more.width() + 10.0).max(FACE));
-            ring(ui, pill, front, under);
+            ring(ui, pill, loudest, under);
             painter.rect_filled(pill, corner(FACE / 2.0), c.surface);
             let x = pill.center().x - more.width() / 2.0;
             paint_mid(&painter, &more, x, mid);
@@ -197,9 +201,9 @@ pub(super) fn row(
 
 /// What sets `rect` apart from its neighbours: the speaking ring, or a gap
 /// in the row's fill.
-fn ring(ui: &Ui, rect: Rect, speaking: bool, under: egui::Color32) {
-    if speaking {
-        speaking_ring(ui, ui.painter(), rect, true);
+fn ring(ui: &Ui, rect: Rect, speaking: Voice, under: egui::Color32) {
+    if speaking.share > 0.0 {
+        speaking_ring(ui, ui.painter(), rect, true, speaking);
     } else {
         let rect = rect.expand(2.0);
         ui.painter()
@@ -219,7 +223,8 @@ mod tests {
 
     use crate::Launcher;
     use crate::app::testkit::{
-        ALLGEMEIN, FakeApi, HOME, Reply, click_role, focused_label, launcher, wait_for, workspace,
+        ALLGEMEIN, FakeApi, HOME, Reply, add_members, click_role, focused_label, launcher,
+        wait_for, workspace,
     };
     use crate::platform::paths::testing::TempConfig;
     use crate::screens::settings::prefs;
@@ -237,15 +242,8 @@ mod tests {
     fn with_names(method: &str, path: &str) -> Option<Reply> {
         let mut reply = workspace(method, path)?;
         if path == format!("/servers/{HOME}") {
-            let members = reply.body["members"].as_array_mut()?;
-            for (n, name) in NAMES.iter().enumerate() {
-                let mut member = members[0].clone();
-                member["user_id"] = json!(person(n));
-                member["name"] = json!(name);
-                member["username"] = json!(name.to_lowercase());
-                member["role"] = json!("member");
-                members.push(member);
-            }
+            let named = (0..).map(person).zip(NAMES);
+            add_members(&mut reply.body, named);
         }
         Some(reply)
     }
@@ -406,7 +404,10 @@ mod tests {
         seated(&api, 2, &[]);
         wait_for(&mut h, "2 names", |h| named(h) == 2);
         click_role(&mut h, Role::DisclosureTriangle, "Wohnzimmer");
-        click_role(&mut h, Role::CheckBox, "Teilnehmer nur als Avatare");
+        crate::app::testkit::choose(&mut h, &["Ansicht", "Nur Profilbilder"]);
+        h.key_press(egui::Key::Escape);
+        h.run_steps(2);
+        h.key_press(egui::Key::Escape);
         wait_for(&mut h, "the row of avatars", |h| {
             button(h, "2 Personen: Ada, Bob")
         });

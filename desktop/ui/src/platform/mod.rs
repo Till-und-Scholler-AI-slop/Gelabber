@@ -11,6 +11,7 @@ pub mod autostart;
 pub mod call_control;
 pub mod contrast;
 pub mod files;
+pub mod graphics;
 pub mod idle;
 pub mod inhibit;
 pub mod instance;
@@ -36,7 +37,10 @@ mod windows_settings;
 
 #[cfg(test)]
 pub(crate) use open::testing as open_testing;
-pub use open::{open_file, open_folder, open_link, open_url, opens, show_in_folder};
+pub use open::{
+    has_microphone_settings, open_file, open_folder, open_link, open_microphone_settings, open_url,
+    opens, show_in_folder,
+};
 
 /// What the launcher shows, for [`Platform::logic`].
 pub enum Page<'a> {
@@ -326,6 +330,40 @@ fn is_user_input(event: &egui::Event) -> bool {
     )
 }
 
+/// How often [`Platform::tick`] runs at most.
+const TICK: Duration = Duration::from_millis(500);
+
+/// How long the tick keeps coming by itself after the person did something
+/// or a call ended: what that started is over by then.
+const AWAKE: Duration = Duration::from_secs(5);
+
+/// The longest an idle app goes without a pass: the look for updates, and
+/// the clocks after the computer slept or its time was set.
+const ASLEEP: Duration = Duration::from_secs(60);
+
+/// How long until the next full hour, when every line that names a day or
+/// greets by the hour may change.
+fn next_hour(now: chrono::DateTime<chrono::Local>) -> Duration {
+    use chrono::Timelike;
+    let into = u64::from(now.minute() * 60 + now.second().min(59)) * 1000;
+    let into = into + u64::from(now.nanosecond() / 1_000_000).min(999);
+    Duration::from_millis(3_600_000 - into)
+}
+
+/// How long an idle app may sleep: until the next thing ends that no page
+/// watches.
+pub(crate) fn next_end(client: &Client) -> Duration {
+    // Ends are read against this device's clock and the server's.
+    let ends = [chrono::Utc::now(), client.http().server_now()].map(|now| {
+        let end = client.with_state(|s| s.next_end(now));
+        end.and_then(|end| (end - now).to_std().ok())
+    });
+    ends.into_iter()
+        .flatten()
+        .chain([next_hour(chrono::Local::now())])
+        .fold(ASLEEP, Duration::min)
+}
+
 type Wake = Arc<Mutex<Option<Context>>>;
 
 fn waker(slot: &Wake) -> Arc<dyn Fn() + Send + Sync> {
@@ -362,6 +400,10 @@ pub struct Platform {
     input_pass: Option<u64>,
     /// Its own clock: logic-only passes (hidden, not composited) keep egui's still.
     next_tick: Option<Instant>,
+    /// When the pass [`Self::next_pass`] asked for is due.
+    planned: Option<Instant>,
+    /// Until then the tick comes back by itself ([`Self::next_pass`]).
+    awake_until: Instant,
     stored: state::Stored,
     saved: state::Stored,
     restored_for: Option<Uuid>,
@@ -376,8 +418,6 @@ pub struct Platform {
     icon: AppIcon,
     /// The title bar's theme last sent.
     title_bar: Option<egui::SystemTheme>,
-    /// The last pass showed the setup screen.
-    in_setup: bool,
     /// Keeps the screen on while a received picture plays.
     screen: Option<inhibit::Screen>,
     /// The unread overlay on the window's taskbar button.
@@ -414,6 +454,8 @@ impl Platform {
             front: None,
             input_pass: None,
             next_tick: None,
+            planned: None,
+            awake_until: Instant::now() + update::FIRST_CHECK + AWAKE,
             saved: stored.clone(),
             stored,
             restored_for: None,
@@ -423,7 +465,6 @@ impl Platform {
             title: "Gelabber".into(),
             icon: AppIcon::at_start(),
             title_bar: None,
-            in_setup: false,
             screen: None,
             #[cfg(windows)]
             taskbar: None,
@@ -533,6 +574,7 @@ impl Platform {
     fn show_window(&mut self, ctx: &Context) {
         self.hidden = false;
         self.background = None;
+        self.stay_awake();
         inhibit::in_tray(ctx, false);
         ctx.send_viewport_cmd(ViewportCommand::Visible(true));
         ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
@@ -587,6 +629,11 @@ impl Platform {
             .as_ref()
             .map(instance::Instance::take_links)
             .unwrap_or_default()
+    }
+
+    /// Whether the window is in the tray or minimised.
+    pub fn away(&self, ctx: &Context) -> bool {
+        self.hidden || ctx.input(|i| i.viewport().minimized) == Some(true)
     }
 
     /// Closes the window for good: it does not go to the tray.
@@ -683,7 +730,6 @@ impl Platform {
             Page::App(app) => Some(app),
             Page::Setup | Page::Retry => None,
         };
-        self.in_setup = app.is_none();
         let Some(app) = app else {
             // Leaving for another instance left the call.
             self.follow_call(None);
@@ -713,6 +759,7 @@ impl Platform {
         client.set_closed_voice_chat(stage);
         if self.front != Some(in_front) {
             self.front = Some(in_front);
+            self.stay_awake();
             client.set_focused(in_front);
         }
         // While hidden, logic-only passes see the last shown frame's events
@@ -722,6 +769,7 @@ impl Platform {
             self.input_pass = Some(pass);
             if ctx.input(|i| i.events.iter().any(is_user_input)) {
                 client.activity();
+                self.stay_awake();
             }
         }
         let p = prefs::get(ctx);
@@ -736,6 +784,7 @@ impl Platform {
                 in_front,
                 desktop_enabled: p.desktop_notify,
                 kinds: p.notify_kinds,
+                sounds: p.sound_kinds,
                 toasts: p.message_toasts,
                 open_sound: p.open_conversation_sound,
                 flash: p.taskbar_flash,
@@ -773,10 +822,10 @@ impl Platform {
             ));
         }
         let call = app.call().clone();
-        if outcome.sound && p.message_sound && !call.with_state(|s| s.deafened) {
+        if outcome.sound && !call.with_state(|s| s.deafened) {
             call.play_sound(gelabber_call::Sound::Message);
         }
-        if outcome.live_sound && p.message_sound && !deafened {
+        if outcome.live_sound && !deafened {
             call.play_sound(gelabber_call::Sound::LiveStart);
         }
         if self.shortcuts.tick(ctx, &call, &p) == After::ShowWindow {
@@ -794,8 +843,10 @@ impl Platform {
         if !in_front || joined.is_none() {
             crate::screens::voice::call_bar::release_window(ctx, &call);
         }
-        if self.next_tick.is_none_or(|next| now >= next) {
-            self.next_tick = Some(now + Duration::from_millis(500));
+        // egui runs a pass up to a frame before its time.
+        let news = self.planned.is_none_or(|at| now + TICK / 10 < at);
+        if !news || self.next_tick.is_none_or(|next| now >= next) {
+            self.next_tick = Some(now + TICK);
             self.follow_call(Some(&mut *app));
             let route = app.nav().route().clone();
             self.tick(ctx, &client, &route, in_front);
@@ -804,16 +855,42 @@ impl Platform {
         if self.updates.tick(&client, now) {
             self.quit(ctx);
         }
-        if !self.hidden {
-            ctx.request_repaint_after(Duration::from_millis(500));
-        } else {
-            // Hidden: the logic pass still runs for tray clicks and events.
-            ctx.request_repaint_after(Duration::from_secs(1));
-        }
+        let next = self.next_pass(ctx, app, news);
+        self.planned = Some(now + next);
+        ctx.request_repaint_after(next);
     }
 
-    /// Twice a second: the sign-in, the tray's dot, the window title, what
-    /// is remembered.
+    fn stay_awake(&mut self) {
+        self.awake_until = self.awake_until.max(Instant::now() + AWAKE);
+    }
+
+    /// How long until a pass that nothing else asks for. An idle app sleeps:
+    /// what changes wakes it, and what a page counts asks for its own frame.
+    /// A pass for `news` is followed by a tick, as the page drawn after it may
+    /// have moved on.
+    fn next_pass(&mut self, ctx: &Context, app: &GelabberApp, news: bool) -> Duration {
+        let client = app.client();
+        if app.call().with_state(gelabber_call::in_call) {
+            self.stay_awake();
+        }
+        let attended = Instant::now() < self.awake_until;
+        let awake = attended || app.busy() || client.with_state(|s| s.me().is_none());
+        // A caret nobody types at stands still, as in GTK and on Windows: its
+        // blinking draws the whole window twice a second.
+        if ctx.global_style().visuals.text_cursor.blink != attended {
+            ctx.all_styles_mut(|style| style.visuals.text_cursor.blink = attended);
+        }
+        if awake && self.hidden {
+            return Duration::from_secs(1);
+        }
+        if awake || news {
+            return TICK;
+        }
+        let read = client.next_refresh().unwrap_or(ASLEEP);
+        next_end(client).min(read)
+    }
+
+    /// The sign-in, the tray's dot, the window title, what is remembered.
     fn tick(&mut self, ctx: &Context, client: &Client, route: &Route, in_front: bool) {
         if let Some(keeper) = self.keeper.lock().as_mut() {
             keeper.tick(client);
@@ -889,7 +966,7 @@ impl Platform {
         }
     }
 
-    /// Restores an account's memory once, then keeps the file current.
+    /// Restores an account's memory once.
     /// Every pass, before the shell's route effects: "/" must already find
     /// the remembered place on the pass the account becomes known.
     fn restore(&mut self, ctx: &Context, client: &Client, me: Option<Uuid>) {
@@ -1030,15 +1107,6 @@ impl Platform {
             }
         }
         self.stored.window = Some(window);
-    }
-
-    /// Over the page: the update notice. Not over a setup screen whose card
-    /// shows the update and installs it already.
-    pub fn paint(&mut self, ctx: &Context) {
-        if self.in_setup && update::setup_view(ctx).is_some_and(|v| v.installs) {
-            return;
-        }
-        self.updates.paint(ctx);
     }
 
     /// The app ends: what it showed goes, what it remembers is written.
@@ -1198,6 +1266,25 @@ impl ShortcutLink {
 mod tests {
     use super::*;
 
+    /// Connected to a voice channel.
+    fn connected() -> gelabber_call::CallState {
+        gelabber_call::CallState {
+            status: gelabber_call::CallStatus::Connected,
+            server: Some(Uuid::from_u128(0xa0)),
+            channel: Some(Uuid::from_u128(0xb1)),
+            ..Default::default()
+        }
+    }
+
+    /// One pass of the platform with `app` open.
+    fn app_pass(ctx: &Context, platform: &mut Platform, app: &mut GelabberApp) {
+        platform.next_tick = None;
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            platform.logic(ui.ctx(), Page::App(app));
+        });
+        out.textures_delta.clear();
+    }
+
     /// Without a tray, a notification service or a call the passes run,
     /// remember the window and publish what the settings page shows.
     #[test]
@@ -1220,7 +1307,6 @@ mod tests {
         for _ in 0..2 {
             let mut out = ctx.run_ui(input.clone(), |ui| {
                 platform.logic(ui.ctx(), Page::App(&mut app));
-                platform.paint(ui.ctx());
             });
             out.textures_delta.clear();
         }
@@ -1374,13 +1460,6 @@ mod tests {
         assert!(paths::flush(Duration::from_secs(3)));
 
         let ctx = Context::default();
-        let pass = |platform: &mut Platform, app: &mut GelabberApp| {
-            platform.next_tick = None;
-            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-                platform.logic(ui.ctx(), Page::App(app));
-            });
-            out.textures_delta.clear();
-        };
         let start = |api: &FakeApi| {
             let client = Client::new(&api.origin).unwrap();
             let app = GelabberApp::with_context(&ctx, client.clone(), Some("/settings".into()));
@@ -1395,7 +1474,7 @@ mod tests {
         eventually("the gateway's first try", || {
             client.with_state(|s| s.me().is_some() && s.gateway != GatewayStatus::Idle)
         });
-        pass(&mut platform, &mut app);
+        app_pass(&ctx, &mut platform, &mut app);
         assert_eq!(platform.restored_for, Some(lena));
         assert_eq!(app.call().join_attempts(), 0);
         assert_eq!(platform.stored.accounts[&lena].call, Some(left.clone()));
@@ -1405,7 +1484,7 @@ mod tests {
         let api = FakeApi::with_gateway(true, |method, path, _| workspace(method, path));
         let (mut platform, mut app, client) = start(&api);
         eventually("the join", || {
-            pass(&mut platform, &mut app);
+            app_pass(&ctx, &mut platform, &mut app);
             app.call().join_attempts() > 0
         });
         assert_eq!(app.call().last_join(), Some((home, sofa, false)));
@@ -1426,7 +1505,7 @@ mod tests {
             pre_deafen_muted: true,
             ..CallState::default()
         });
-        pass(&mut platform, &mut app);
+        app_pass(&ctx, &mut platform, &mut app);
         let kept = platform.stored.accounts[&lena].call.clone().unwrap();
         assert_eq!(
             kept,
@@ -1437,7 +1516,7 @@ mod tests {
         );
         assert!(kept.at >= left.at + 60_000);
         // Joined once only.
-        pass(&mut platform, &mut app);
+        app_pass(&ctx, &mut platform, &mut app);
         assert_eq!(app.call().join_attempts(), 1);
     }
 
@@ -1473,13 +1552,6 @@ mod tests {
         assert!(paths::flush(Duration::from_secs(3)));
 
         let ctx = Context::default();
-        let pass = |platform: &mut Platform, app: &mut GelabberApp| {
-            platform.next_tick = None;
-            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-                platform.logic(ui.ctx(), Page::App(app));
-            });
-            out.textures_delta.clear();
-        };
         let api = FakeApi::with_gateway(true, |method, path, _| workspace(method, path));
         let client = Client::new(&api.origin).unwrap();
         let mut app = GelabberApp::with_context(&ctx, client.clone(), Some("/settings".into()));
@@ -1492,7 +1564,7 @@ mod tests {
         // Not in a call: the call the start would join stays left.
         api.gateway.push(moved.clone());
         eventually("the move", || client.with_state(|s| s.voice_moved));
-        pass(&mut platform, &mut app);
+        app_pass(&ctx, &mut platform, &mut app);
         assert_eq!(platform.restored_for, Some(lena));
         assert_eq!(app.call().join_attempts(), 0);
         assert_eq!(platform.stored.accounts[&lena].call, None);
@@ -1512,13 +1584,13 @@ mod tests {
             channel: Some(sofa),
             ..CallState::default()
         });
-        pass(&mut platform, &mut app);
+        app_pass(&ctx, &mut platform, &mut app);
         assert!(platform.stored.accounts[&lena].call.is_some());
         api.gateway.push(moved);
         eventually("the seat to go", || {
             client.with_state(|s| s.voice_self.channel.is_none())
         });
-        pass(&mut platform, &mut app);
+        app_pass(&ctx, &mut platform, &mut app);
         assert_eq!(app.call().state().channel, None);
         assert_eq!(platform.stored.accounts[&lena].call, None);
         assert_eq!(
@@ -1661,6 +1733,58 @@ mod tests {
         assert_eq!(title(true), "• Einstellungen – Gelabber");
     }
 
+    /// An idle app sleeps until something changes or ends: a pass nobody
+    /// asked for is followed by one more, then by none before the mute ends.
+    #[test]
+    fn an_idle_app_wakes_only_for_news_and_for_what_ends() {
+        use crate::app::testkit::{ALLGEMEIN, FakeApi, HOME, Reply, eventually, workspace};
+        let _config = paths::testing::TempConfig::new("platform-idle");
+        let ends = chrono::Utc::now() + chrono::Duration::seconds(40);
+        let api = FakeApi::start(true, move |method, path, _| match (method, path) {
+            ("GET", "/messages/unread") => Some(Reply::json(serde_json::json!([{
+                "channel_id": ALLGEMEIN, "server_id": HOME,
+                "read_message_id": null, "read_at": null, "read_order": 0,
+                "membership_at": "2026-01-01T00:00:00Z", "latest_order": 3,
+                "suppress_everyone": false, "content_hidden": false,
+                "unread_count": 3, "mention_count": 0, "level": "all",
+                "muted": true, "muted_until": ends
+            }]))),
+            _ => workspace(method, path),
+        });
+        let ctx = Context::default();
+        let client = Client::new(&api.origin).unwrap();
+        let mut platform = Platform::new(None);
+        let mut app = GelabberApp::with_context(&ctx, client.clone(), Some("/settings".into()));
+        client.restore_session();
+        eventually("the unread messages", || {
+            client.with_state(|s| s.me().is_some() && !s.read.is_empty())
+        });
+        eventually("all answers", || !app.busy());
+        let mut pass = |platform: &mut Platform| {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                platform.logic(ui.ctx(), Page::App(&mut app));
+            });
+            out.textures_delta.clear();
+            platform.planned.unwrap() - Instant::now()
+        };
+        pass(&mut platform);
+        platform.awake_until = Instant::now();
+        assert!(pass(&mut platform) <= TICK, "the page may have moved on");
+        platform.planned = Some(Instant::now());
+        let asleep = pass(&mut platform);
+        let hour = next_hour(chrono::Local::now());
+        let left = (ends - chrono::Utc::now()).to_std().unwrap();
+        let second = Duration::from_secs(1);
+        assert!(asleep <= left + second, "it wakes when the mute ends");
+        let first = client.next_refresh().map_or(left, |read| read.min(left));
+        assert!(asleep + second >= first.min(hour), "and not before");
+        let blinks = || ctx.global_style().visuals.text_cursor.blink;
+        assert!(!blinks(), "a caret would draw the window twice a second");
+        platform.stay_awake();
+        assert!(pass(&mut platform) <= TICK);
+        assert!(blinks());
+    }
+
     /// GEL-510: each pass tells the client which voice channel on the page
     /// has its chat closed, so its focus claim leaves that channel out.
     #[test]
@@ -1688,6 +1812,7 @@ mod tests {
                         max: 480.0,
                     },
                     shown,
+                    share: 1.0,
                 },
             );
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
@@ -1753,8 +1878,7 @@ mod tests {
         assert!(flashes(true));
     }
 
-    /// Pointer input in the window counts for presence (#566): before, the
-    /// app never told the client, which went away five minutes after start.
+    /// Pointer input in the window counts for presence (#566).
     #[test]
     fn window_input_reports_presence() {
         use gelabber_client::{ClientFrame, PresenceStatus};
@@ -1829,12 +1953,7 @@ mod tests {
         let mut platform = Platform::new(None);
         let mut app = GelabberApp::with_context(&ctx, client, None);
         let call = app.call().clone();
-        call.set_state(gelabber_call::CallState {
-            status: gelabber_call::CallStatus::Connected,
-            server: Some(uuid::Uuid::from_u128(0xa0)),
-            channel: Some(uuid::Uuid::from_u128(0xb1)),
-            ..gelabber_call::CallState::default()
-        });
+        call.set_state(connected());
         let pass = |platform: &mut Platform, app: &mut GelabberApp, minimized: bool| {
             let mut input = egui::RawInput::default();
             input
@@ -2013,12 +2132,7 @@ mod tests {
         let mut platform = Platform::new(None);
         let mut app = GelabberApp::with_context(&ctx, client, None);
         let call = app.call().clone();
-        let joined = gelabber_call::CallState {
-            status: gelabber_call::CallStatus::Connected,
-            server: Some(uuid::Uuid::from_u128(0xa0)),
-            channel: Some(uuid::Uuid::from_u128(0xb1)),
-            ..gelabber_call::CallState::default()
-        };
+        let joined = connected();
         call.set_state(joined.clone());
         platform.hidden = true;
         let click = |platform: &mut Platform, app: &mut GelabberApp| {
@@ -2066,12 +2180,7 @@ mod tests {
             wanted_globally(&call, p).map(|w| w.iter().map(|w| w.action).collect::<Vec<_>>())
         };
         assert_eq!(actions(&prefs::get(&ctx)), None, "no call, nothing bound");
-        call.set_state(gelabber_call::CallState {
-            status: gelabber_call::CallStatus::Connected,
-            server: Some(uuid::Uuid::from_u128(0xa0)),
-            channel: Some(uuid::Uuid::from_u128(0xb1)),
-            ..gelabber_call::CallState::default()
-        });
+        call.set_state(connected());
         // Mute and deafen keep their defaults: in the window only.
         assert_eq!(
             actions(&prefs::get(&ctx)),
@@ -2132,13 +2241,13 @@ mod tests {
             &mut app,
             &[ptt::Event::Press(CallAction::Live)],
         );
-        assert!(!platform.hidden, "the window comes up for the Live menu");
-        assert!(crate::screens::voice::call_bar::live_menu_open(&ctx));
+        assert!(!platform.hidden, "the window comes up for the question");
+        assert!(crate::screens::voice::call_bar::live_asked(&ctx));
         assert_eq!(call.live_stops(), 0);
         drop(config);
     }
 
-    /// GEL-256 review: while the settings record a key, a press the
+    /// GEL-256: while the settings record a key, a press the
     /// global hook or portal reports is the recorder's. Pressing Alt+F14
     /// to move it from the camera to mute neither switches the camera nor
     /// holds push-to-talk; once recording ends the keys act again.
@@ -2157,12 +2266,7 @@ mod tests {
             p.shortcuts.assign(CallAction::PushToTalk, f("F13"));
             p.shortcuts.assign(CallAction::Camera, f("F14"));
         });
-        call.set_state(gelabber_call::CallState {
-            status: gelabber_call::CallStatus::Connected,
-            server: Some(uuid::Uuid::from_u128(0xa0)),
-            channel: Some(uuid::Uuid::from_u128(0xb1)),
-            ..gelabber_call::CallState::default()
-        });
+        call.set_state(connected());
         let p = prefs::get(&ctx);
         call.set_settings(crate::screens::voice::sync::settings(&p));
         platform.shortcuts.wanted = wanted_globally(&call, &p);
@@ -2198,7 +2302,7 @@ mod tests {
         drop(config);
     }
 
-    /// GEL-256 review: a portal shortcut the desktop gave no key (Hyprland
+    /// GEL-256: a portal shortcut the desktop gave no key (Hyprland
     /// without a `bind` line, a KDE conflict) stays the window's, so the
     /// assigned key works at least there; the Windows hook sees every key
     /// it was given, so the window leaves those to it.
@@ -2226,7 +2330,7 @@ mod tests {
         assert!(!failed.bound(CallAction::Camera, true));
     }
 
-    /// "Instanz wechseln …" in a push-to-talk call: the setup screen has no
+    /// "Adresse wechseln …" in a push-to-talk call: the setup screen has no
     /// call, so the global key (hook, portal session) is let go.
     #[test]
     fn the_setup_screen_lets_the_global_key_go() {
@@ -2278,65 +2382,5 @@ mod tests {
         assert_eq!((window.width, window.height), (1000.0, 700.0));
         assert_eq!((window.x, window.y), (Some(100.0), Some(20.0)));
         drop(config);
-    }
-}
-
-#[cfg(all(test, target_os = "linux"))]
-pub(crate) mod testing {
-    use std::io::{BufRead, BufReader};
-    use std::process::{Command, Stdio};
-
-    /// Ends the bus with the test, also one that failed.
-    pub struct Daemon(std::process::Child);
-
-    impl Drop for Daemon {
-        fn drop(&mut self) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
-
-    /// A session bus of its own without service files, or none where
-    /// dbus-daemon is not installed: the test then calls
-    /// `gelabber_testing::missing`. Any other failure fails the test.
-    pub fn private_bus(name: &str) -> Option<(Daemon, String)> {
-        const CONFIG: &str = r#"<busconfig>
-          <type>session</type>
-          <listen>unix:tmpdir=/tmp</listen>
-          <auth>EXTERNAL</auth>
-          <policy context="default">
-            <allow send_destination="*" eavesdrop="true"/>
-            <allow eavesdrop="true"/>
-            <allow own="*"/>
-          </policy>
-        </busconfig>"#;
-        let config = std::env::temp_dir().join(format!(
-            "gelabber-ui-bus-{}-{name}.conf",
-            std::process::id()
-        ));
-        std::fs::write(&config, CONFIG).expect("the bus configuration");
-        let spawned = Command::new("dbus-daemon")
-            .arg(format!("--config-file={}", config.display()))
-            .args(["--nofork", "--print-address"])
-            .stdout(Stdio::piped())
-            .spawn();
-        let mut daemon = match spawned {
-            Ok(daemon) => daemon,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
-            Err(error) => panic!("dbus-daemon: {error}"),
-        };
-        let output = daemon.stdout.take().expect("piped");
-        let daemon = Daemon(daemon);
-        let mut address = String::new();
-        BufReader::new(output)
-            .read_line(&mut address)
-            .expect("the bus address");
-        assert!(
-            !address.trim().is_empty(),
-            "dbus-daemon printed no address (it exited, or rejected {})",
-            config.display()
-        );
-        let _ = std::fs::remove_file(config);
-        Some((daemon, address.trim().to_owned()))
     }
 }

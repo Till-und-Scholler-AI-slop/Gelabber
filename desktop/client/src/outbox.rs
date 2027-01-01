@@ -230,7 +230,6 @@ mod tests {
 
     #[derive(Default)]
     struct Answers {
-        version: Option<&'static str>,
         status: Mutex<u16>,
         attempts: Mutex<Vec<Attempt>>,
         /// By file name; any other is taken.
@@ -243,18 +242,17 @@ mod tests {
 
     /// A fake API whose `POST`s under `/api/channels/` answer `status`:
     /// 201 with the message (nonce echoed) or an upload address, or the
-    /// error that status stands for. The session answer names `version`.
+    /// error that status stands for.
     struct Api {
         url: String,
         answers: Arc<Answers>,
     }
 
     impl Api {
-        fn start(version: Option<&'static str>, status: u16) -> Self {
+        fn start(status: u16) -> Self {
             let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             let url = format!("http://{}", listener.local_addr().unwrap());
             let answers = Arc::new(Answers {
-                version,
                 status: Mutex::new(status),
                 ..Default::default()
             });
@@ -350,7 +348,7 @@ mod tests {
         let path = line.split(' ').nth(1).unwrap_or("").to_owned();
         let (status, body) = if line.starts_with("GET /api/auth/session ") {
             let session = serde_json::json!({
-                "user": null, "csrf_token": "t", "server_version": answers.version,
+                "user": null, "csrf_token": "t",
             });
             (200, session.to_string())
         } else if line.starts_with("POST /api/channels/") {
@@ -462,7 +460,7 @@ mod tests {
     /// in order and with their nonces, once the gateway is connected again.
     #[test]
     fn sends_without_connection_go_in_order_once_the_gateway_is_back() {
-        let api = Api::start(Some("0.19.0"), 503);
+        let api = Api::start(503);
         let client = signed_in(&api.url);
         client.send_message(DM, "eins", None);
         wait("eins waits", || {
@@ -501,7 +499,7 @@ mod tests {
     /// also when the connection is back before the gateway says so.
     #[test]
     fn a_new_send_does_not_overtake_the_waiting_ones() {
-        let api = Api::start(Some("0.19.0"), 503);
+        let api = Api::start(503);
         let client = signed_in(&api.url);
         client.send_message(DM, "eins", None);
         wait("eins waits", || {
@@ -514,12 +512,11 @@ mod tests {
         assert_eq!(contents, [Some("eins".into()), Some("zwei".into())]);
     }
 
-    /// A bind whose answer was lost goes again with its nonce, also while
-    /// the server named no version: every server this app meets drops a
-    /// repeated nonce.
+    /// A bind whose answer was lost goes again with its nonce: every server
+    /// this app meets drops a repeated nonce.
     #[test]
     fn a_lost_answer_is_sent_again_with_its_nonce() {
-        let api = Api::start(None, 503);
+        let api = Api::start(503);
         let client = signed_in(&api.url);
         client.send_message(DM, "eins", None);
         wait("eins waits", || {
@@ -535,7 +532,7 @@ mod tests {
     /// A send the server refused keeps its error and is not sent again.
     #[test]
     fn a_refused_send_is_not_sent_again() {
-        let api = Api::start(Some("0.19.0"), 403);
+        let api = Api::start(403);
         let client = signed_in(&api.url);
         client.send_message(DM, "eins", None);
         wait("eins failed", || {
@@ -556,7 +553,7 @@ mod tests {
     /// "Abbrechen" takes a waiting send back: nothing goes later.
     #[test]
     fn a_cancelled_send_is_never_sent() {
-        let api = Api::start(Some("0.19.0"), 503);
+        let api = Api::start(503);
         let client = signed_in(&api.url);
         client.send_message(DM, "eins", None);
         wait("eins waits", || {
@@ -576,7 +573,7 @@ mod tests {
     /// gets nothing.
     #[test]
     fn a_kept_text_goes_after_a_restart_and_lost_files_are_named() {
-        let api = Api::start(Some("0.19.0"), 503);
+        let api = Api::start(503);
         let before = signed_in(&api.url);
         before.send_message(DM, "Hallo", None);
         let file = OutgoingFile {
@@ -651,7 +648,7 @@ mod tests {
     /// the same nonce and as many tries.
     #[test]
     fn a_broken_upload_goes_again_twice_by_itself() {
-        let api = Api::start(Some("0.23.0"), 201);
+        let api = Api::start(201);
         api.upload("b.bin", Upload::Breaks);
         let client = signed_in(&api.url);
         client.write(|s| s.gateway = GatewayStatus::Open);
@@ -683,7 +680,7 @@ mod tests {
     /// server could not prepare, wait without a limit.
     #[test]
     fn breaks_without_a_connection_do_not_count() {
-        let api = Api::start(Some("0.23.0"), 201);
+        let api = Api::start(201);
         api.upload("a.bin", Upload::Breaks);
         let client = signed_in(&api.url);
         client.write(|s| s.gateway = GatewayStatus::Reconnecting);
@@ -711,7 +708,7 @@ mod tests {
     /// was written, nothing of it is sent until the user says so.
     #[test]
     fn a_stopped_upload_is_dropped_and_kept() {
-        let api = Api::start(Some("0.23.0"), 201);
+        let api = Api::start(201);
         api.upload("film.bin", Upload::Stalls);
         let client = signed_in(&api.url);
         // Far more than the sockets between them hold.
@@ -761,7 +758,7 @@ mod tests {
     /// Stopped while it waits for the next try, it does not go either.
     #[test]
     fn a_stopped_upload_that_waited_stays() {
-        let api = Api::start(Some("0.23.0"), 201);
+        let api = Api::start(201);
         api.upload("a.bin", Upload::Breaks);
         let client = signed_in(&api.url);
         client.send_files(DM, "", vec![file("a.bin", 10)], None);
@@ -779,7 +776,7 @@ mod tests {
     /// row stopped, or taken back and gone, and sends no message.
     #[test]
     fn a_delivery_whose_row_is_stopped_sends_nothing() {
-        let api = Api::start(Some("0.23.0"), 201);
+        let api = Api::start(201);
         let client = signed_in(&api.url);
         let on_its_way = PendingMessage {
             files: vec![file("a.bin", 10)],
@@ -805,7 +802,7 @@ mod tests {
     /// storage refuses a chunked body.
     #[test]
     fn an_upload_goes_out_whole_with_its_length() {
-        let api = Api::start(Some("0.23.0"), 201);
+        let api = Api::start(201);
         let client = signed_in(&api.url);
         let sent = file("a.bin", 300_000);
         client.send_files(DM, "", vec![sent.clone()], None);

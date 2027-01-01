@@ -138,6 +138,58 @@ fn live_rows_survive_a_racing_page() {
     assert_eq!(ids(&s), vec![id(5)]);
 }
 
+/// Rows 1 and 2, then missed events, then 9 live: what the newest page
+/// makes of them.
+fn after_missed(newest: Vec<Message>) -> ChannelMessages {
+    let mut c = ChannelMessages::default();
+    c.replace(page(vec![message(1, 10, 1), message(2, 20, 2)]));
+    c.missed();
+    c.upsert(message(9, 90, 9));
+    let mut newest = page(newest);
+    newest.has_more = true;
+    c.merge_latest(newest);
+    c
+}
+
+fn shown(c: &ChannelMessages) -> Vec<Uuid> {
+    c.messages.iter().map(|m| m.id).collect()
+}
+
+/// A row that came live after missed events does not show that the page
+/// reaches the rows from before: with a hole between, those go.
+#[test]
+fn a_live_row_hides_no_hole_behind_missed_events() {
+    let mut c = after_missed(vec![message(7, 70, 7), message(8, 80, 8)]);
+    assert_eq!(shown(&c), [id(7), id(8), id(9)]);
+    assert!(c.has_more, "3 to 6 load by scrolling up");
+    // It all joins now: the next page keeps what is held.
+    c.upsert(message(10, 100, 10));
+    c.merge_latest(more(vec![message(9, 90, 9), message(10, 100, 10)]));
+    assert_eq!(shown(&c), [id(7), id(8), id(9), id(10)]);
+
+    let c = after_missed(vec![message(2, 20, 2), message(8, 80, 8)]);
+    assert_eq!(shown(&c), [id(1), id(2), id(8), id(9)], "it reaches them");
+    assert!(!c.has_more);
+}
+
+/// In a conversation without rows the page brings the older ones, and a
+/// message still being sent stays.
+#[test]
+fn missed_events_in_an_empty_conversation_leave_older_rows_to_load() {
+    let mut c = ChannelMessages::default();
+    c.replace(page(vec![]));
+    c.missed();
+    c.upsert(message(9, 90, 9));
+    let sending = PendingMessage::new(id(100), "x".into(), chrono::Utc::now());
+    c.pending.push(sending);
+    let mut newest = page(vec![message(8, 80, 8), message(9, 90, 9)]);
+    newest.has_more = true;
+    c.merge_latest(newest);
+    assert_eq!(shown(&c), [id(8), id(9)]);
+    assert!(c.has_more);
+    assert_eq!(c.pending.len(), 1);
+}
+
 /// An older page whose messages a newer server shaped beyond reading
 /// stops paging with the error row instead of asking for it forever.
 #[test]
@@ -257,18 +309,10 @@ fn calls_state() -> State {
 }
 
 fn seat(s: &mut State, user: u128, channel: u128) {
-    s.voice.entry(id(1)).or_default().insert(
-        id(user),
-        VoiceOccupant {
-            channel_id: id(channel),
-            muted: false,
-            deafened: false,
-            moderator_muted: false,
-            moderator_deafened: false,
-            camera: false,
-            seat: None,
-        },
-    );
+    s.voice
+        .entry(id(1))
+        .or_default()
+        .insert(id(user), seat_in(id(channel)));
 }
 
 /// `railCalls`: one per occupied channel, a Live first, then the fuller.
@@ -522,17 +566,7 @@ fn a_blocked_server_stays_listed_and_marked() {
 }
 
 fn api(status: u16, code: &str, fields: serde_json::Value) -> ApiError {
-    ApiError::Api {
-        status,
-        code: code.into(),
-        message: String::new(),
-        fields,
-        retry_after: None,
-        request_id: None,
-        scope: None,
-        limit: None,
-        measure: None,
-    }
+    ApiError::api(status, code, String::new(), fields)
 }
 
 /// GEL-306: a send the missing connection stopped waits for it, a bind
@@ -699,10 +733,7 @@ fn a_live_echo_settles_a_queued_send() {
 #[test]
 fn a_pending_send_names_its_stage_and_its_uploads() {
     let none = serde_json::Value::Null;
-    assert_eq!(
-        SendStage::Bind.failed(),
-        "Nachricht speichern fehlgeschlagen."
-    );
+    assert_eq!(SendStage::Bind.failed(), "Nachricht nicht gespeichert.");
 
     let mut p = PendingMessage::new(id(100), "x".into(), chrono::Utc::now());
     p.files = vec![
@@ -895,22 +926,11 @@ fn frames_queue_only_new_lives_of_others() {
     // The open server: its Lives are announced.
     s.view.server = Some(srv);
     let frame = |t, u: Uuid, c: Uuid, replay| SigFrame {
-        t,
-        s: srv,
         c: Some(c),
         u: Some(u),
         k: Some(TrackKind::S),
-        on: None,
-        m: None,
-        d: None,
-        snap: None,
-        calls: None,
         replay,
-        sm: false,
-        sd: false,
-        w: None,
-        seat: None,
-        r: None,
+        ..SigFrame::new(t, srv)
     };
     let at = chrono::Utc::now();
     let roster = SigFrame {
@@ -956,22 +976,10 @@ fn a_live_is_queued_only_on_the_open_or_last_server_and_the_calls() {
     let (open, last, call, other) = (id(1), id(11), id(12), id(13));
     let (lounge, ada) = (id(2), id(3));
     let start = |s: Uuid| SigFrame {
-        t: SigKind::P,
-        s,
         c: Some(lounge),
         u: Some(ada),
         k: Some(TrackKind::S),
-        on: None,
-        m: None,
-        d: None,
-        snap: None,
-        calls: None,
-        replay: false,
-        sm: false,
-        sd: false,
-        w: None,
-        seat: None,
-        r: None,
+        ..SigFrame::new(SigKind::P, s)
     };
     let stop = |s: Uuid| SigFrame {
         t: SigKind::U,
@@ -1064,16 +1072,16 @@ fn excerpt_matches_the_server() {
 fn typing_text_is_german() {
     let n = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     assert_eq!(typing_text(&n(&[])), "");
-    assert_eq!(typing_text(&n(&["Lena"])), "Lena tippt…");
-    assert_eq!(typing_text(&n(&["A", "B"])), "A und B tippen…");
+    assert_eq!(typing_text(&n(&["Lena"])), "Lena tippt …");
+    assert_eq!(typing_text(&n(&["A", "B"])), "A und B tippen …");
     assert_eq!(
         typing_text(&n(&["A", "B", "C", "D"])),
-        "A, B und 2 weitere tippen…"
+        "A, B und 2 weitere tippen …"
     );
     let mut s = State::default();
     let now = Instant::now();
     s.apply_typing(id(5), id(6), Some(TypingStyle::Dots), now);
-    assert_eq!(s.typing_text(id(5), now), "Jemand tippt…");
+    assert_eq!(s.typing_text(id(5), now), "Jemand tippt …");
     assert!(s.prune_typing(now + TYPING_TTL));
     assert_eq!(s.typing_text(id(5), now), "");
 }
@@ -1109,7 +1117,7 @@ fn typing_text_in_english() {
         "A, B and 2 others are typing…"
     );
     assert_eq!(failure_text("kick:1"), Some("Member not removed."));
-    assert_eq!(SendStage::Upload.failed(), "File upload failed.");
+    assert_eq!(SendStage::Upload.failed(), "File not uploaded.");
 }
 
 #[test]
@@ -1139,18 +1147,9 @@ fn presence_snapshot_and_updates() {
 #[test]
 fn someone_blocked_is_inside_their_own_channel_only() {
     let (home, club, sofa, kino, max, ada) = (id(1), id(2), id(3), id(4), id(7), id(8));
-    let seat = |channel_id| VoiceOccupant {
-        channel_id,
-        muted: false,
-        deafened: false,
-        moderator_muted: false,
-        moderator_deafened: false,
-        camera: false,
-        seat: None,
-    };
     let mut s = State::default();
     s.voice
-        .insert(home, [(max, seat(sofa)), (ada, seat(kino))].into());
+        .insert(home, [(max, seat_in(sofa)), (ada, seat_in(kino))].into());
     assert!(!s.blocked_inside(home, sofa), "the blocks are not read yet");
     s.blocks = Some(
         serde_json::from_value(serde_json::json!([{
@@ -1259,17 +1258,8 @@ fn a_full_channel_keeps_others_out() {
 #[test]
 fn a_seat_elsewhere_is_the_own_one_outside_this_call() {
     let (home, club, sofa, kino, bar, me, ada) = (id(1), id(2), id(3), id(4), id(5), id(7), id(8));
-    let seat = |channel_id| VoiceOccupant {
-        channel_id,
-        muted: false,
-        deafened: false,
-        moderator_muted: false,
-        moderator_deafened: false,
-        camera: false,
-        seat: None,
-    };
     let mut s = State::default();
-    s.voice.insert(home, [(me, seat(sofa))].into());
+    s.voice.insert(home, [(me, seat_in(sofa))].into());
     assert_eq!(s.seat_elsewhere(None), None, "signed out");
     s.session = Session::Authenticated(Box::new(
         serde_json::from_value(serde_json::json!({
@@ -1288,10 +1278,10 @@ fn a_seat_elsewhere_is_the_own_one_outside_this_call() {
     assert_eq!(s.seat_elsewhere(Some((club, sofa))), Some((home, sofa)));
     // This device's seat on one server, the other device's on another.
     s.voice
-        .insert(club, [(me, seat(bar)), (ada, seat(kino))].into());
+        .insert(club, [(me, seat_in(bar)), (ada, seat_in(kino))].into());
     assert_eq!(s.seat_elsewhere(Some((home, sofa))), Some((club, bar)));
     // Someone else's seat is no call of mine.
-    s.voice.insert(club, [(ada, seat(bar))].into());
+    s.voice.insert(club, [(ada, seat_in(bar))].into());
     assert_eq!(s.seat_elsewhere(Some((home, sofa))), None);
     s.voice.clear();
     assert_eq!(s.seat_elsewhere(None), None);
@@ -1302,35 +1292,14 @@ fn voice_roster_follows_sig() {
     let mut s = State::default();
     let (srv, a, b, u) = (id(1), id(2), id(3), id(4));
     let sig = |t, c: Option<Uuid>| SigFrame {
-        t,
-        s: srv,
         c,
         u: Some(u),
-        k: None,
-        on: None,
-        m: None,
-        d: None,
-        snap: None,
-        calls: None,
-        replay: false,
-        sm: false,
-        sd: false,
-        w: None,
-        seat: None,
-        r: None,
+        ..SigFrame::new(t, srv)
     };
     s.apply_sig(&SigFrame {
         snap: Some(vec![VoiceEntry {
-            u,
-            c: a,
             m: true,
-            d: false,
-            s: true,
-            ls: None,
-            sm: false,
-            sd: false,
-            v: false,
-            seat: None,
+            ..live(u, a)
         }]),
         u: None,
         ..sig(SigKind::R, None)
@@ -1400,22 +1369,10 @@ fn the_roster_keeps_a_moderators_mute_and_deafen_apart() {
     let mut s = State::default();
     let (srv, room, u) = (id(1), id(2), id(4));
     let sig = |t, on| SigFrame {
-        t,
-        s: srv,
         c: Some(room),
         u: Some(u),
-        k: None,
         on,
-        m: None,
-        d: None,
-        snap: None,
-        calls: None,
-        replay: false,
-        sm: false,
-        sd: false,
-        w: None,
-        seat: None,
-        r: None,
+        ..SigFrame::new(t, srv)
     };
     let flags = |s: &State| {
         let o = s.voice_occupants(srv, room)[0].1;
@@ -1423,16 +1380,9 @@ fn the_roster_keeps_a_moderators_mute_and_deafen_apart() {
     };
     s.apply_sig(&SigFrame {
         snap: Some(vec![VoiceEntry {
-            u,
-            c: room,
-            m: false,
-            d: false,
             s: false,
-            ls: None,
             sm: true,
-            sd: false,
-            v: false,
-            seat: None,
+            ..live(u, room)
         }]),
         c: None,
         u: None,
@@ -1496,34 +1446,12 @@ fn a_snapshot_keeps_the_order_lives_began_in() {
     let mut s = State::default();
     let (srv, room) = (id(1), id(2));
     let entry = |u, ls| VoiceEntry {
-        u,
-        c: room,
-        m: false,
-        d: false,
-        s: true,
         ls,
-        sm: false,
-        sd: false,
-        v: false,
-        seat: None,
+        ..live(u, room)
     };
     let snap = |entries| SigFrame {
-        t: SigKind::R,
-        s: srv,
-        c: None,
-        u: None,
-        k: None,
-        on: None,
-        m: None,
-        d: None,
         snap: Some(entries),
-        calls: None,
-        replay: false,
-        sm: false,
-        sd: false,
-        w: None,
-        seat: None,
-        r: None,
+        ..SigFrame::new(SigKind::R, srv)
     };
     // id(9) went live first, id(5) after.
     s.apply_sig(&snap(vec![
@@ -1561,22 +1489,9 @@ fn watches_follow_sig_and_split_the_room() {
     let (srv, room, other) = (id(1), id(2), id(3));
     let (owner, ada, bea, cid) = (id(10), id(11), id(12), id(13));
     let sig = |t, u: Uuid, c: Uuid| SigFrame {
-        t,
-        s: srv,
         c: Some(c),
         u: Some(u),
-        k: None,
-        on: None,
-        m: None,
-        d: None,
-        snap: None,
-        calls: None,
-        replay: false,
-        sm: false,
-        sd: false,
-        w: None,
-        seat: None,
-        r: None,
+        ..SigFrame::new(t, srv)
     };
     let watch = |u: Uuid, c: Uuid, owners: Vec<Uuid>| SigFrame {
         w: Some(owners),
@@ -1610,16 +1525,8 @@ fn watches_follow_sig_and_split_the_room() {
     assert!(!s.watches[&srv][&room].contains_key(&ada));
     // A snapshot keeps the watches of those still in a call.
     let entry = |u| VoiceEntry {
-        u,
-        c: room,
-        m: false,
-        d: false,
         s: u == owner,
-        ls: None,
-        sm: false,
-        sd: false,
-        v: false,
-        seat: None,
+        ..live(u, room)
     };
     s.apply_sig(&watch(cid, room, vec![owner]));
     s.apply_sig(&SigFrame {
@@ -1634,19 +1541,19 @@ fn watches_follow_sig_and_split_the_room() {
     assert!(s.watches.is_empty());
 }
 
-#[test]
-fn badges_follow_the_web_rules() {
-    let now = chrono::Utc::now();
-    let row = |channel: u128, server: Option<Uuid>, unread, mentions| ReadState {
+/// A read state of channel `channel` with nothing unread; `now` is when the
+/// account joined.
+fn read_row(channel: u128, now: chrono::DateTime<chrono::Utc>) -> ReadState {
+    ReadState {
         channel_id: id(channel),
-        server_id: server,
+        server_id: None,
         read_message_id: None,
         read_at: None,
         read_order: None,
         membership_at: now,
         latest_order: None,
-        unread_count: unread,
-        mention_count: mentions,
+        unread_count: 0,
+        mention_count: 0,
         level: NotificationLevel::All,
         muted: false,
         muted_until: None,
@@ -1655,6 +1562,37 @@ fn badges_follow_the_web_rules() {
         forum_id: None,
         title: None,
         following: false,
+    }
+}
+
+/// The next moment something the account timed ends; what has ended is over.
+#[test]
+fn the_next_end_is_the_first_still_to_come() {
+    let now = chrono::Utc::now();
+    let minutes = |n| Some(now + chrono::Duration::minutes(n));
+    let muted = |channel, until| ReadState {
+        muted: true,
+        muted_until: until,
+        ..read_row(channel, now)
+    };
+    let mut s = State::default();
+    assert_eq!(s.next_end(now), None);
+    s.apply_read_states(vec![muted(1, minutes(-1)), muted(2, None)]);
+    assert_eq!(s.next_end(now), None);
+    s.apply_read_states(vec![muted(1, minutes(30)), muted(2, minutes(20))]);
+    assert_eq!(s.next_end(now), minutes(20));
+    s.presence_mode.until = minutes(10);
+    assert_eq!(s.next_end(now), minutes(10));
+}
+
+#[test]
+fn badges_follow_the_web_rules() {
+    let now = chrono::Utc::now();
+    let row = |channel: u128, server: Option<Uuid>, unread, mentions| ReadState {
+        server_id: server,
+        unread_count: unread,
+        mention_count: mentions,
+        ..read_row(channel, now)
     };
     let mut s = State::default();
     s.apply_read_states(vec![
@@ -1692,23 +1630,11 @@ fn badges_follow_the_web_rules() {
 fn only_mentions_stays_out_of_the_tray_without_a_mention() {
     let now = chrono::Utc::now();
     let row = |channel: u128, server: Option<Uuid>, mentions| ReadState {
-        channel_id: id(channel),
         server_id: server,
-        read_message_id: None,
-        read_at: None,
-        read_order: None,
-        membership_at: now,
-        latest_order: None,
         unread_count: 3,
         mention_count: mentions,
         level: NotificationLevel::Mentions,
-        muted: false,
-        muted_until: None,
-        suppress_everyone: false,
-        content_hidden: false,
-        forum_id: None,
-        title: None,
-        following: false,
+        ..read_row(channel, now)
     };
     let mut s = State::default();
     s.apply_read_states(vec![row(1, Some(id(50)), 0)]);
@@ -1744,23 +1670,11 @@ fn only_mentions_stays_out_of_the_tray_without_a_mention() {
 fn a_muted_dm_counts_its_mentions() {
     let now = chrono::Utc::now();
     let row = |mentions, level| ReadState {
-        channel_id: id(3),
-        server_id: None,
-        read_message_id: None,
-        read_at: None,
-        read_order: None,
-        membership_at: now,
-        latest_order: None,
         unread_count: 4,
         mention_count: mentions,
         level,
         muted: true,
-        muted_until: None,
-        suppress_everyone: false,
-        content_hidden: false,
-        forum_id: None,
-        title: None,
-        following: false,
+        ..read_row(3, now)
     };
     let mut s = State::default();
     s.apply_read_states(vec![row(1, NotificationLevel::All)]);
@@ -1783,23 +1697,9 @@ fn a_muted_dm_counts_its_mentions() {
 fn the_rail_shows_unread_dms_newest_first() {
     let now = chrono::Utc::now();
     let row = |channel: u128, unread, latest: Option<i64>| ReadState {
-        channel_id: id(channel),
-        server_id: None,
-        read_message_id: None,
-        read_at: None,
-        read_order: None,
-        membership_at: now,
         latest_order: latest,
         unread_count: unread,
-        mention_count: 0,
-        level: NotificationLevel::All,
-        muted: false,
-        muted_until: None,
-        suppress_everyone: false,
-        content_hidden: false,
-        forum_id: None,
-        title: None,
-        following: false,
+        ..read_row(channel, now)
     };
     let dm = |channel: u128| DirectMessage {
         id: id(channel),
@@ -1874,23 +1774,10 @@ fn the_rail_shows_unread_dms_newest_first() {
 fn read_rows_apply_by_position_not_arrival() {
     let now = chrono::Utc::now();
     let row = |channel: u128, read: i64, latest: i64, unread| ReadState {
-        channel_id: id(channel),
-        server_id: None,
-        read_message_id: None,
-        read_at: None,
         read_order: Some(read),
-        membership_at: now,
         latest_order: Some(latest),
         unread_count: unread,
-        mention_count: 0,
-        level: NotificationLevel::All,
-        muted: false,
-        muted_until: None,
-        suppress_everyone: false,
-        content_hidden: false,
-        forum_id: None,
-        title: None,
-        following: false,
+        ..read_row(channel, now)
     };
     let mut s = State::default();
     s.replace_read_states(vec![row(1, 3, 10, 7), row(2, 1, 1, 0)]);
@@ -1911,23 +1798,11 @@ fn a_rewound_read_sync_moves_the_position_back() {
     let now = chrono::Utc::now();
     let mut s = State::default();
     s.replace_read_states(vec![ReadState {
-        channel_id: id(1),
-        server_id: None,
         read_message_id: Some(id(10)),
         read_at: Some(now),
         read_order: Some(10),
-        membership_at: now,
         latest_order: Some(10),
-        unread_count: 0,
-        mention_count: 0,
-        level: NotificationLevel::All,
-        muted: false,
-        muted_until: None,
-        suppress_everyone: false,
-        content_hidden: false,
-        forum_id: None,
-        title: None,
-        following: false,
+        ..read_row(1, now)
     }]);
     let back = |rewound| ReadSync {
         channel_id: id(1),
@@ -2091,6 +1966,24 @@ fn an_ownership_move_names_the_new_owner() {
     assert_eq!(s.servers[0].owner_id, id(5));
 }
 
+/// The names in the member list of server 1.
+fn names(s: &State) -> Vec<String> {
+    s.server_details[&id(1)]
+        .members
+        .iter()
+        .map(|m| m.name.clone())
+        .collect()
+}
+
+/// DM `n` with `peer`.
+fn dm(n: u128, peer: Uuid, name: &str) -> DirectMessage {
+    serde_json::from_value(serde_json::json!({
+        "id": id(n), "kind": "dm", "callable": false, "created_at": "2026-10-01T00:00:00Z",
+        "peer": {"id": peer, "name": name, "avatar_url": null},
+    }))
+    .unwrap()
+}
+
 /// `t: "c"`, `k: "j"` (#621): a new member enters the list once, not
 /// the own account, and not from a row that is not the event's.
 #[test]
@@ -2101,13 +1994,6 @@ fn a_join_adds_the_member_once() {
             "avatar_url": null, "joined_at": "2026-11-17T10:00:00Z",
             "status_text": "neu hier", "accent_color": null,
             "avatar_decoration": null, "role": "member", "role_ids": []}})
-    };
-    let names = |s: &State| -> Vec<String> {
-        s.server_details[&id(1)]
-            .members
-            .iter()
-            .map(|m| m.name.clone())
-            .collect()
     };
     assert_eq!(
         s.apply_event(&server_event(EventKind::C, Some(id(7)), row(7, "Tom"))),
@@ -2139,13 +2025,6 @@ fn a_join_adds_the_member_once() {
 fn a_leave_drops_the_member_and_is_no_removal() {
     let mut s = workspace();
     let left = || serde_json::json!({"k": "l"});
-    let names = |s: &State| -> Vec<String> {
-        s.server_details[&id(1)]
-            .members
-            .iter()
-            .map(|m| m.name.clone())
-            .collect()
-    };
     let kai = id(3);
     s.presence
         .entry(id(1))
@@ -2176,13 +2055,6 @@ fn a_leave_drops_the_member_and_is_no_removal() {
 fn a_profile_change_carries_the_status_emoji() {
     let mut s = workspace();
     let (jonas, kai) = (id(1), id(3));
-    let dm = |n: u128, peer: Uuid, name: &str| -> DirectMessage {
-        serde_json::from_value(serde_json::json!({
-            "id": id(n), "kind": "dm", "callable": false, "created_at": "2026-10-01T00:00:00Z",
-            "peer": {"id": peer, "name": name, "avatar_url": null},
-        }))
-        .unwrap()
-    };
     s.dms = vec![dm(200, jonas, "Jonas").into(), dm(201, kai, "Kai").into()];
     s.blocks = Some(
         serde_json::from_value(serde_json::json!([
@@ -2248,13 +2120,6 @@ fn a_changed_profile_reaches_every_copy_of_the_person() {
         bot: false,
         webhook: false,
     });
-    let dm = |n: u128, peer: Uuid, name: &str| -> DirectMessage {
-        serde_json::from_value(serde_json::json!({
-            "id": id(n), "kind": "dm", "callable": false, "created_at": "2026-10-01T00:00:00Z",
-            "peer": {"id": peer, "name": name, "avatar_url": null},
-        }))
-        .unwrap()
-    };
     s.dms = vec![dm(200, jonas, "Jonas").into(), dm(201, kai, "Kai").into()];
     s.dm_requests = Some(vec![dm(202, jonas, "Jonas")]);
     let card = |user: Uuid, name: &str| -> PublicProfile {
@@ -2939,4 +2804,319 @@ fn held_rows_keep_their_places_an_ended_one_too_and_a_new_one_comes_last() {
         shown,
         [("Lounge", true), ("Kino", false), ("Garten", false)]
     );
+}
+
+/// A deleted message the reader can still bring back stays out of sight
+/// through a fresh page and an edit, and comes back as it is by then.
+#[test]
+fn a_withheld_message_comes_back_as_it_is_now() {
+    let mut c = ChannelMessages::default();
+    c.replace(page(vec![message(1, 10, 1), message(2, 20, 1)]));
+    assert!(c.withhold(id(1)));
+    let shown = |c: &ChannelMessages| c.messages.iter().map(|m| m.id).collect::<Vec<_>>();
+    c.replace(page(vec![message(1, 10, 1), message(2, 20, 1)]));
+    let mut edited = message(1, 10, 2);
+    edited.content = "neu".into();
+    c.upsert(edited);
+    assert_eq!(shown(&c), [id(2)]);
+    assert!(c.give_back(id(1)));
+    assert_eq!(shown(&c), [id(1), id(2)]);
+    assert_eq!(c.messages[0].content, "neu");
+    // Deleted on another device meanwhile: nothing to bring back.
+    c.withhold(id(1));
+    c.remove(id(1));
+    assert!(!c.give_back(id(1)));
+}
+
+fn orders(rows: &[Message]) -> Vec<i64> {
+    rows.iter().map(|m| m.created_order).collect()
+}
+
+fn rows(range: std::ops::RangeInclusive<u128>) -> Vec<Message> {
+    range.map(|n| message(n, n as i64 * 10, 0)).collect()
+}
+
+fn more(messages: Vec<Message>) -> MessagePage {
+    let mut page = page(messages);
+    page.has_more = true;
+    page
+}
+
+/// Rows 10 to 15 of a conversation whose newest message is 30.
+fn apart() -> ChannelMessages {
+    let mut c = ChannelMessages::default();
+    c.set_apart(more(rows(10..=15)), 30);
+    c
+}
+
+/// What comes live waits past the hole until the last page closes it; an
+/// edit of a message in the hole is no new one.
+#[test]
+fn live_messages_wait_behind_the_hole() {
+    let mut c = apart();
+    c.upsert(message(31, 310, 0));
+    c.upsert(message(20, 200, 4));
+    assert_eq!(orders(&c.messages), [10, 11, 12, 13, 14, 15]);
+    assert_eq!(orders(c.latest()), [31]);
+
+    let from = c.messages.last().unwrap().order_key();
+    c.take_newer(more(rows(16..=25)), from);
+    assert_eq!(orders(c.latest()), [31]);
+    let from = c.messages.last().unwrap().order_key();
+    c.take_newer(page(rows(26..=30)), from);
+    assert!(c.apart.is_none());
+    assert_eq!(
+        orders(&c.messages),
+        [(10..=30).collect(), vec![31]].concat()
+    );
+}
+
+/// Deleted while its page was on the way or while it waited: it stays away.
+#[test]
+fn deleted_messages_do_not_come_with_a_newer_page() {
+    let mut c = apart();
+    c.upsert(message(31, 310, 0));
+    c.remove(id(31));
+    c.remove(id(17));
+    let from = c.messages.last().unwrap().order_key();
+    c.take_newer(page(rows(16..=18)), from);
+    assert_eq!(orders(&c.messages), [10, 11, 12, 13, 14, 15, 16, 18]);
+}
+
+/// To the newest: its page takes the place of the rows, with what came
+/// live after it.
+#[test]
+fn the_newest_page_replaces_rows_apart_from_it() {
+    let mut c = apart();
+    c.upsert(message(31, 310, 0));
+    c.merge_latest(more(rows(25..=30)));
+    assert!(c.apart.is_none() && c.has_more);
+    assert_eq!(orders(&c.messages), [25, 26, 27, 28, 29, 30, 31]);
+}
+
+/// The conversation was empty when the page was read; a message came live
+/// before the answer did.
+#[test]
+fn an_empty_page_keeps_a_message_that_came_live_meanwhile() {
+    let mut c = ChannelMessages::default();
+    c.replace(page(vec![]));
+    c.upsert(message(1, 10, 1));
+    c.merge_latest(page(vec![]));
+    assert_eq!(shown(&c), [id(1)]);
+
+    // The same behind missed events.
+    let mut c = ChannelMessages::default();
+    c.replace(page(vec![]));
+    c.missed();
+    c.upsert(message(1, 10, 1));
+    c.merge_latest(page(vec![]));
+    assert_eq!(shown(&c), [id(1)]);
+}
+
+/// Deleted while the events were missed: also the newest rows go, and the
+/// oldest of a conversation that is one page long.
+#[test]
+fn rows_deleted_during_missed_events_go_with_the_newest_page() {
+    let mut c = ChannelMessages::default();
+    c.replace(page(rows(1..=4)));
+    c.missed();
+    c.upsert(message(9, 90, 9));
+    c.merge_latest(page(rows(2..=3)));
+    assert_eq!(shown(&c), [id(2), id(3), id(9)]);
+    c.missed();
+    c.merge_latest(page(vec![]));
+    assert!(shown(&c).is_empty());
+}
+
+/// A page read before an edit came does not bring the old text back.
+#[test]
+fn an_edit_outlives_a_page_read_before_it() {
+    let mut s = State::default();
+    s.channel_mut(id(100)).replace(more(rows(10..=12)));
+    let mut edited = message(5, 50, 1);
+    edited.content = "neu".into();
+    let edit = server_event(EventKind::E, Some(id(5)), serde_json::json!(edited));
+    s.apply_event(&EventFrame {
+        c: Some(id(100)),
+        ..edit
+    });
+    let c = s.channel_mut(id(100));
+    c.prepend(page(rows(1..=9)));
+    assert_eq!(c.get(id(5)).unwrap().content, "neu");
+    assert_eq!(orders(&c.messages), (1..=12).collect::<Vec<_>>());
+}
+
+/// Older messages come before a page whose own were all deleted.
+#[test]
+fn a_page_deleted_whole_still_has_older_ones_before_it() {
+    let mut c = ChannelMessages::default();
+    c.replace(more(rows(10..=12)));
+    for n in 10..=12 {
+        c.remove(id(n));
+    }
+    assert_eq!(c.oldest_cursor(), Some(message(10, 100, 0).cursor()));
+    c.prepend(page(rows(1..=9)));
+    assert_eq!(orders(&c.messages), (1..=9).collect::<Vec<_>>());
+}
+
+/// The same for rows apart from the newest.
+#[test]
+fn older_messages_join_rows_apart_that_were_all_deleted() {
+    let mut c = apart();
+    for n in 10..=15 {
+        c.remove(id(n));
+    }
+    c.prepend(page(rows(1..=9)));
+    assert_eq!(orders(&c.messages), (1..=9).collect::<Vec<_>>());
+}
+
+/// The newest page was read before all its messages were deleted: older
+/// rows that came meanwhile are not newer than it, with a hole between.
+#[test]
+fn a_page_deleted_whole_on_its_way_hides_no_hole() {
+    let mut c = ChannelMessages::default();
+    c.replace(more(rows(10..=12)));
+    for n in (10..=12).chain(20..=22) {
+        c.remove(id(n));
+    }
+    c.prepend(more(rows(7..=9)));
+    c.merge_latest(more(rows(20..=22)));
+    c.upsert(message(23, 230, 0));
+    assert_eq!(orders(&c.messages), [23]);
+}
+
+/// Taken back after the list went elsewhere: as a row it would hide the
+/// messages between.
+#[test]
+fn a_delete_taken_back_hides_no_hole() {
+    let mut c = ChannelMessages::default();
+    c.replace(more(rows(10..=15)));
+    c.withhold(id(12));
+    c.merge_latest(more(rows(30..=35)));
+    assert!(c.give_back(id(12)));
+    assert_eq!(orders(&c.messages), (30..=35).collect::<Vec<_>>());
+
+    // The last of rows apart from the newest is one of them again.
+    let mut c = apart();
+    c.withhold(id(15));
+    assert!(c.give_back(id(15)));
+    assert_eq!(orders(&c.messages), (10..=15).collect::<Vec<_>>());
+}
+
+/// The answer to my message comes when the list begins after it: it is
+/// sent, and no row.
+#[test]
+fn a_message_sent_before_all_the_rows_is_not_still_sending() {
+    let mut s = State::default();
+    let c = s.channel_mut(id(100));
+    c.replace(more(rows(10..=15)));
+    let sending = PendingMessage::new(id(100), "x".into(), chrono::Utc::now());
+    let mut sent = message(5, 50, 0);
+    sent.nonce = Some(sending.nonce);
+    c.pending.push(sending);
+    s.apply_message(sent);
+    let c = s.channel_mut(id(100));
+    assert!(c.pending.is_empty());
+    assert_eq!(orders(&c.messages), (10..=15).collect::<Vec<_>>());
+}
+
+/// The newest page was read before a message came live: letting go of the
+/// rows apart from it keeps that one.
+#[test]
+fn a_live_message_outlives_the_rows_apart_from_it() {
+    let mut c = apart();
+    c.upsert(message(31, 310, 0));
+    c.forget_apart();
+    c.merge_latest(more(rows(25..=30)));
+    assert_eq!(orders(&c.messages), (25..=31).collect::<Vec<_>>());
+}
+
+/// It came live behind rows apart from it and was deleted during missed
+/// events: the last page, read after them, does not have it.
+#[test]
+fn a_waiting_message_deleted_during_missed_events_goes() {
+    let mut c = apart();
+    c.upsert(message(31, 310, 0));
+    c.missed();
+    c.upsert(message(32, 320, 0));
+    let from = c.messages.last().unwrap().order_key();
+    c.take_newer(page(rows(16..=30)), from);
+    let left = (10..=32).filter(|n| *n != 31);
+    assert_eq!(orders(&c.messages), left.collect::<Vec<_>>());
+}
+
+/// An edit brought a row from before the page, the first there was. Its
+/// deletion was missed: the rows read again take it away.
+#[test]
+fn a_row_before_the_first_page_goes_when_it_was_deleted() {
+    let mut c = ChannelMessages::default();
+    c.replace(page(rows(10..=12)));
+    c.upsert(message(5, 50, 1));
+    c.missed();
+    c.merge_latest(more(rows(12..=20)));
+    let (from, asked) = (c.recheck().unwrap(), c.unsure().unwrap());
+    assert_eq!(c.take_recheck(page(rows(10..=20)), from, asked), None);
+    assert_eq!(orders(&c.messages), (10..=20).collect::<Vec<_>>());
+}
+
+/// The rows apart from the newest went on past what came live behind them:
+/// all of them are read again after missed events.
+#[test]
+fn rows_past_a_waiting_message_are_read_again_too() {
+    let mut c = apart();
+    c.upsert(message(31, 310, 0));
+    c.take_newer(more(rows(16..=35)), message(15, 150, 0).order_key());
+    c.missed();
+    c.take_newer(page(rows(36..=40)), message(35, 350, 0).order_key());
+    let (from, asked) = (c.recheck().unwrap(), c.unsure().unwrap());
+    let left = (10..=40).filter(|n| *n != 33);
+    let page = page(left.clone().flat_map(|n| rows(n..=n)).collect());
+    assert_eq!(c.take_recheck(page, from, asked), None);
+    assert_eq!(
+        orders(&c.messages),
+        left.map(|n| n as i64).collect::<Vec<_>>()
+    );
+}
+
+/// Two newest pages after missed events: when the one read first comes
+/// last, it does not go below the other with a hole between.
+#[test]
+fn a_late_newest_page_hides_no_hole() {
+    let mut c = ChannelMessages::default();
+    c.replace(more(rows(20..=25)));
+    c.missed();
+    c.merge_latest(more(rows(40..=45)));
+    c.merge_latest(more(rows(20..=25)));
+    assert_eq!(orders(&c.messages), (40..=45).collect::<Vec<_>>());
+}
+
+/// Messages were missed, then I wrote one, and only then the client hears
+/// that some are missing: mine does not hide the hole above it.
+#[test]
+fn a_message_of_mine_hides_no_hole_of_missed_events() {
+    let mut s = State::default();
+    s.channel_mut(id(100)).replace(page(rows(1..=3)));
+    s.apply_sent(message(9, 90, 0));
+    s.events_missed(None);
+    let c = s.channel_mut(id(100));
+    c.merge_latest(more(rows(6..=9)));
+    assert_eq!(orders(&c.messages), [6, 7, 8, 9]);
+    assert!(c.has_more);
+}
+
+/// Its own event says that nothing was missed before it.
+#[test]
+fn a_message_of_mine_joins_the_rows_with_its_event() {
+    let mut s = State::default();
+    s.channel_mut(id(100)).replace(page(rows(1..=3)));
+    s.apply_sent(message(9, 90, 0));
+    let mine = serde_json::json!(message(9, 90, 0));
+    s.apply_event(&EventFrame {
+        c: Some(id(100)),
+        ..server_event(EventKind::C, Some(id(9)), mine)
+    });
+    s.events_missed(None);
+    let c = s.channel_mut(id(100));
+    c.merge_latest(more(rows(9..=12)));
+    assert_eq!(orders(&c.messages), [1, 2, 3, 9, 10, 11, 12]);
 }

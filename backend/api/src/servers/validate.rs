@@ -4,6 +4,7 @@
 use uuid::Uuid;
 
 pub use crate::auth::validate::finish;
+use crate::auth::validate::name_within;
 use crate::error::FieldErrors;
 use crate::{messages, themes};
 
@@ -36,9 +37,8 @@ pub const ROLE_DESCRIPTION_MAX: usize = 100;
 /// not take one (compared ignoring case).
 pub const RESERVED_ROLE_NAMES: [&str; 4] = ["Alle Mitglieder", "All members", "Inhaber", "Owner"];
 /// The palette colours, in swatch order: a role's colour and second colour
-/// (GEL-323, GEL-82) and a person's name colour (GEL-82). The first six are
-/// all a server before v0.19 knows. Migrations 0056 and 0124 list the same
-/// names, so a new one needs a migration as well.
+/// (GEL-323, GEL-82) and a person's name colour (GEL-82). Migrations 0056 and
+/// 0124 list the same names, so a new one needs a migration as well.
 pub const PALETTE: [&str; 12] = [
     "amber", "blue", "green", "pink", "violet", "coral", "red", "yellow", "lime", "teal", "indigo",
     "fuchsia",
@@ -48,20 +48,7 @@ pub const NO_COLOR: &str = "none";
 
 /// Server and category names: trimmed, 1–100 characters, no control chars.
 pub fn name(raw: &str, errors: &mut FieldErrors) -> Option<String> {
-    let value = raw.trim();
-    if value.is_empty() {
-        errors.insert("name", "required");
-        return None;
-    }
-    if value.chars().count() > NAME_MAX {
-        errors.insert("name", "too_long");
-        return None;
-    }
-    if value.chars().any(char::is_control) {
-        errors.insert("name", "invalid");
-        return None;
-    }
-    Some(value.to_owned())
+    name_within(raw, NAME_MAX, errors)
 }
 
 /// What a server says about itself (GEL-130), in its settings and in the
@@ -350,19 +337,7 @@ pub fn permissions(
 /// of the fixed roles' names (`taken`). Uniqueness within the server is
 /// checked against the database.
 pub fn role_name(raw: &str, errors: &mut FieldErrors) -> Option<String> {
-    let value = raw.trim();
-    if value.is_empty() {
-        errors.insert("name", "required");
-        return None;
-    }
-    if value.chars().count() > ROLE_NAME_MAX {
-        errors.insert("name", "too_long");
-        return None;
-    }
-    if value.chars().any(char::is_control) {
-        errors.insert("name", "invalid");
-        return None;
-    }
+    let value = name_within(raw, ROLE_NAME_MAX, errors)?;
     let lower = value.to_lowercase();
     if RESERVED_ROLE_NAMES
         .iter()
@@ -371,7 +346,7 @@ pub fn role_name(raw: &str, errors: &mut FieldErrors) -> Option<String> {
         errors.insert("name", "taken");
         return None;
     }
-    Some(value.to_owned())
+    Some(value)
 }
 
 /// One of [`PALETTE`] or [`NO_COLOR`]. A missing colour is `invalid` too.

@@ -1,7 +1,7 @@
 """Native bootstrap integrity and image-smoke failure contracts; the affinity check uses Linux in Docker on macOS."""
 import copy
 import hashlib
-import importlib.util
+import http.client
 import io
 import json
 import os
@@ -12,27 +12,25 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+import urllib.error
+
+from script_module import load_script
 
 ROOT = Path(__file__).resolve().parents[3]
 
 
-def load_script(name):
-    spec = importlib.util.spec_from_file_location(name, ROOT / "backend/build" / (name + ".py"))
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-build = load_script("mediasoup-build-tools")
-smoke = load_script("check-media-image")
+build = load_script("mediasoup-build-tools", ROOT / "backend/build/mediasoup-build-tools.py")
+smoke = load_script("check-media-image", ROOT / "backend/build/check-media-image.py")
 
 
 class NativeBootstrap(unittest.TestCase):
     def test_canonical_debian_lock_selects_existing_compiler_and_python_payloads(self):
         # The versions come from the lock; a lock update must not need a test edit.
+        lock = (ROOT / "backend/build/mediasoup-debian-build-tools.lock.tsv").read_text()
+        rows = [line.split("\t") for line in lock.splitlines() if line and not line.startswith("#")]
         selected = {}
-        for architecture, triplet in (("x86_64", "x86-64-linux-gnu"), ("aarch64", "aarch64-linux-gnu")):
-            packages = dict(value.split("=", 1) for value in build.debian_packages(architecture))
+        for architecture, triplet in (("amd64", "x86-64-linux-gnu"), ("arm64", "aarch64-linux-gnu")):
+            packages = {row[1]: row[2] for row in rows if row[0] == architecture}
             self.assertTrue(all(packages.values()), packages)
             self.assertEqual(packages["gcc-14-" + triplet], packages["gcc-14"])
             self.assertEqual(packages["g++-14-" + triplet], packages["g++-14"])
@@ -40,14 +38,12 @@ class NativeBootstrap(unittest.TestCase):
                                                          "libpython3.13-minimal", "libpython3.13-stdlib")}
             self.assertEqual(len(python), 1, "one Python, not a mix of point releases")
             selected[architecture] = {name.replace(triplet, "TRIPLET"): version for name, version in packages.items()}
-        self.assertEqual(selected["x86_64"], selected["aarch64"])
+        self.assertEqual(selected["amd64"], selected["arm64"])
         # What the mediasoup worker's build needs, whatever the versions.
-        self.assertEqual(set(selected["x86_64"]), {
+        self.assertEqual(set(selected["amd64"]), {
             "build-essential", "gcc", "g++", "gcc-14", "g++-14", "gcc-14-TRIPLET", "g++-14-TRIPLET",
             "python3", "python3-minimal", "python3-venv", "libpython3-stdlib", "python3.13",
             "python3.13-minimal", "python3.13-venv", "libpython3.13-minimal", "libpython3.13-stdlib"})
-        with self.assertRaisesRegex(ValueError, "unsupported"):
-            build.debian_packages("armv7l")
 
     @patch.object(build.platform, "machine", lambda: "aarch64")
     def test_checksum_mismatch_cannot_create_or_run_an_environment(self):
@@ -174,6 +170,96 @@ class DebianArchiveIntegrity(unittest.TestCase):
         self.assertEqual(calls, "")
 
 
+class NativeDependencyReuse(unittest.TestCase):
+    """Outside CI a checkout's first build starts from the dependencies of the
+    last full build (GEL-770). Docker is a stand-in that "compiles" into the
+    folder mounted as the target; cp copies where the system cannot clone."""
+    FULL = ("nextest", "run", "--locked", "--workspace", "--all-targets")
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.commands = self.root / "commands"
+        self.commands.mkdir()
+        self.command("docker", """#!/usr/bin/env python3
+import os, pathlib, sys
+if sys.argv[1:3] == ['image', 'inspect']:
+    print('sha256:' + os.environ['IMAGE'] * 64)
+    sys.exit()
+inside = next(a for a in sys.argv if a.startswith('CARGO_TARGET_DIR=')).split('=', 1)[1]
+host = next(a for a in sys.argv if a.endswith(':' + inside)).rsplit(':', 1)[0]
+build = pathlib.Path(host) / 'debug/build'
+print('inside', inside)
+for crate in ('mediasoup-sys', 'gelabber-api'):
+    print(crate, 'reused' if (build / crate / 'out').exists() else 'compiled')
+    (build / crate).mkdir(parents=True, exist_ok=True)
+    (build / crate / 'out').write_text('built')
+sys.exit(int(os.environ.get('EXIT', '0')))
+""")
+        self.command("cp", """#!/bin/sh
+case $1 in
+  -cRp|-a) [ -z "${NO_CLONE:-}" ] || exit 1; [ "$1" = -a ] && shift; shift; exec /bin/cp -Rp "$@" ;;
+esac
+exec /bin/cp "$@"
+""")
+
+    def command(self, name, script):
+        (self.commands / name).write_text(script)
+        (self.commands / name).chmod(0o755)
+
+    def build(self, checkout, *arguments, lock="one", **env):
+        workspace = self.root / checkout
+        (workspace / "backend").mkdir(parents=True, exist_ok=True)
+        (workspace / "backend/Cargo.toml").write_text("[workspace]\n")
+        (workspace / "backend/Cargo.lock").write_text(lock)
+        environment = {**os.environ, "PATH": f"{self.commands}:{os.environ['PATH']}", "GITHUB_WORKSPACE": str(workspace),
+                       "CARGO_HOME": str(self.root / "cargo"), "XDG_CACHE_HOME": str(self.root / "cache"),
+                       "UPGRADE_FROM": "v0", "IMAGE": "a", **env}
+        if "GITHUB_ACTIONS" not in env:
+            environment.pop("GITHUB_ACTIONS", None)
+        result = subprocess.run(["sh", str(ROOT / "backend/build/run-native-ci.sh"), *(arguments or self.FULL)],
+                                env=environment, capture_output=True, text=True, timeout=30)
+        return result, dict(line.split() for line in result.stdout.splitlines())
+
+    def test_a_new_checkout_reuses_the_dependencies_and_compiles_its_own_crates(self):
+        _, first = self.build("first")
+        self.assertEqual(first["mediasoup-sys"], "compiled")
+        result, second = self.build("second", "nextest", "run", "-p", "gelabber-api")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((second["mediasoup-sys"], second["gelabber-api"]), ("reused", "compiled"))
+        # Meson's absolute paths in the clone hold only at one place.
+        self.assertEqual(first["inside"], second["inside"])
+
+    def test_another_image_or_profile_compiles_its_own(self):
+        self.build("first")
+        self.assertEqual(self.build("image", IMAGE="b")[1]["mediasoup-sys"], "compiled")
+        self.assertEqual(self.build("profile", CARGO_PROFILE_DEV_DEBUG="0")[1]["mediasoup-sys"], "compiled")
+
+    def test_only_a_full_build_that_passed_is_saved(self):
+        self.build("partial", "nextest", "run", "-p", "gelabber-api")
+        result, _ = self.build("failed", EXIT="100")
+        self.assertEqual(result.returncode, 100)
+        self.assertEqual(self.build("next")[1]["mediasoup-sys"], "compiled")
+
+    def test_a_changed_lock_file_replaces_what_was_saved(self):
+        self.build("first")
+        self.build("second", lock="two")
+        [saved] = (self.root / "cache/gelabber-native-deps").iterdir()
+        self.assertEqual((saved / "Cargo.lock").read_text(), "two")
+
+    def test_without_copy_on_write_everything_is_compiled_and_nothing_left_behind(self):
+        result, _ = self.build("first", NO_CLONE="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.build("second", NO_CLONE="1")[1]["mediasoup-sys"], "compiled")
+        self.assertEqual(list((self.root / "cache/gelabber-native-deps").iterdir()), [])
+
+    def test_ci_keeps_its_own_cache_and_path(self):
+        _, first = self.build("first", GITHUB_ACTIONS="true")
+        self.assertEqual(first["inside"], str(self.root / "first/backend/target/native-debian"))
+        self.assertFalse((self.root / "cache").exists())
+
+
 class NativeCiBoundary(unittest.TestCase):
     """Execute the wrapper with a recording Docker boundary, never a daemon."""
     def run_wrapper(self, *, image="sha256:" + "a" * 64, exit_code=0,
@@ -195,7 +281,7 @@ class NativeCiBoundary(unittest.TestCase):
             docker.chmod(0o755)
             result = subprocess.run(["sh", str(ROOT / "backend/build/run-native-ci.sh"), *arguments],
                                     env={**os.environ, "PATH": str(commands) + os.pathsep + os.environ["PATH"],
-                                         "GITHUB_WORKSPACE": str(workspace), "CARGO_HOME": str(cache),
+                                         "GITHUB_WORKSPACE": str(workspace), "GITHUB_ACTIONS": "true", "CARGO_HOME": str(cache),
                                          "PYTHON": "/foreign/host/python", "CI_TEST_CALLS": str(calls),
                                          "CI_TEST_IMAGE": image, "CI_TEST_EXIT": str(exit_code)},
                                     capture_output=True, text=True, timeout=10)
@@ -268,11 +354,12 @@ class NextestPin(unittest.TestCase):
 
 class FakeRuntime:
     """Stateful Docker/HTTP stand-in to test cleanup and fail-closed gates."""
-    def __init__(self, media_ready=True, exit_code=0, term_stalls=False):
+    def __init__(self, media_ready=True, exit_code=0, term_stalls=False, early=()):
         self.revision = "a" * 40
         self.media_ready = media_ready
         self.exit_code = exit_code
         self.term_stalls = term_stalls
+        self.early = list(early)  # what the first polls run into
         self.containers = {}
         self.network = None
         self.calls = []
@@ -324,6 +411,8 @@ class FakeRuntime:
         self.clock += seconds
 
     def open(self, address, timeout):
+        if self.early:
+            raise self.early.pop(0)
         response = io.BytesIO(json.dumps({"status": "ready", "checks": {
             "redis": {"status": "ok"}, **({"media": {"status": "ok"}} if self.media_ready else {})}}).encode())
         response.status = 200
@@ -373,6 +462,14 @@ class ImageSmoke(unittest.TestCase):
         self.assertIsNone(runtime.network)
         media_run = next(call for call in runtime.calls if call[0] == "run" and call[-1] == "media-image")
         self.assertEqual(media_run[media_run.index("--publish") + 1], "127.0.0.1::8081")
+
+    def test_a_connection_closed_before_media_listens_is_tried_again(self):
+        """Docker's published port accepts it and closes it."""
+        early = (http.client.RemoteDisconnected("closed"), ConnectionResetError("reset"),
+                 http.client.IncompleteRead(b""), urllib.error.URLError("refused"))
+        report = FakeRuntime(early=early).run()
+        self.assertNotIn("error", report)
+        self.assertEqual(report["status"], "PASS")
 
     def test_redis_only_readiness_fails_and_cleans_running_media(self):
         runtime = FakeRuntime(media_ready=False)

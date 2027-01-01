@@ -22,12 +22,14 @@ mod avatars;
 mod blocks;
 mod bookmarks;
 mod bots;
+mod change_fanout;
 mod channel_access;
 mod channel_positions;
 mod chat_workflows;
 mod client_version;
 mod content_warnings;
 mod conversation_calls;
+mod database_away;
 mod device_sign_in;
 mod devices;
 mod directory;
@@ -37,6 +39,7 @@ mod events;
 mod feedback;
 mod feedback_operator;
 mod feedback_public;
+mod first_members;
 mod flags;
 mod forums;
 mod forwarding;
@@ -48,6 +51,7 @@ mod http;
 mod inbox;
 mod invite_roles;
 mod join_approval;
+mod leaving;
 mod limits;
 mod live_preview;
 mod locale;
@@ -96,13 +100,18 @@ mod server_tags;
 mod server_templates;
 mod servers;
 mod session_lifetime;
+mod shared_checks;
 mod shared_files;
 mod shared_profile;
 mod signal;
 mod status;
 mod storage_lifecycle;
+mod subscribe_batches;
+mod subscribe_snapshots;
 mod themes;
+mod thumbnail_access;
 mod two_factor;
+mod typing_stop;
 mod upgrade;
 mod usernames;
 mod voice_afk;
@@ -145,5 +154,40 @@ fn every_test_file_is_a_module() {
     assert!(
         missing.is_empty(),
         "not compiled: {missing:?}; declare each as `mod <name>;` in tests/integration.rs"
+    );
+}
+
+/// `#[sqlx::test]` without a migrator copies every migration into the test,
+/// and the compiler expands all copies again after each edit.
+#[test]
+fn every_database_test_shares_the_migrations() {
+    fn copies(folder: &std::path::Path, found: &mut Vec<String>) {
+        for entry in std::fs::read_dir(folder).expect("source folder") {
+            let path = entry.expect("source folder entry").path();
+            if path.is_dir() {
+                copies(&path, found);
+            } else if path.extension().is_some_and(|extension| extension == "rs") {
+                let source = std::fs::read_to_string(&path).expect("source file");
+                for (index, line) in source.lines().enumerate() {
+                    let line = line.trim_start();
+                    if line.starts_with("#[sqlx::test")
+                        && !line.contains("migrator = ")
+                        && !line.contains("migrations = false")
+                    {
+                        found.push(format!("{}:{}", path.display(), index + 1));
+                    }
+                }
+            }
+        }
+    }
+    let package = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut found = Vec::new();
+    copies(&package.join("tests"), &mut found);
+    copies(&package.join("src"), &mut found);
+    found.sort();
+    assert!(
+        found.is_empty(),
+        "write #[sqlx::test(migrator = \"crate::common::MIGRATOR\")] \
+         (crate::migrations::MIGRATOR in src/): {found:?}"
     );
 }

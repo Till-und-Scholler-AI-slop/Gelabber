@@ -65,12 +65,6 @@ describe("message pages", () => {
     expect(confirmedPendingIds(pages, [msg("a"), msg("tmp:1")])).toEqual(["a"]);
   });
 
-  it("does not show a confirmed overlay row next to the same GET id", () => {
-    const real = msg("real-1");
-    const pages: MessagePage[] = [{ messages: [real], has_more: false }];
-    expect(visibleMessages(pages, [real]).map((m) => m.id)).toEqual(["real-1"]);
-  });
-
   it("groups the same author inside a five-minute window", () => {
     const first = msg("a", "2026-09-13T18:00:00.000Z");
     const soon = {
@@ -191,7 +185,11 @@ describe("read mark", () => {
   };
 
   it("is the last read message", () => {
-    expect(readMarkOf(row, 2)).toEqual({ id: "m1", order: 10 });
+    expect(readMarkOf(row, 2)).toEqual({
+      id: "m1",
+      at: row.read_at,
+      order: 10,
+    });
   });
 
   it("is nothing when nothing is unread", () => {

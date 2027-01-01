@@ -192,8 +192,8 @@ fn a_message_link_asks_for_its_message_once() {
 fn settings_return_to_the_place_they_were_opened_from() {
     let channel = format!("/s/{PLACE}/c/{ROOM}");
     let mut nav = Nav::new(&channel);
-    nav.navigate("/settings/audio");
-    nav.navigate("/settings/video");
+    nav.navigate("/settings/media");
+    nav.navigate("/settings/security");
     nav.replace("/settings/appearance");
     assert_eq!(nav.settings_origin(), Some(channel));
     let dm = format!("/d/{ROOM}");
@@ -208,7 +208,7 @@ fn settings_return_to_the_place_they_were_opened_from() {
 
 #[test]
 fn a_settings_page_opened_first_has_no_origin() {
-    assert_eq!(Nav::new("/settings/audio").settings_origin(), None);
+    assert_eq!(Nav::new("/settings/media").settings_origin(), None);
 }
 
 /// After a sign-in, the place before it may be another account's.
@@ -233,11 +233,11 @@ fn a_sign_in_in_place_of_settings_leaves_no_origin() {
     // What was opened since counts again.
     let dm = format!("/d/{ROOM}");
     nav.navigate(&dm);
-    nav.navigate("/settings/audio");
+    nav.navigate("/settings/media");
     assert_eq!(nav.settings_origin(), Some(dm));
     // So does the old place once the way back led there.
     assert!(nav.back() && nav.back() && nav.back());
-    nav.navigate("/settings/audio");
+    nav.navigate("/settings/media");
     assert_eq!(nav.settings_origin(), Some(channel));
 }
 
@@ -265,17 +265,7 @@ fn a_toast_leaves_the_call_bar_free() {
     });
     app.client().fail_op(
         "server_update:1",
-        gelabber_client::ApiError::Api {
-            status: 403,
-            code: "forbidden".into(),
-            message: "x".into(),
-            fields: serde_json::Value::Null,
-            retry_after: None,
-            request_id: None,
-            scope: None,
-            limit: None,
-            measure: None,
-        },
+        gelabber_client::ApiError::api(403, "forbidden", "x", serde_json::Value::Null),
     );
     let toast = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>| {
         h.query_all_by_role(egui::accesskit::Role::Label)
@@ -310,8 +300,8 @@ fn the_shell_keeps_a_live_in_view_off_the_calls_page() {
         ALLGEMEIN, FakeApi, HOME, LENA, click, launcher, wait_for, wait_for_path, wait_until,
         workspace,
     };
-    // "Live von … in der schwebenden Ansicht".
-    let view = || By::new().label_contains("in der schwebenden Ansicht");
+    // "Schwebendes Live von …".
+    let view = || By::new().label_contains("Schwebendes Live von");
     // The voice channel Wohnzimmer of the fixture.
     const SOFA: &str = "00000000-0000-4000-8000-0000000000c2";
     let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
@@ -369,20 +359,123 @@ fn the_shell_keeps_a_live_in_view_off_the_calls_page() {
     });
     let view = harness.get(view()).rect();
     let live = harness
-        .query_all(By::new().predicate(|n| n.label().is_some_and(|l| l.ends_with(" — Live"))))
+        .query_all(By::new().predicate(|n| n.label().is_some_and(|l| l.starts_with("Live von "))))
         .map(|n| n.rect())
         .find(|r| view.contains_rect(*r));
     assert!(live.is_some(), "the watched Live in {view:?}");
 
     click(&mut harness, "Zurück zu Wohnzimmer");
     wait_for_path(&mut harness, &format!("/s/{HOME}/c/{SOFA}"));
-    // The stage's view switcher shows that the call's page drew its
+    // The menu over the stage shows that the call's page drew its
     // pictures; the view is gone there.
     wait_for(&mut harness, "the stage on the call's page", |h| {
-        h.query_by_label("Kino").is_some()
-            && h.query(By::new().label_contains("in der schwebenden Ansicht"))
+        h.query_by_label("Ansicht").is_some()
+            && h.query(By::new().label_contains("Schwebendes Live von"))
                 .is_none()
     });
+}
+
+/// GEL-1086: on the call's page and in the floating view, a picture like the
+/// one before it is on screen after one pass, and that pass asks for no
+/// other. A first picture and one of another size still get the second
+/// pass, in which a layout settles.
+#[test]
+fn a_picture_like_the_last_one_takes_one_pass() {
+    use crate::screens::voice::video::tests::solid;
+    use gelabber_call::{CallState, CallStatus, Participant, VideoKey};
+    use testkit::{
+        ALLGEMEIN, FakeApi, HOME, LENA, launcher_with_video, wait_for_path, wait_until, workspace,
+    };
+    const SOFA: &str = "00000000-0000-4000-8000-0000000000c2";
+    let _config = crate::platform::paths::testing::TempConfig::new("app-one-pass");
+    let (lena, other): (uuid::Uuid, _) = (LENA.parse().unwrap(), uuid::Uuid::from_u128(0x38));
+    let key = VideoKey::live(other);
+    for page in [SOFA, ALLGEMEIN] {
+        let api = FakeApi::with_gateway(true, |method, path, _| workspace(method, path));
+        api.gateway.push(
+            serde_json::json!({"op": "sig", "t": "r", "s": HOME, "snap": [
+                {"u": LENA, "c": SOFA},
+                {"u": other, "c": SOFA, "s": true},
+            ]}),
+        );
+        let path = format!("/s/{HOME}/c/{page}");
+        let mut harness = launcher_with_video(&api, &path);
+        wait_for_path(&mut harness, &path);
+        wait_until(&mut harness, "the other member's seat", |h| {
+            let app = h.state_mut().app().expect("app");
+            app.client().with_state(|s| {
+                s.voice_occupants(HOME.parse().unwrap(), SOFA.parse().unwrap())
+                    .len()
+                    == 2
+            })
+        });
+        let call = harness.state_mut().app().expect("app").call().clone();
+        call.set_state(CallState {
+            status: CallStatus::Connected,
+            server: Some(HOME.parse().unwrap()),
+            channel: Some(SOFA.parse().unwrap()),
+            participants: vec![
+                Participant {
+                    user: lena,
+                    me: true,
+                    ..Participant::default()
+                },
+                Participant {
+                    user: other,
+                    live: Some(key),
+                    watching: true,
+                    ..Participant::default()
+                },
+            ],
+            ..CallState::default()
+        });
+        wait_until(&mut harness, "a tile that asks for the Live", |_| {
+            call.video_request(key).is_some()
+        });
+        let mut serial = 0;
+        // The passes a picture takes until none is asked for at once; it
+        // is on screen after the first.
+        let mut passes = |width: u32, height: u32| {
+            let again = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>| {
+                h.output().viewport_output[&egui::ViewportId::ROOT]
+                    .repaint_delay
+                    .is_zero()
+            };
+            harness.step();
+            while again(&harness) {
+                harness.step();
+            }
+            serial += 1;
+            // Blue, then red, then blue.
+            let (u, v) = if serial % 2 == 0 {
+                (90, 240)
+            } else {
+                (240, 110)
+            };
+            call.deliver_frame(key, solid(width, height, 81, u, v, serial));
+            harness.step();
+            let image = harness.render().expect("render");
+            let new = image
+                .pixels()
+                .filter(|p| match serial % 2 {
+                    0 => p[0] > 200 && p[2] < 60,
+                    _ => p[2] > 200 && p[0] < 90,
+                })
+                .count();
+            assert!(new > 5_000, "picture {serial} on {page}: {new} pixels");
+            let mut count = 1;
+            while again(&harness) {
+                harness.step();
+                count += 1;
+            }
+            count
+        };
+        assert!(passes(64, 36) >= 2, "the first picture on {page}");
+        // Something else may ask for a pass just then, so not each of them.
+        let same = (0..20).map(|_| passes(64, 36)).min();
+        assert_eq!(same, Some(1), "pictures of one size on {page}");
+        assert!(passes(36, 64) >= 2, "another size on {page}");
+    }
 }
 
 /// GEL-513: in a narrow window a channel's page says who is live in a
@@ -419,38 +512,24 @@ fn a_narrow_channel_page_keeps_the_toasts_under_its_live_strip() {
     });
     harness.run_steps(2);
     let watch = harness.get_by_label("Zuschauen").rect();
-    let under = crate::screens::shell::top_notices::bottom_over(
-        &harness.ctx,
-        egui::Rangef::new(0.0, 480.0),
-    )
-    .expect("the strip says where it is");
+    let top = crate::notices::top(&harness.ctx);
     assert!(
-        under >= watch.bottom() && under < watch.bottom() + 16.0,
-        "the strip ends at {under}, its button at {watch:?}"
+        top >= watch.bottom() && top < watch.bottom() + 24.0,
+        "the notices start at {top}, the strip's button is at {watch:?}"
     );
 }
 
 /// A call goes on outside the workspace, and its bar with it, as the
 /// web mounts its dock for every signed-in user (GEL-487): on the
-/// invite page the page's end scrolls clear of the bar, on the
 /// not-found page a toast keeps above it, and "Verlassen" takes the
-/// click on both.
+/// click.
 #[test]
-fn the_call_bar_shows_on_the_invite_and_not_found_pages() {
+fn the_call_bar_shows_on_the_not_found_page() {
     use egui_kittest::kittest::{NodeT, Queryable};
-    use testkit::{FakeApi, HOME, Reply, click, launcher, wait_for, workspace};
+    use testkit::{FakeApi, HOME, click, launcher, wait_for, workspace};
     let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
     let _config = crate::platform::paths::testing::TempConfig::new("app-call-bar-outside");
-    let api = FakeApi::start(true, |method, path, _| match (method, path) {
-        ("GET", "/invites/abc") => Some(Reply::json(serde_json::json!({
-            "server": {
-                "id": "00000000-0000-4000-8000-0000000000f1",
-                "name": "Spielwiese", "icon_url": null, "member_count": 3
-            },
-            "member": false
-        }))),
-        _ => workspace(method, path),
-    });
+    let api = FakeApi::start(true, |method, path, _| workspace(method, path));
     let mut harness = launcher(&api, "/");
     wait_for(&mut harness, "the shell", |h| {
         h.query_all_by_label("Wohnzimmer").next().is_some()
@@ -465,45 +544,6 @@ fn the_call_bar_shows_on_the_invite_and_not_found_pages() {
         });
     };
 
-    // Short, so the invite card reaches the bottom: without the bar's
-    // room the page's last button ends under the bar.
-    harness.set_size(egui::vec2(1280.0, 420.0));
-    in_call(&mut harness);
-    harness
-        .state_mut()
-        .app()
-        .expect("app")
-        .navigate("/invite/abc");
-    wait_for(&mut harness, "the invite", |h| {
-        h.query_by_label("Beitreten").is_some()
-    });
-    wait_for(&mut harness, "the call bar on the invite page", |h| {
-        h.query_by_label("Verlassen").is_some()
-    });
-    harness.event(egui::Event::PointerMoved(egui::pos2(640.0, 100.0)));
-    for _ in 0..10 {
-        harness.event(egui::Event::MouseWheel {
-            unit: egui::MouseWheelUnit::Point,
-            delta: egui::vec2(0.0, -200.0),
-            phase: egui::TouchPhase::Move,
-            source: egui::MouseWheelSource::Unknown,
-            modifiers: egui::Modifiers::NONE,
-        });
-        harness.step();
-    }
-    harness.run_steps(30);
-    // At the page's end the card (its last button, then its padding
-    // and border) ends above the bar's top edge.
-    let card_end =
-        harness.get_by_label("Abbrechen").rect().bottom() + crate::theme::space::S8 + 1.0;
-    let bar_top = harness.ctx.content_rect().bottom() - crate::theme::layout::DOCK_HEIGHT;
-    assert!(
-        card_end <= bar_top,
-        "the card ends at {card_end}, the bar starts at {bar_top}"
-    );
-    click(&mut harness, "Verlassen");
-
-    harness.set_size(egui::vec2(1280.0, 800.0));
     in_call(&mut harness);
     harness
         .state_mut()
@@ -648,8 +688,11 @@ fn a_session_the_server_ends_says_so_on_the_login_page() {
     ended.store(true, Ordering::SeqCst);
     let app = harness.state_mut().app().expect("app");
     // Any request now answers 401.
-    app.client.load_mail_status();
-    wait_for_label(&mut harness, "Sitzung abgelaufen. Melde dich erneut an.");
+    app.client.load_gif_status();
+    wait_for_label(
+        &mut harness,
+        "Sitzung abgelaufen. Melde dich noch einmal an.",
+    );
     let app = harness.state_mut().app().expect("app");
     assert_eq!(app.nav().route(), &Route::Login);
     // The banner goes with the next page, as the query does.
@@ -660,7 +703,7 @@ fn a_session_the_server_ends_says_so_on_the_login_page() {
     harness.run_steps(4);
     assert!(
         harness
-            .query_by_label("Sitzung abgelaufen. Melde dich erneut an.")
+            .query_by_label("Sitzung abgelaufen. Melde dich noch einmal an.")
             .is_none()
     );
 }
@@ -714,7 +757,10 @@ fn a_session_that_ends_between_two_frames_says_so_on_the_login_page() {
             && !client.busy()
             && client.with_state(|s| s.session_ended == Some(gelabber_client::SessionEnd::Expired))
     });
-    wait_for_label(&mut harness, "Sitzung abgelaufen. Melde dich erneut an.");
+    wait_for_label(
+        &mut harness,
+        "Sitzung abgelaufen. Melde dich noch einmal an.",
+    );
     let app = harness.state_mut().app().expect("app");
     assert_eq!(app.nav().route(), &Route::Login);
 
@@ -788,7 +834,7 @@ fn an_app_too_old_for_its_server_says_so() {
     testkit::wait_for_label(&mut harness, "Update herunterladen");
     assert!(
         harness
-            .query_by_label_contains("Diese App ist zu alt für diesen Server")
+            .query_by_label_contains("Gelabber ist zu alt")
             .is_some()
     );
     let recording = crate::platform::open_testing::Recording::start();
@@ -814,7 +860,7 @@ fn a_server_too_old_for_its_app_says_so() {
     testkit::wait_for_label(&mut harness, "Später");
     assert!(
         harness
-            .query_by_label_contains("Dieser Server ist zu alt für diese App")
+            .query_by_label_contains("Dein Betreiber muss Gelabber aktualisieren")
             .is_some()
     );
     assert!(harness.query_by_label("Update herunterladen").is_none());
@@ -844,7 +890,7 @@ fn a_supported_or_unnamed_server_version_shows_nothing() {
     }
 }
 
-/// "Server antwortet nicht" links to the status page the instance
+/// "Gelabber antwortet nicht" links to the status page the instance
 /// names (`status_url` of `/public-pages.json`, GEL-308), in the
 /// browser; without one there is no link.
 #[test]
@@ -960,7 +1006,7 @@ fn a_server_that_refuses_this_version_asks_for_an_update() {
     let _failing = crate::platform::open_testing::Recording::failing();
     harness.get_by_label("Update herunterladen").click();
     wait_for(&mut harness, "the toast", |h| {
-        h.query_by_label_contains("Der Browser ließ sich nicht öffnen.")
+        h.query_by_label_contains("Browser nicht geöffnet.")
             .is_some()
     });
 }
@@ -980,11 +1026,12 @@ fn unsaved_settings(
         }
         workspace(method, path)
     });
-    let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
+    let page = format!("/s/{HOME}/settings#server-settings-auftritt");
+    let mut harness = launcher(&api, &page);
     wait_for_label(&mut harness, "Servername");
     wait_until_idle(&mut harness);
     crate::screens::auth::tests::type_into(&mut harness, "Servername", " neu");
-    wait_for_label(&mut harness, "Zurücksetzen");
+    wait_for_label(&mut harness, "Nicht gespeichert");
     assert!(harness.state_mut().app().expect("the app").nav().unsaved());
     (api, harness)
 }
@@ -1143,4 +1190,95 @@ fn the_session_keeps_the_operator_flag() {
     // An explicit `false` takes it away.
     session.adopt(&serde_json::json!({"user": lena, "operator": false}));
     assert!(!session.operator());
+}
+
+/// GEL-1114: a picture nobody answered for before the app was connected is
+/// asked for again once it is.
+#[test]
+fn the_connection_brings_back_pictures_that_failed_without_it() {
+    use crate::app::testkit::{FakeApi, Reply, account, eventually, launcher, lena};
+    use crate::images::ImageState;
+    use gelabber_client::GatewayStatus;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    const URL: &str = "/api/avatars/late.png";
+    let _config = crate::platform::paths::testing::TempConfig::new("late-picture");
+    let (me, away) = (lena(), std::sync::Arc::new(AtomicBool::new(true)));
+    let gone = away.clone();
+    let api = FakeApi::with_gateway(true, move |method: &str, path: &str, _: &str| {
+        if gone.load(Ordering::SeqCst) {
+            return Some(Reply::error(503, "internal"));
+        }
+        if URL.strip_prefix("/api") == Some(path) {
+            return Some(Reply::file(crate::images::tests::png(4, 4)));
+        }
+        account(&me, method, path)
+    });
+    let mut h = launcher(&api, "/");
+    let ctx = h.ctx.clone();
+    let images = h.state_mut().app().expect("the app").images.clone();
+    eventually("the picture to fail", || {
+        matches!(images.get(&ctx, URL), ImageState::Failed)
+    });
+    away.store(false, Ordering::SeqCst);
+    eventually("the gateway to open", || {
+        h.step();
+        let app = h.state_mut().app().expect("the app");
+        app.client()
+            .with_state(|s| s.gateway == GatewayStatus::Open)
+    });
+    h.step();
+    assert!(!matches!(images.get(&ctx, URL), ImageState::Failed));
+    eventually("the picture to show", || {
+        matches!(images.get(&ctx, URL), ImageState::Ready(_))
+    });
+}
+
+/// GEL-1056: a hidden window draws no frames, and egui frees textures only
+/// with one: a picture unseen for long leaves the graphics memory at once
+/// all the same, also where the system does not say that the window is hidden
+/// (Wayland, GEL-1100), and nothing asks for a frame. Without a connection it
+/// stays, as it could not be loaded again.
+#[test]
+fn a_hidden_window_frees_the_pictures_it_drops() {
+    use crate::app::testkit::{FakeApi, account, gpu, launcher, lena, wait_until_idle};
+    const URL: &str = "/big.png";
+    let _config = crate::platform::paths::testing::TempConfig::new("drop-unseen");
+    let me = lena();
+    let render = gpu();
+    for (connected, minimized) in [(true, Some(true)), (true, None), (false, Some(true))] {
+        let me = me.clone();
+        let route = move |method: &str, path: &str, _: &str| account(&me, method, path);
+        let api = if connected {
+            FakeApi::with_gateway(true, route)
+        } else {
+            FakeApi::start(true, route)
+        };
+        let mut h = launcher(&api, "/");
+        wait_until_idle(&mut h);
+        let ctx = h.ctx.clone();
+        let app = h.state_mut().app().expect("the app");
+        app.images.put(&ctx, URL, [400, 300]);
+        let id = app.images.peek(URL, crate::images::Fit::Full).unwrap().id();
+        render.renderer.write().update_texture(
+            &render.device,
+            &render.queue,
+            id,
+            &egui::epaint::ImageDelta::full(
+                egui::ColorImage::filled([400, 300], egui::Color32::GOLD),
+                crate::images::PHOTO,
+            ),
+        );
+        h.run_steps(3);
+        ctx.input_mut(|i| {
+            let window = i.raw.viewports.entry(egui::ViewportId::ROOT).or_default();
+            window.minimized = minimized;
+        });
+        let asked = ctx.has_requested_repaint();
+        let app = h.state_mut().app().expect("the app");
+        let later = Instant::now() + std::time::Duration::from_secs(11 * 60);
+        app.drop_unseen_pictures(&ctx, minimized.is_some(), later, Some(&render));
+        let there = render.renderer.read().texture(&id).is_some();
+        assert_eq!(there, !connected, "{connected} {minimized:?}");
+        assert_eq!(ctx.has_requested_repaint(), asked);
+    }
 }

@@ -723,16 +723,6 @@ mod tests {
     }
 
     #[test]
-    fn a_file_on_disk_opens_as_well() {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/fixtures/video/moov-at-end.mp4"
-        );
-        let mut track = VideoTrack::open(Box::new(std::fs::File::open(path).unwrap())).unwrap();
-        assert_eq!(rest(&mut track).len(), FRAMES);
-    }
-
-    #[test]
     fn every_frame_is_one_unit_and_every_tenth_a_keyframe() {
         for fixture in FIXTURES {
             let name = fixture.name;

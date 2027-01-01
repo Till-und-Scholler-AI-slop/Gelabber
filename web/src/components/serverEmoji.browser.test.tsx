@@ -12,7 +12,6 @@ vi.mock("../api/client.ts", async (importOriginal) => ({
 }));
 vi.mock("./emojiSupport.ts", () => ({ useMissingEmoji: () => new Set() }));
 
-import { useSession } from "../auth/store.ts";
 import type { Message, Reaction } from "../messages/types.ts";
 import type { ServerEmoji } from "../servers/types.ts";
 import EmojiPicker from "./EmojiPicker.tsx";
@@ -20,6 +19,7 @@ import { resetEditDrafts } from "./editDrafts.ts";
 import { MessageRow } from "./MessageRow.tsx";
 import { ServerEmojiContext } from "./serverEmojiContext.ts";
 import "./chat.css";
+import { signIn } from "../auth/session.testing.ts";
 
 const ID = "0b9cbb7a-5f10-4a6e-8b1c-1f6f3f0a9d01";
 const GONE = "0b9cbb7a-5f10-4a6e-8b1c-1f6f3f0a9d02";
@@ -37,19 +37,7 @@ beforeEach(() => {
   resetEditDrafts();
   sent.api.mockReset();
   sent.api.mockReturnValue(new Promise(() => {}));
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "u1",
-      email: "ada@example.com",
-      name: "Ada",
-      username: "ada",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("u1", "Ada");
 });
 
 function row(
@@ -164,6 +152,9 @@ describe("as a reaction", () => {
     await userEvent.hover(page.getByRole("article"));
     await userEvent.click(
       page.getByRole("button", { name: "Reaktion hinzufügen" }),
+    );
+    await userEvent.click(
+      page.getByRole("button", { name: "Andere Reaktion auswählen" }),
     );
     await userEvent.click(
       page.getByRole("button", { name: ":party:", exact: true }),

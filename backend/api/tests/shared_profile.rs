@@ -2,10 +2,10 @@
 //! profile says the viewer shares with the person (GEL-102): since when they
 //! are friends, mutual servers and mutual friends.
 
-use crate::common;
+use crate::common::{self, create_server, join, member_row, person};
 
 use axum::http::{Method, StatusCode};
-use gelabber_api::AppState;
+
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -24,34 +24,11 @@ const HIDDEN: [&str; 9] = [
     "card_frame",
 ];
 
-async fn person(state: &AppState, name: &str) -> Client {
-    let mut client = Client::from_state(state.clone());
-    client.bootstrap().await;
-    let email = format!("{}@example.com", name.to_lowercase());
-    let res = client.register(&email, "test-pass-123", name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
-
 async fn server_of(owner: &mut Client, name: &str, members: &mut [&mut Client]) -> String {
-    let res = owner
-        .send(Method::POST, "/api/servers", Some(json!({ "name": name })))
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let server = res.body["id"].as_str().unwrap().to_owned();
+    let res = create_server(owner, name).await;
+    let server = res["id"].as_str().unwrap().to_owned();
     for member in members {
-        let invite = owner
-            .send(
-                Method::POST,
-                &format!("/api/servers/{server}/invites"),
-                Some(json!({})),
-            )
-            .await;
-        let code = invite.body["code"].as_str().unwrap();
-        let res = member
-            .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-            .await;
-        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+        join(owner, member, &server).await;
     }
     server
 }
@@ -96,19 +73,6 @@ async fn profile(client: &mut Client, user: &str) -> Value {
     res.body
 }
 
-async fn member_row(client: &mut Client, server: &str, user: &str) -> Value {
-    let res = client
-        .send(Method::GET, &format!("/api/servers/{server}"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    let members = res.body["members"].as_array().unwrap();
-    members
-        .iter()
-        .find(|m| m["user_id"] == user)
-        .unwrap()
-        .clone()
-}
-
 async fn open_dm(client: &mut Client, user: &str) -> Value {
     let res = client
         .send(Method::POST, "/api/dms", Some(json!({ "user_id": user })))
@@ -132,7 +96,7 @@ fn names(list: &Value) -> Vec<&str> {
         .collect()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_friends_only_card_reaches_friends_alone(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = person(&state, "Ada").await;
@@ -217,7 +181,7 @@ async fn a_friends_only_card_reaches_friends_alone(pool: PgPool) {
     assert_eq!(peer["accent_color"], "#3366ff", "{peer}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_friends_only_card_changes_at_once_on_open_sockets(pool: PgPool) {
     let state = common::ws_state(pool);
     let addr = common::serve_ws_state(state.clone()).await;
@@ -290,7 +254,7 @@ async fn a_friends_only_card_changes_at_once_on_open_sockets(pool: PgPool) {
     assert_eq!(event["d"]["profile"]["status_text"], "Zurück", "{event}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn replayed_events_keep_a_friends_only_card_back(pool: PgPool) {
     let state = common::ws_state(pool);
     let addr = common::serve_ws_state(state.clone()).await;
@@ -324,7 +288,7 @@ async fn replayed_events_keep_a_friends_only_card_back(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_profile_shows_what_the_two_share_and_nothing_else(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = person(&state, "Ada").await;
@@ -375,7 +339,7 @@ async fn a_profile_shows_what_the_two_share_and_nothing_else(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_reduced_card_names_nothing_shared(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = person(&state, "Ada").await;
@@ -404,7 +368,7 @@ async fn a_reduced_card_names_nothing_shared(pool: PgPool) {
     assert_eq!(names(&seen["mutual_friends"]), ["Cara"], "{seen}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn mutual_friends_leave_out_the_blocked_and_the_gone(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = person(&state, "Ada").await;
@@ -458,7 +422,7 @@ async fn mutual_friends_leave_out_the_blocked_and_the_gone(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_shared_lists_show_twenty_and_count_the_rest(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = person(&state, "Ada").await;

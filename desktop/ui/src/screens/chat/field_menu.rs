@@ -9,11 +9,10 @@ use egui::{Pos2, Rect, Sense, Ui, ViewportCommand};
 use gelabber_i18n::common;
 
 use super::draft_field::Shown;
-use crate::screens::shell::row_menu::{self, RowLook};
+use crate::screens::shell::row_menu;
+use crate::shortcuts::System;
 use crate::widgets::Popover;
-
-/// The row's width: the popover's least one inside its padding and border.
-const ROW_WIDTH: f32 = 180.0 - 18.0;
+use crate::widgets::float::Row;
 
 /// What the menu keeps of a field between the frames.
 #[derive(Clone, Copy, Default)]
@@ -44,6 +43,18 @@ impl Entry {
             Self::Paste => common::paste(),
             Self::SelectAll => common::select_all(),
         }
+    }
+
+    /// Its keys, as the menu shows them: "Strg+X".
+    fn keys(self) -> String {
+        let key = match self {
+            Self::Cut => "X",
+            Self::Copy => "C",
+            Self::Paste => "V",
+            Self::SelectAll => "A",
+        };
+        let system = System::current();
+        system.written(system.mods(egui::Modifiers::COMMAND), key)
     }
 }
 
@@ -99,21 +110,20 @@ pub(super) fn show(ui: &Ui, shown: &Shown) {
         let mut picked = None;
         row_menu::walk(ui, 0, &[0, 1, 2, 3]);
         let popover = Popover::new(("field-menu", field_id), Rect::from_pos(at)).show(ctx, |ui| {
-            let name = ui.interact(ui.max_rect(), data_id.with("name"), Sense::hover());
+            let panel = crate::widgets::float::panel(ui.ctx());
+            let name = ui.interact(panel, data_id.with("name"), Sense::hover());
             crate::widgets::announce(&name, egui::Role::Menu, common::field_menu());
-            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.spacing_mut().item_spacing.y = 0.0;
             for (i, entry) in ENTRIES.into_iter().enumerate() {
-                let look = RowLook {
-                    label: entry.label(),
-                    disabled: match entry {
-                        Entry::Cut | Entry::Copy => selection.is_none(),
-                        Entry::Paste => false,
-                        Entry::SelectAll => text.is_empty(),
-                    },
-                    ..RowLook::default()
+                let disabled = match entry {
+                    Entry::Cut | Entry::Copy => selection.is_none(),
+                    Entry::Paste => false,
+                    Entry::SelectAll => text.is_empty(),
                 };
-                let disabled = look.disabled;
-                let row = row_menu::row(ui, row_menu::item_id(0, i), look, ROW_WIDTH);
+                let row = Row::new(entry.label())
+                    .note(Some(&entry.keys()))
+                    .disabled(disabled)
+                    .show_as(ui, row_menu::item_id(0, i));
                 if row.clicked() && !disabled {
                     picked = Some(entry);
                 }

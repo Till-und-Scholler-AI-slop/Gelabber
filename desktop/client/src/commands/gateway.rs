@@ -1,12 +1,11 @@
 use super::AccountChoice;
 use crate::Client;
-use crate::api::HistoryQuery;
-use crate::gateway::{FocusClaim, Gateway, GatewayEvent, GatewayStatus};
+use crate::gateway::{FocusClaim, Gateway, GatewayConfig, GatewayEvent, GatewayStatus};
 use crate::models::{
     EventKind, ModeState, Notifiers, ServerFrame, SigKind, Topic, TypingStyle, VOICE_SEAT,
     VOICE_STATUS, WHITEBOARD,
 };
-use crate::store::{CallAnswers, Notice, PAGE_SIZE, SessionEnd, State};
+use crate::store::{CallAnswers, Notice, SessionEnd, State};
 use futures_util::future::join_all;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -43,11 +42,10 @@ impl Client {
                 client.on_gateway(event);
             }
         });
-        let config = *self.inner.gateway_config.lock();
         *slot = Some(Gateway::start(
             self.runtime().handle(),
             self.http().clone(),
-            config,
+            GatewayConfig::default(),
             handler,
         ));
         // A focus claim made before the socket existed.
@@ -67,6 +65,14 @@ impl Client {
         }
     }
 
+    /// Another connection to the server turned out dead: the gateway's may be
+    /// too.
+    pub fn check_gateway(&self) {
+        if let Some(gateway) = self.gateway() {
+            gateway.check();
+        }
+    }
+
     pub(super) fn stop_gateway(&self) {
         let mut slot = self.inner.gateway.lock();
         self.inner.gateway_generation.fetch_add(1, Ordering::AcqRel);
@@ -82,7 +88,11 @@ impl Client {
                     *self.inner.voice_unseated.lock() = true;
                     self.inner.local.lock().presence.set_connected(false);
                 }
-                self.write(|s| s.gateway = status);
+                let since = (status == GatewayStatus::Open).then(std::time::Instant::now);
+                self.write(|s| {
+                    s.gateway = status;
+                    s.gateway_open_since = since;
+                });
             }
             GatewayEvent::Ready => {
                 // A new socket hears who announces from the server again.
@@ -115,6 +125,7 @@ impl Client {
                 // Connected again: what waited for it goes now.
                 self.flush_outbox();
             }
+            GatewayEvent::PathDoubt => self.voice_hook(&GatewayEvent::PathDoubt),
             GatewayEvent::Event(event) => {
                 let (removed, created, closed, reread_dms, quiet) = self.write(|s| {
                     // An open post the account does not follow: only a
@@ -203,12 +214,20 @@ impl Client {
                     self.tap(&event);
                 }
             }
-            GatewayEvent::Gap(_) => self.schedule_recovery(false),
+            GatewayEvent::Gap(topic) => {
+                // Before the events after it.
+                if topic.c.is_some() {
+                    self.write(|s| s.events_missed(topic.c));
+                }
+                self.schedule_recovery(false);
+            }
             GatewayEvent::Resync => {
+                self.rejoin_after_resync();
+                self.write(|s| s.events_missed(None));
                 self.reopen_whiteboards();
                 self.schedule_recovery(false);
             }
-            GatewayEvent::Refused(reason) => self.write(|s| s.gateway_refused = reason),
+            GatewayEvent::Refused(refusal) => self.write(|s| s.gateway_refused = refusal),
             GatewayEvent::SessionEnded(reason) => {
                 self.write(|s| s.session_end_said = Some(SessionEnd::parse(&reason)));
             }
@@ -240,6 +259,7 @@ impl Client {
                     .duration_since(std::time::UNIX_EPOCH)
                     .map_or(0, |d| d.as_millis() as i64);
                 let at = self.http().server_now();
+                self.join_confirmed(&sig);
                 let joined = self.write(|s| {
                     s.live_event(&sig, now_ms, at);
                     s.apply_sig(&sig);
@@ -301,6 +321,10 @@ impl Client {
                 }
             }
             ServerFrame::Err { e, s, c, .. } => {
+                // A frame the server failed on comes back without its channel.
+                if e == "internal" && s.is_none() {
+                    self.join_lost();
+                }
                 self.write(|st| st.gateway_error = Some((e.clone(), s, c)));
                 match (e.as_str(), s, c) {
                     ("kicked", Some(server), _) => self.removed_from(server, false),
@@ -663,14 +687,8 @@ impl Client {
         if let Some(channel) = visible
             && self.with_state(|s| s.channels.get(&channel).is_some_and(|h| h.loaded))
         {
-            match self
-                .http()
-                .messages(channel, &HistoryQuery::latest(PAGE_SIZE))
-                .await
-            {
-                Ok(page) => {
-                    self.write_in(epoch, |s| s.channel_mut(channel).merge_latest(page));
-                }
+            match self.read_again(channel, epoch).await {
+                Ok(()) => {}
                 Err(e) if e.is_gone() => {}
                 Err(_) => {
                     // Opening it fetches once more, then shows the error row.

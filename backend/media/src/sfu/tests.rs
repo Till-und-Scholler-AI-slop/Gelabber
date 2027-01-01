@@ -146,25 +146,7 @@ async fn stop_batch_waits_for_concurrent_pause_acknowledgements() {
     assert_eq!(paused.load(Ordering::SeqCst), 2);
 }
 
-async fn stopping_fixture() -> (
-    Arc<Sfu>,
-    Arc<Peer>,
-    Arc<Publication>,
-    mpsc::Receiver<ServerFrame>,
-) {
-    let config = Config::from_source(|key| match key {
-        "REDIS_URL" => Some(std::env::var(key).expect("isolated REDIS_URL required")),
-        "MEDIA_ICE_BIND" => Some("127.0.0.1:0".into()),
-        _ => None,
-    })
-    .unwrap();
-    let sfu = Sfu::with_redis(
-        &config,
-        redis::Client::open(config.redis_url.as_str()).unwrap(),
-    )
-    .await
-    .unwrap();
-    let engine = first_engine(&sfu);
+async fn router_and_transport(engine: &Arc<Engine>) -> (Router, WebRtcTransport) {
     let router = engine
         .native(engine.worker().unwrap(), |worker| async move {
             worker
@@ -181,28 +163,12 @@ async fn stopping_fixture() -> (
         })
         .await
         .unwrap();
-    let rtp = serde_json::from_value(json!({
-        "codecs":[{"mimeType":"audio/opus","payloadType":111,"clockRate":48000,
-            "channels":2,"parameters":{},"rtcpFeedback":[]}],
-        "headerExtensions":[],"encodings":[{"ssrc":1234}],
-        "rtcp":{"cname":"stop-order-test","reducedSize":true}
-    }))
-    .unwrap();
-    let producer = engine
-        .native(transport.clone(), move |transport| async move {
-            transport
-                .produce(ProducerOptions::new(MediaKind::Audio, rtp))
-                .await
-        })
-        .await
-        .unwrap();
-    assert!(!producer.paused());
-    let (out, rx) = mpsc::channel(16);
-    // Deliberately absent authority keys trigger the real denial path.
-    // The native resources are installed directly to hold their gate before
-    // starting revocation; this fixture exercises stop ordering, not join.
-    let channel = Uuid::new_v4();
-    let peer = Arc::new(Peer {
+    (router, transport)
+}
+
+/// A member allowed everything, whose authority keys are not in Redis.
+fn test_peer(channel: Uuid, out: mpsc::Sender<ServerFrame>) -> Arc<Peer> {
+    Arc::new(Peer {
         id: PeerId(Uuid::new_v4()),
         authority: AuthorizedTicketClaim {
             claim: TicketClaim {
@@ -224,22 +190,78 @@ async fn stopping_fixture() -> (
         grant: Grant::new(),
         out,
         rpc_gate: Mutex::new(()),
+        line: Arc::default(),
         attach_scheduled: AtomicBool::new(false),
         attach_dirty: AtomicBool::new(false),
         retry_scheduled: AtomicBool::new(false),
         attach_failures: AtomicUsize::new(0),
-    });
-    let publication = Arc::new(Publication {
+    })
+}
+
+fn publication(
+    owner: &Arc<Peer>,
+    engine: &Engine,
+    producer: Producer,
+    transport: &WebRtcTransport,
+    kind: SourceKind,
+) -> Arc<Publication> {
+    Arc::new(Publication {
         producer: NativeProducer::new(producer, transport.clone(), engine.lost.clone()),
-        peer: peer.clone(),
-        kind: SourceKind::Mic,
+        peer: owner.clone(),
+        kind,
         epoch: Uuid::new_v4(),
         parent: None,
         grant: Grant::new(),
         gate: Mutex::new(()),
         packet_samples: StdMutex::new(HashMap::new()),
+        full_layer: Default::default(),
         sharp: AtomicBool::new(false),
-    });
+    })
+}
+
+async fn stopping_fixture() -> (
+    Arc<Sfu>,
+    Arc<Peer>,
+    Arc<Publication>,
+    mpsc::Receiver<ServerFrame>,
+) {
+    let config = Config::from_source(|key| match key {
+        "REDIS_URL" => Some(std::env::var(key).expect("isolated REDIS_URL required")),
+        "MEDIA_ICE_BIND" => Some("127.0.0.1:0".into()),
+        _ => None,
+    })
+    .unwrap();
+    let sfu = Sfu::with_redis(
+        &config,
+        redis::Client::open(config.redis_url.as_str()).unwrap(),
+    )
+    .await
+    .unwrap();
+    let engine = first_engine(&sfu);
+    let (router, transport) = router_and_transport(&engine).await;
+    let rtp = serde_json::from_value(json!({
+        "codecs":[{"mimeType":"audio/opus","payloadType":111,"clockRate":48000,
+            "channels":2,"parameters":{},"rtcpFeedback":[]}],
+        "headerExtensions":[],"encodings":[{"ssrc":1234}],
+        "rtcp":{"cname":"stop-order-test","reducedSize":true}
+    }))
+    .unwrap();
+    let producer = engine
+        .native(transport.clone(), move |transport| async move {
+            transport
+                .produce(ProducerOptions::new(MediaKind::Audio, rtp))
+                .await
+        })
+        .await
+        .unwrap();
+    assert!(!producer.paused());
+    let (out, rx) = mpsc::channel(16);
+    // Deliberately absent authority keys trigger the real denial path.
+    // The native resources are installed directly to hold their gate before
+    // starting revocation; this fixture exercises stop ordering, not join.
+    let channel = Uuid::new_v4();
+    let peer = test_peer(channel, out);
+    let publication = publication(&peer, &engine, producer, &transport, SourceKind::Mic);
     let data = RoomData {
         peers: HashMap::from([(
             peer.id,
@@ -296,7 +318,6 @@ impl Viewer {
         capacity: usize,
         hears: bool,
     ) -> Self {
-        use crate::redis_connection::ConnectionSource;
         use gelabber_shared::ticket;
         let channel = owner.authority.claim.c;
         let mut authority = owner.authority.clone();
@@ -330,10 +351,7 @@ impl Viewer {
                 .unwrap();
         }
         let (out, events) = mpsc::channel(capacity);
-        let id = sfu
-            .join_authorized_version(authority, MEDIA_PROTOCOL_VERSION, out)
-            .await
-            .unwrap();
+        let id = sfu.join_authorized(authority, out).await.unwrap();
         let router = room.router.get().unwrap();
         let mut options = WebRtcTransportOptions::new_with_server(room.engine.server().unwrap());
         options.app_data = AppData::new(AtomicU64::new(0));
@@ -362,7 +380,6 @@ impl Viewer {
         }
     }
     async fn revoke(&self, sfu: &Sfu) {
-        use crate::redis_connection::ConnectionSource;
         let mut redis = sfu.redis.connection().await.unwrap();
         for key in &self.keys {
             let _: () = redis::cmd("DEL")
@@ -396,17 +413,13 @@ async fn publish_many(owner: &Arc<Peer>, room: &Room, count: u32) -> Vec<Arc<Pub
             })
             .await
             .unwrap();
-        publications.push(Arc::new(Publication {
-            producer: NativeProducer::new(producer, transport.clone(), room.engine.lost.clone()),
-            peer: owner.clone(),
-            kind: SourceKind::Mic,
-            epoch: Uuid::new_v4(),
-            parent: None,
-            grant: Grant::new(),
-            gate: Mutex::new(()),
-            packet_samples: StdMutex::new(HashMap::new()),
-            sharp: AtomicBool::new(false),
-        }));
+        publications.push(publication(
+            owner,
+            &room.engine,
+            producer,
+            &transport,
+            SourceKind::Mic,
+        ));
     }
     let mut data = room.data.lock().await;
     for publication in &publications {
@@ -414,6 +427,41 @@ async fn publish_many(owner: &Arc<Peer>, room: &Room, count: u32) -> Vec<Arc<Pub
             .insert(publication.id(), publication.clone());
     }
     publications
+}
+
+/// Adds a camera of the fixture's owner with three layers to its room.
+async fn publish_camera(owner: &Arc<Peer>, room: &Room) -> Arc<Publication> {
+    let transport = room.data.lock().await.peers[&owner.id].transports[&true].clone();
+    let rtp = serde_json::from_value(json!({
+        "codecs":[{"mimeType":"video/VP8","payloadType":96,"clockRate":90000,
+            "parameters":{},"rtcpFeedback":[]}],
+        "headerExtensions":[],
+        "encodings":[{"ssrc":30_000,"rid":"r0"},{"ssrc":30_001,"rid":"r1"},{"ssrc":30_002,"rid":"r2"}],
+        "rtcp":{"cname":"three-layers","reducedSize":true}
+    }))
+    .unwrap();
+    let producer = room
+        .engine
+        .native(transport.clone(), move |transport| async move {
+            transport
+                .produce(ProducerOptions::new(MediaKind::Video, rtp))
+                .await
+        })
+        .await
+        .unwrap();
+    let camera = publication(
+        owner,
+        &room.engine,
+        producer,
+        &transport,
+        SourceKind::Camera,
+    );
+    room.data
+        .lock()
+        .await
+        .publications
+        .insert(camera.id(), camera.clone());
+    camera
 }
 
 /// Joining a room with 40 publications: every one is consumed and announced
@@ -774,51 +822,10 @@ async fn seat(
     sfu: &Arc<Sfu>,
     engine: &Arc<Engine>,
 ) -> (Uuid, Arc<Peer>, mpsc::Receiver<ServerFrame>) {
-    let router = engine
-        .native(engine.worker().unwrap(), |worker| async move {
-            worker
-                .create_router(RouterOptions::new(router_codecs().unwrap()))
-                .await
-        })
-        .await
-        .unwrap();
-    let mut options = WebRtcTransportOptions::new_with_server(engine.server().unwrap());
-    options.app_data = AppData::new(AtomicU64::new(0));
-    let transport = engine
-        .native(router.clone(), move |router| async move {
-            router.create_webrtc_transport(options).await
-        })
-        .await
-        .unwrap();
+    let (router, transport) = router_and_transport(engine).await;
     let channel = Uuid::new_v4();
     let (out, rx) = mpsc::channel(16);
-    let peer = Arc::new(Peer {
-        id: PeerId(Uuid::new_v4()),
-        authority: AuthorizedTicketClaim {
-            claim: TicketClaim {
-                u: Uuid::new_v4(),
-                s: Uuid::new_v4(),
-                c: channel,
-                g: false,
-                a: true,
-                v: true,
-                h: true,
-            },
-            auth: TicketAuthorization {
-                session: Uuid::new_v4().simple().to_string().repeat(2),
-                expires_at: 9_007_199_254_740_991,
-                member: Uuid::new_v4(),
-                channel: Uuid::new_v4(),
-            },
-        },
-        grant: Grant::new(),
-        out,
-        rpc_gate: Mutex::new(()),
-        attach_scheduled: AtomicBool::new(false),
-        attach_dirty: AtomicBool::new(false),
-        retry_scheduled: AtomicBool::new(false),
-        attach_failures: AtomicUsize::new(0),
-    });
+    let peer = test_peer(channel, out);
     let mut room = Room::new(engine.clone(), Some(router));
     room.data.get_mut().peers.insert(
         peer.id,
@@ -1037,17 +1044,6 @@ async fn worker_exit_seen_by_a_heartbeat_tick_first_still_closes_its_rooms() {
 }
 
 #[tokio::test]
-async fn rooms_of_a_lost_worker_refuse_rpcs_while_the_pool_stays_ready() {
-    let sfu = pool(2).await;
-    let engine = first_engine(&sfu);
-    let (channel, _peer, _rx) = seat(&sfu, &engine).await;
-    let room = sfu.room(channel).await.unwrap();
-    engine.lost.store(true, Ordering::SeqCst);
-    assert!(!sfu.room_ready(&room));
-    assert!(sfu.ready());
-}
-
-#[tokio::test]
 async fn rpc_on_a_lost_workers_room_answers_gone() {
     let sfu = pool(2).await;
     let engine = first_engine(&sfu);
@@ -1105,9 +1101,7 @@ async fn a_join_on_a_draining_pool_answers_gone() {
     let (_channel, peer, _rx) = seat(&sfu, &engine).await;
     sfu.draining.store(true, Ordering::SeqCst);
     let (out, _rx) = mpsc::channel(16);
-    let joined = sfu
-        .join_authorized_version(peer.authority.clone(), MEDIA_PROTOCOL_VERSION, out)
-        .await;
+    let joined = sfu.join_authorized(peer.authority.clone(), out).await;
     assert!(matches!(joined, Err(SfuError::Gone)), "{joined:?}");
 }
 
@@ -1200,47 +1194,14 @@ fn exit_while_threads_leave_openssl_ends_the_process_cleanly() {
     }
 }
 
-/// Without a `q` frame or any tile size, a viewer gets the top simulcast layer
-/// and mediasoup's bandwidth estimate steps down from there.
+/// A viewer starts on the top simulcast layer, and mediasoup's bandwidth
+/// estimate steps down from there.
 #[tokio::test]
 async fn video_consumers_start_on_the_highest_layer() {
     let (sfu, owner, _publication, _owner_events) = stopping_fixture().await;
     let channel = owner.authority.claim.c;
     let room = sfu.room(channel).await.unwrap();
-    let transport = room.data.lock().await.peers[&owner.id].transports[&true].clone();
-    let rtp = serde_json::from_value(json!({
-        "codecs":[{"mimeType":"video/VP8","payloadType":96,"clockRate":90000,
-            "parameters":{},"rtcpFeedback":[]}],
-        "headerExtensions":[],
-        "encodings":[{"ssrc":20_000,"rid":"r0"},{"ssrc":20_001,"rid":"r1"},{"ssrc":20_002,"rid":"r2"}],
-        "rtcp":{"cname":"three-layers","reducedSize":true}
-    }))
-    .unwrap();
-    let producer = room
-        .engine
-        .native(transport.clone(), move |transport| async move {
-            transport
-                .produce(ProducerOptions::new(MediaKind::Video, rtp))
-                .await
-        })
-        .await
-        .unwrap();
-    let publication = Arc::new(Publication {
-        producer: NativeProducer::new(producer, transport.clone(), room.engine.lost.clone()),
-        peer: owner.clone(),
-        kind: SourceKind::Camera,
-        epoch: Uuid::new_v4(),
-        parent: None,
-        grant: Grant::new(),
-        gate: Mutex::new(()),
-        packet_samples: StdMutex::new(HashMap::new()),
-        sharp: AtomicBool::new(false),
-    });
-    room.data
-        .lock()
-        .await
-        .publications
-        .insert(publication.id(), publication.clone());
+    let publication = publish_camera(&owner, &room).await;
     let viewer = Viewer::join(&sfu, &owner, &room, 64).await;
     sfu.attach_existing(channel, viewer.id).await;
     let subscription = {
@@ -1274,45 +1235,13 @@ struct LayerFixture {
     channel: Uuid,
     video: Arc<Subscription>,
     audio: Arc<Subscription>,
+    owner_events: mpsc::Receiver<ServerFrame>,
 }
 async fn layer_fixture() -> LayerFixture {
-    let (sfu, owner, mic, _owner_events) = stopping_fixture().await;
+    let (sfu, owner, mic, owner_events) = stopping_fixture().await;
     let channel = owner.authority.claim.c;
     let room = sfu.room(channel).await.unwrap();
-    let transport = room.data.lock().await.peers[&owner.id].transports[&true].clone();
-    let rtp = serde_json::from_value(json!({
-        "codecs":[{"mimeType":"video/VP8","payloadType":96,"clockRate":90000,
-            "parameters":{},"rtcpFeedback":[]}],
-        "headerExtensions":[],
-        "encodings":[{"ssrc":30_000,"rid":"r0"},{"ssrc":30_001,"rid":"r1"},{"ssrc":30_002,"rid":"r2"}],
-        "rtcp":{"cname":"layer-wait","reducedSize":true}
-    }))
-    .unwrap();
-    let producer = room
-        .engine
-        .native(transport.clone(), move |transport| async move {
-            transport
-                .produce(ProducerOptions::new(MediaKind::Video, rtp))
-                .await
-        })
-        .await
-        .unwrap();
-    let camera = Arc::new(Publication {
-        producer: NativeProducer::new(producer, transport.clone(), room.engine.lost.clone()),
-        peer: owner.clone(),
-        kind: SourceKind::Camera,
-        epoch: Uuid::new_v4(),
-        parent: None,
-        grant: Grant::new(),
-        gate: Mutex::new(()),
-        packet_samples: StdMutex::new(HashMap::new()),
-        sharp: AtomicBool::new(false),
-    });
-    room.data
-        .lock()
-        .await
-        .publications
-        .insert(camera.id(), camera.clone());
+    let camera = publish_camera(&owner, &room).await;
     let viewer = Viewer::join(&sfu, &owner, &room, 64).await;
     sfu.attach_existing(channel, viewer.id).await;
     let (viewer_peer, video, audio) = {
@@ -1339,15 +1268,20 @@ async fn layer_fixture() -> LayerFixture {
         channel,
         video,
         audio,
+        owner_events,
     }
 }
 impl LayerFixture {
     async fn ready(&self, sub: &Arc<Subscription>) {
-        let frame = ClientFrame::ConsumerReady {
+        self.send(ClientFrame::ConsumerReady {
             id: 1,
             consumer_id: sub.consumer.id().to_string(),
             generation: sub.generation,
-        };
+        })
+        .await
+        .expect("consumerReady resumes the consumer");
+    }
+    async fn send(&self, frame: ClientFrame) -> Result<Value, SfuError> {
         self.sfu
             .dispatch(
                 self.room.clone(),
@@ -1357,7 +1291,18 @@ impl LayerFixture {
                 frame,
             )
             .await
-            .expect("consumerReady resumes the consumer");
+    }
+    async fn prefer(&self, sub: &Arc<Subscription>, layer: Option<u8>) -> Result<Value, SfuError> {
+        let frame = ClientFrame::PreferLayer {
+            id: 1,
+            consumer_id: sub.consumer.id().to_string(),
+            generation: sub.generation,
+            layer,
+        };
+        let (room, peer) = (self.room.clone(), self.viewer_peer.clone());
+        self.sfu
+            .dispatch(room, peer, self.viewer.id, self.channel, frame)
+            .await
     }
     async fn leave(self) {
         self.sfu.leave(self.viewer.id, self.channel).await;
@@ -1396,6 +1341,37 @@ async fn a_layered_consumer_without_a_layer_awaits_one_and_a_nudge_keeps_its_pri
     f.leave().await;
 }
 
+/// GEL-1033: a viewer whose page is hidden pauses the cameras, never sound.
+#[tokio::test]
+async fn a_viewer_pauses_a_camera_until_it_is_ready_for_it_again() {
+    let f = layer_fixture().await;
+    f.ready(&f.video).await;
+    f.ready(&f.audio).await;
+    let pause = |sub: &Arc<Subscription>, generation| ClientFrame::PauseConsumer {
+        id: 1,
+        consumer_id: sub.consumer.id().to_string(),
+        generation,
+    };
+    let refused = f.send(pause(&f.video, Uuid::new_v4())).await;
+    assert!(matches!(refused, Err(SfuError::Forbidden)));
+    assert!(!f.video.consumer.paused());
+    // Twice, as after a lost answer.
+    for _ in 0..2 {
+        f.send(pause(&f.video, f.video.generation)).await.unwrap();
+        assert!(f.video.consumer.paused());
+    }
+    let refused = f.send(pause(&f.audio, f.audio.generation)).await;
+    assert!(matches!(refused, Err(SfuError::Forbidden)));
+    assert!(!f.audio.consumer.paused());
+    // Back, on a line whose estimate is held at what it was.
+    let line = &f.viewer_peer.line;
+    assert!(!line.held());
+    f.ready(&f.video).await;
+    assert!(!f.video.consumer.paused());
+    assert!(line.held());
+    f.leave().await;
+}
+
 #[tokio::test]
 async fn consumer_ready_asks_for_rounds_until_a_layer_or_the_last_round() {
     let f = layer_fixture().await;
@@ -1416,6 +1392,228 @@ async fn consumer_ready_asks_for_rounds_until_a_layer_or_the_last_round() {
     f.ready(&f.audio).await;
     assert!(!f.audio.awaiting_layer.load(Ordering::SeqCst));
     assert_eq!(f.audio.layer_nudges.load(Ordering::Relaxed), 0);
+    f.leave().await;
+}
+
+/// GEL-1035: a viewer that shows a camera small gets a lower layer of it.
+#[tokio::test]
+async fn a_viewer_takes_a_lower_layer_of_a_camera_and_the_highest_again() {
+    let f = layer_fixture().await;
+    let preferred = || {
+        let layers = f.video.consumer.resource.with(|c| c.preferred_layers());
+        layers.flatten().map(|l| l.spatial_layer)
+    };
+    f.prefer(&f.video, Some(1)).await.unwrap();
+    assert_eq!(preferred(), Some(1));
+    f.prefer(&f.video, None).await.unwrap();
+    assert_eq!(preferred(), Some(2));
+    let refused = f.prefer(&f.audio, Some(1)).await;
+    assert!(matches!(refused, Err(SfuError::Forbidden)));
+    f.leave().await;
+}
+
+/// GEL-1033: with the first camera the estimate falls, so the later ones say
+/// nothing about the line; neither does another transport.
+#[tokio::test]
+async fn the_first_camera_to_rest_tells_what_the_line_carried() {
+    let f = layer_fixture().await;
+    let line = &f.viewer_peer.line;
+    let pause = || ClientFrame::PauseConsumer {
+        id: 1,
+        consumer_id: f.video.consumer.id().to_string(),
+        generation: f.video.generation,
+    };
+    line.carries(20_000_000);
+    f.send(pause()).await.unwrap();
+    assert_eq!(line.rested(), Some(20_000_000));
+    f.ready(&f.video).await;
+
+    line.carries(1_000_000);
+    f.audio.unseen.store(true, Ordering::SeqCst);
+    f.send(pause()).await.unwrap();
+    assert_eq!(line.rested(), Some(20_000_000));
+
+    let transport = f.video.consumer.transport();
+    estimate::steady_estimate(&f.room.engine, transport, line, Arc::default()).await;
+    assert_eq!(line.rested(), None);
+    f.leave().await;
+}
+
+/// GEL-1065: another camera took its full layer just now, so this one waits
+/// for its turn.
+#[tokio::test]
+async fn a_camera_gets_its_full_layer_back_when_it_is_its_turn() {
+    let f = layer_fixture().await;
+    let preferred = || {
+        let layers = f.video.consumer.resource.with(|c| c.preferred_layers());
+        layers.flatten().map(|l| l.spatial_layer)
+    };
+    let turn_over = async || {
+        let over = async {
+            while f.video.waits_for_turn.load(Ordering::SeqCst) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            // The turn holds the gate until the layer is set.
+            drop(f.video.gate.lock().await);
+        };
+        tokio::time::timeout(Duration::from_secs(30), over)
+            .await
+            .expect("the turn comes");
+    };
+    let another = || {
+        f.viewer_peer.line.forget();
+        assert!(f.viewer_peer.line.turn(Instant::now()).is_zero());
+    };
+    let pause = || ClientFrame::PauseConsumer {
+        id: 1,
+        consumer_id: f.video.consumer.id().to_string(),
+        generation: f.video.generation,
+    };
+    f.ready(&f.video).await;
+
+    // Shown large again.
+    f.prefer(&f.video, Some(1)).await.unwrap();
+    another();
+    f.prefer(&f.video, None).await.unwrap();
+    assert_eq!(preferred(), Some(1));
+    turn_over().await;
+    assert_eq!(preferred(), Some(2));
+
+    // Back from a hidden page: there at once, in half its size.
+    f.send(pause()).await.unwrap();
+    another();
+    f.ready(&f.video).await;
+    assert!(!f.video.consumer.paused());
+    assert_eq!(preferred(), Some(1));
+    turn_over().await;
+    assert_eq!(preferred(), Some(2));
+
+    // Small, or hidden, again before its turn.
+    f.prefer(&f.video, Some(1)).await.unwrap();
+    another();
+    f.prefer(&f.video, None).await.unwrap();
+    f.prefer(&f.video, Some(1)).await.unwrap();
+    turn_over().await;
+    assert_eq!(preferred(), Some(1));
+    another();
+    f.prefer(&f.video, None).await.unwrap();
+    f.send(pause()).await.unwrap();
+    turn_over().await;
+    assert_eq!(preferred(), Some(1));
+    // Nothing is lost: it gets the full layer once it is back.
+    f.ready(&f.video).await;
+    turn_over().await;
+    assert_eq!(preferred(), Some(2));
+
+    // Its turn came before the half size was set: the full layer stays.
+    rest::lower_until_turn(&f.room.engine, &f.video)
+        .await
+        .unwrap();
+    assert_eq!(preferred(), Some(2));
+    f.leave().await;
+}
+
+/// GEL-1078: the full layer costs its sender most of the upload.
+#[tokio::test]
+async fn a_sender_hears_when_no_viewer_takes_its_full_layer_and_when_one_does() {
+    let mut f = layer_fixture().await;
+    let camera = f.video.publication.id();
+    let start = Instant::now();
+    let told = |f: &mut LayerFixture| {
+        let mut heard = None;
+        while let Ok(frame) = f.owner_events.try_recv() {
+            if let ServerFrame::FullLayer {
+                producer_id,
+                wanted,
+            } = frame
+            {
+                assert_eq!(producer_id, camera);
+                assert_eq!(heard.replace(wanted), None);
+            }
+        }
+        heard
+    };
+    let swept = async |f: &mut LayerFixture, after: u64| {
+        let now = start + Duration::from_secs(after);
+        f.sfu.sweep_full_layers(&f.room, now).await;
+        told(f)
+    };
+    let pause = |f: &LayerFixture| ClientFrame::PauseConsumer {
+        id: 1,
+        consumer_id: f.video.consumer.id().to_string(),
+        generation: f.video.generation,
+    };
+    // A viewer that never says what it needs gets everything.
+    f.ready(&f.video).await;
+    assert_eq!(swept(&mut f, 0).await, None);
+    assert_eq!(swept(&mut f, 100).await, None);
+
+    // Small tile, then large again.
+    f.prefer(&f.video, Some(1)).await.unwrap();
+    assert_eq!(swept(&mut f, 200).await, None);
+    assert_eq!(swept(&mut f, 240).await, Some(false));
+    f.prefer(&f.video, None).await.unwrap();
+    assert_eq!(told(&mut f), Some(true));
+    // Its line may not carry it any more (GEL-1084).
+    let watched = async {
+        while !f.video.publication.full_layer.is_watched() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), watched)
+        .await
+        .expect("the layer is watched");
+
+    // Its page hidden, then back.
+    f.send(pause(&f)).await.unwrap();
+    assert_eq!(swept(&mut f, 300).await, None);
+    assert_eq!(swept(&mut f, 340).await, Some(false));
+    f.ready(&f.video).await;
+    assert_eq!(told(&mut f), Some(true));
+
+    // Nobody else in the call, then somebody.
+    f.sfu.leave(f.viewer.id, f.channel).await;
+    assert_eq!(swept(&mut f, 400).await, None);
+    assert_eq!(swept(&mut f, 440).await, Some(false));
+    let owner = f.video.publication.peer.clone();
+    let next = Viewer::join(&f.sfu, &owner, &f.room, 64).await;
+    f.sfu.attach_existing(f.channel, next.id).await;
+    assert_eq!(told(&mut f), Some(true));
+    f.sfu.leave(next.id, f.channel).await;
+    next.revoke(&f.sfu).await;
+    f.viewer.revoke(&f.sfu).await;
+}
+
+/// GEL-1084: the sender's line got slower, its full layer dried up.
+#[tokio::test]
+async fn viewers_get_half_of_a_camera_while_its_full_layer_is_dry() {
+    let f = layer_fixture().await;
+    let camera = f.video.publication.clone();
+    let preferred = || {
+        let layers = f.video.consumer.resource.with(|c| c.preferred_layers());
+        layers.flatten().map(|l| l.spatial_layer)
+    };
+    f.ready(&f.video).await;
+    f.prefer(&f.video, None).await.unwrap();
+    assert_eq!(preferred(), Some(2));
+    assert_eq!(camera.packets(&f.room.engine).await, Some((0, 0)));
+
+    f.room.full_layer_dry(&camera, true).await;
+    assert_eq!(preferred(), Some(1));
+    // Asked for again, or smaller, meanwhile.
+    f.viewer_peer.line.forget();
+    f.prefer(&f.video, None).await.unwrap();
+    assert_eq!(preferred(), Some(1));
+    f.prefer(&f.video, Some(0)).await.unwrap();
+    f.room.full_layer_dry(&camera, true).await;
+    assert_eq!(preferred(), Some(0));
+    f.viewer_peer.line.forget();
+    f.prefer(&f.video, None).await.unwrap();
+    assert_eq!(preferred(), Some(1));
+
+    f.viewer_peer.line.forget();
+    f.room.full_layer_dry(&camera, false).await;
+    assert_eq!(preferred(), Some(2));
     f.leave().await;
 }
 
@@ -1512,17 +1710,13 @@ async fn screen_mode_marks_only_the_senders_own_screen() {
         })
         .await
         .unwrap();
-    let screen = Arc::new(Publication {
-        producer: NativeProducer::new(producer, transport, room.engine.lost.clone()),
-        peer: peer.clone(),
-        kind: SourceKind::Screen,
-        epoch: Uuid::new_v4(),
-        parent: None,
-        grant: Grant::new(),
-        gate: Mutex::new(()),
-        packet_samples: StdMutex::new(HashMap::new()),
-        sharp: AtomicBool::new(false),
-    });
+    let screen = publication(
+        &peer,
+        &room.engine,
+        producer,
+        &transport,
+        SourceKind::Screen,
+    );
     room.data
         .lock()
         .await

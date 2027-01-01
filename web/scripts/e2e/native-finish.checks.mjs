@@ -1,10 +1,10 @@
 /* global URL, setImmediate */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import vm from "node:vm";
 import { readFile } from "node:fs/promises";
 import * as native from "./native-evaluate.mjs";
 import * as options from "./browser-options.mjs";
+import { loadMocked } from "./mocked-module.mjs";
 // Native work that never answers. It uses up its budget on the mocked clock,
 // and only once it was asked for, so no slow runner can expire it earlier.
 function hung(t, budgetMs) {
@@ -146,34 +146,14 @@ async function finishProbe(
       },
     },
   };
-  const context = vm.createContext({
+  const source = await loadMocked("./harness.mjs", mocks, {
     URL,
     process,
     console: { log() {} },
     // The harness sets its deadlines on the mocked clock too.
     Date,
   });
-  const source = new vm.SourceTextModule(
-    await readFile(new URL("./harness.mjs", import.meta.url), "utf8"),
-    {
-      context,
-      initializeImportMeta: (meta) => {
-        meta.url = new URL("./harness.mjs", import.meta.url).href;
-      },
-    },
-  );
-  await source.link(async (name) => {
-    const exports = mocks[name] ?? (await import(name));
-    return new vm.SyntheticModule(
-      Object.keys(exports),
-      function () {
-        for (const [k, v] of Object.entries(exports)) this.setExport(k, v);
-      },
-      { context },
-    );
-  });
-  await source.evaluate();
-  const h = await source.namespace.startHarness();
+  const h = await source.startHarness();
   const f = await h.fixture();
   const before = actorEvaluations;
   const failure = await h.run("native-interface-control", [], () =>
@@ -365,29 +345,14 @@ async function harnessProbe({ page: overrides = {}, fs = {}, process }) {
       ...fs,
     },
   };
-  const harnessUrl = new URL("./harness.mjs", import.meta.url);
-  const context = vm.createContext({ URL, process, console: { log() {} } });
-  const source = new vm.SourceTextModule(await readFile(harnessUrl, "utf8"), {
-    context,
-    identifier: harnessUrl.href,
-    initializeImportMeta: (meta) => {
-      meta.url = harnessUrl.href;
-    },
+  const source = await loadMocked("./harness.mjs", mocks, {
+    URL,
+    process,
+    console: { log() {} },
   });
-  await source.link(async (name) => {
-    const exports = mocks[name] ?? (await import(name));
-    return new vm.SyntheticModule(
-      Object.keys(exports),
-      function () {
-        for (const [k, v] of Object.entries(exports)) this.setExport(k, v);
-      },
-      { context },
-    );
-  });
-  await source.evaluate();
-  const h = await source.namespace.startHarness();
+  const h = await source.startHarness();
   // The harness module itself, for a check that throws its CheckFailure.
-  h.module = source.namespace;
+  h.module = source;
   return h;
 }
 const harnessProcess = () => {

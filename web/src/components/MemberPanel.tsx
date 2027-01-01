@@ -3,12 +3,14 @@
 // server with thousands of members online stays light.
 import { measureElement, useVirtualizer } from "@tanstack/react-virtual";
 import {
+  memo,
   useEffect,
   useId,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  type ReactNode,
 } from "react";
 import { useShallow } from "zustand/react/shallow";
 
@@ -26,9 +28,9 @@ import { useActiveTimeout } from "../servers/timeout.ts";
 import type { Channel, Member, ServerDetail } from "../servers/types.ts";
 import {
   EMPTY_LIVE,
+  EMPTY_OCCUPANCY,
   isLiveIn,
   useVoiceRoster,
-  voiceOf,
   type LiveMap,
   type VoiceFlags,
 } from "../voice/roster.ts";
@@ -43,6 +45,7 @@ import {
   groupMembers,
   memberListRows,
   memberRowEstimate,
+  membersByName,
   type MemberGroup,
   type MemberListRow,
 } from "./memberListRows.ts";
@@ -71,46 +74,60 @@ import { useShownPerson } from "../people/shownPerson.ts";
 import { usePersonMenu } from "../people/usePersonMenu.tsx";
 import { memberPicture } from "../people/displayName.ts";
 
-/** Header button: show or hide the member list on wide screens. */
-export function MemberPanelToggle() {
+/** Header button: show or hide the member list on wide screens. A voice
+ * channel's says how many there are, where its header has room (stage.css). */
+export function MemberPanelToggle({ count }: { count?: number }) {
   const t = useT(membersCatalog);
   const hidden = useMemberPanelHidden();
   return (
     <button
       type="button"
-      className={`lr-header-icon member-panel-toggle${hidden ? "" : " is-on"}`}
+      className={`lr-header-icon member-panel-toggle${count === undefined ? "" : " voice-header-word"}${hidden ? "" : " is-on"}`}
       aria-pressed={!hidden}
       aria-label={t("toggle.label")}
       title={hidden ? t("toggle.show") : t("toggle.hide")}
       onClick={() => toggleMemberPanel()}
     >
       <UsersIcon size={18} />
+      {count === undefined ? null : (
+        <span aria-hidden="true">
+          {t("panel.title")} {count}
+        </span>
+      )}
     </button>
   );
 }
 
 /** The server's members; in a limited `channel` only those who see it,
- * under "Zugriff: {who}" (GEL-99). */
-export function MemberPanel({
+ * under "Zugriff: {who}" (GEL-99).
+ * Drawn when its props or its own state change, as ServerRail.tsx. */
+export const MemberPanel = memo(function MemberPanel({
   server,
   channel,
+  action,
 }: {
   server: ServerDetail;
   channel?: Pick<Channel, "limited" | "role_ids" | "member_ids">;
+  /** Beside the count, such as the way to get people into the call. */
+  action?: ReactNode;
 }) {
   const t = useT(membersCatalog);
   const hidden = useMemberPanelHidden();
   const serverId = server.id;
   const limited = channel?.limited ? channel : null;
+  const incomplete = server.saved || server.members_left_out;
   const members = useMemo(
     () => (limited ? membersWhoSee(server, limited) : server.members),
     [server, limited],
   );
   const meUser = useSession((state) => state.user);
   const me = meUser?.id;
-  const byServer = usePresenceStore((state) => state.byServer);
-  const roster = useVoiceRoster((state) => state.byServer);
-  const live = useVoiceRoster((state) => state.live);
+  // Of this server only: a frame of another one must not reach the list.
+  const presence = usePresenceStore((state) => state.byServer[serverId]);
+  const seats = useVoiceRoster(
+    (state) => state.byServer[serverId] ?? EMPTY_OCCUPANCY,
+  );
+  const live = useVoiceRoster((state) => state.live[serverId] ?? EMPTY_LIVE);
   const session = useVoice(
     useShallow((state) => ({
       status: state.status,
@@ -142,16 +159,20 @@ export function MemberPanel({
   const roles = server.roles;
   // By the names the rows show (GEL-91).
   const shown = useShownPerson();
-  const groups = useMemo(
+  // Sorted apart from the presence, which changes far more often.
+  const sorted = useMemo(
     () =>
-      groupMembers(
+      membersByName(
         members,
-        (id) => presenceOf(byServer, serverId, id),
-        { roles },
         (member) => shown({ id: member.user_id, name: member.name }).name,
       ),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- see locale
-    [members, byServer, serverId, roles, locale, shown],
+    [members, locale, shown],
+  );
+  const groups = useMemo(
+    () => groupMembers(sorted, (id) => presence?.[id] ?? "x", { roles }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- see locale
+    [sorted, presence, roles, locale],
   );
 
   return (
@@ -160,7 +181,7 @@ export function MemberPanel({
         type="button"
         className="member-drawer-trigger"
         aria-label={
-          server.saved
+          incomplete
             ? t("panel.title")
             : t("panel.countLabel", { count: members.length })
         }
@@ -170,7 +191,7 @@ export function MemberPanel({
       >
         <UsersIcon size={18} />
         <span className="member-drawer-trigger-label">{t("panel.title")}</span>
-        {server.saved ? null : (
+        {incomplete ? null : (
           <span className="member-drawer-trigger-count">{members.length}</span>
         )}
       </button>
@@ -191,25 +212,30 @@ export function MemberPanel({
         <aside className="member-panel" aria-label={t("panel.title")}>
           <header className="member-panel-heading">
             <h2>{t("panel.title")}</h2>
-            {server.saved ? null : <p>{members.length}</p>}
+            <span>
+              {incomplete ? null : <p>{members.length}</p>}
+              {action}
+            </span>
           </header>
-          {limited ? (
+          {limited && !server.members_left_out ? (
             <p className="member-panel-access">
               {t("panel.access", {
                 summary: roleListSummary("see", accessOf(limited), server),
               })}
             </p>
           ) : null}
-          {server.saved ? (
-            <SkeletonRows count={6} avatars />
+          {incomplete ? (
+            <div className="p-4">
+              <SkeletonRows count={6} avatars />
+            </div>
           ) : (
             <MemberList
               groups={groups}
               server={server}
               me={me}
               meUser={meUser}
-              roster={roster}
-              live={live[serverId] ?? EMPTY_LIVE}
+              seats={seats}
+              live={live}
               session={session}
               names={names}
               onOpenProfile={(memberId) => {
@@ -227,7 +253,7 @@ export function MemberPanel({
       />
     </>
   );
-}
+});
 
 type VoiceSession = {
   status: string;
@@ -242,7 +268,7 @@ function MemberList({
   server,
   me,
   meUser,
-  roster,
+  seats,
   live,
   session,
   names,
@@ -252,7 +278,7 @@ function MemberList({
   server: ServerDetail;
   me: string | undefined;
   meUser: User | null;
-  roster: Record<string, Record<string, VoiceFlags>>;
+  seats: Record<string, VoiceFlags>;
   live: LiveMap;
   session: VoiceSession;
   names: Map<string, string>;
@@ -362,7 +388,7 @@ function MemberList({
             >
               {row.kind === "heading" ? (
                 <h3 className="member-group-heading">
-                  {row.label} — {row.count}
+                  {row.label} {row.count}
                 </h3>
               ) : (
                 <MemberRow
@@ -370,7 +396,7 @@ function MemberList({
                   server={server}
                   me={me}
                   meUser={meUser}
-                  roster={roster}
+                  seats={seats}
                   live={live}
                   session={session}
                   names={names}
@@ -410,7 +436,7 @@ function MemberRow({
   server,
   me,
   meUser,
-  roster,
+  seats,
   live,
   session,
   names,
@@ -422,7 +448,7 @@ function MemberRow({
   server: ServerDetail;
   me: string | undefined;
   meUser: User | null;
-  roster: Record<string, Record<string, VoiceFlags>>;
+  seats: Record<string, VoiceFlags>;
   live: LiveMap;
   session: VoiceSession;
   names: Map<string, string>;
@@ -489,14 +515,14 @@ function MemberRow({
   ]
     .filter(Boolean)
     .join(", ");
-  const flags = flagsFor(roster, serverId, member.user_id, me, session);
+  const flags = flagsFor(seats, serverId, member.user_id, me, session);
   const statusText = statusLine(member);
   const isLive = isLiveIn(live, member.user_id);
   return (
     <>
       <button
         type="button"
-        title={`${label} · @${member.username}`}
+        title={`${label}, @${member.username}`}
         aria-label={label}
         aria-describedby={hintId}
         aria-haspopup="dialog"
@@ -541,8 +567,8 @@ function MemberRow({
                 <ClockIcon size={14} />
               </span>
             ) : null}
-            {self && <small> · {t("row.you")}</small>}
-            {deactivated ? <small> · {deactivated}</small> : null}
+            {self && <small> ({t("row.you")})</small>}
+            {deactivated ? <small> ({deactivated})</small> : null}
           </strong>
           {/* The group's heading says who is online; a row repeats only what
             is its own. */}
@@ -588,7 +614,7 @@ function MemberRow({
 }
 
 function flagsFor(
-  roster: Record<string, Record<string, VoiceFlags>>,
+  seats: Record<string, VoiceFlags>,
   serverId: string,
   userId: string,
   selfId: string | undefined,
@@ -603,11 +629,11 @@ function flagsFor(
   ) {
     // What a moderator set comes with the gateway's roster (GEL-145).
     return {
-      ...voiceOf(roster, serverId, userId),
+      ...seats[userId],
       channelId: session.channelId,
       muted: session.muted,
       deafened: session.deafened,
     };
   }
-  return voiceOf(roster, serverId, userId);
+  return seats[userId] ?? null;
 }

@@ -20,7 +20,6 @@
 //! Files are uploaded before and held by the row (`attachments.scheduled_id`).
 
 use std::collections::BTreeMap;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use axum::Router;
@@ -121,7 +120,7 @@ enum Verdict {
 fn verdict(err: &ApiError) -> Verdict {
     Verdict::Fail(match err {
         ApiError::RateLimited { retry_after } => return Verdict::RetryIn(*retry_after),
-        ApiError::Internal(_) => return Verdict::RetryIn(RETRY_SECS),
+        ApiError::Internal(_) | ApiError::DatabaseAway(_) => return Verdict::RetryIn(RETRY_SECS),
         ApiError::NotFound => Failure::NoAccess,
         ApiError::Forbidden(_)
         | ApiError::TimedOut { .. }
@@ -645,7 +644,7 @@ impl Due {
         match sent.await {
             Ok(_) => Ok(()),
             Err(err) => {
-                if let ApiError::Internal(cause) = &err {
+                if let ApiError::Internal(cause) | ApiError::DatabaseAway(cause) = &err {
                     warn!(scheduled_id = %self.id, %cause, "scheduled message not sent, will retry");
                 }
                 Err(verdict(&err))
@@ -686,24 +685,16 @@ impl Due {
 }
 
 pub fn start(state: AppState) {
-    let Some(every) = state.workers.scheduled_messages else {
-        return;
-    };
-    if state.scheduled_worker_started.swap(true, Ordering::AcqRel) {
-        return;
-    }
-    tokio::spawn(async move {
-        loop {
-            tokio::time::sleep(every).await;
-            if state.db.is_closed() {
-                break;
-            }
+    state.start_worker(
+        state.workers.scheduled_messages,
+        &state.scheduled_worker_started,
+        |state| async move {
             match send_due(&state).await {
                 Ok(()) => state.worker_passes.finished(Worker::ScheduledMessages),
                 Err(err) => warn!(error = ?err, "scheduled messages pass failed"),
             }
-        }
-    });
+        },
+    );
 }
 
 /// One pass: sends up to [`PASS`] due messages, the earliest first and one

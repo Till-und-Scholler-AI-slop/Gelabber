@@ -1,5 +1,7 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { ApiError } from "../api/client.ts";
+import { useToasts } from "../components/toasts.ts";
 import { setLocale } from "../i18n/locale.ts";
 import {
   NOTICE_TEXT_MAX,
@@ -7,8 +9,18 @@ import {
   noticeFieldMessages,
   noticeForm,
   noticeInput,
+  removeNotice,
   type NoticeForm,
 } from "./noticeActions.ts";
+
+const remote = vi.hoisted(() => ({ removeNotice: vi.fn() }));
+vi.mock("./api.ts", async (original) => ({
+  ...(await original<typeof import("./api.ts")>()),
+  ...remote,
+}));
+vi.mock("../components/confirm.ts", () => ({
+  confirmAction: async () => true,
+}));
 
 const NOW = new Date(2026, 11, 12, 12, 0).getTime();
 const form = (overrides: Partial<NoticeForm> = {}): NoticeForm => ({
@@ -105,10 +117,10 @@ describe("the notice form", () => {
         ends_at: "invalid",
       }),
     ).toEqual({
-      text_de: "Bitte einen Text eingeben.",
+      text_de: "Gib einen Text ein.",
       text_en: "Höchstens 500 Zeichen.",
-      kind: "Bitte Wartung oder Störung wählen.",
-      starts_at: "Bitte einen gültigen Beginn wählen.",
+      kind: "Wähle Wartung oder Störung.",
+      starts_at: "Wähle einen gültigen Beginn.",
       ends_at: "Das Ende muss in der Zukunft und nach dem Beginn liegen.",
     });
     // A control character other than a line break.
@@ -117,7 +129,18 @@ describe("the notice form", () => {
     });
     setLocale("en", { persist: false });
     expect(noticeFieldMessages({ text_de: "required" })).toEqual({
-      text_de: "Please enter a text.",
+      text_de: "Enter a text.",
     });
   });
+});
+
+// GEL-808: the toast said "Hinweis nicht entfernt." twice.
+it("says why the notice stays when the account is no longer an operator", async () => {
+  remote.removeNotice.mockRejectedValueOnce(
+    new ApiError("not_found", 404, "not found"),
+  );
+  expect(await removeNotice(() => {})).toBe(false);
+  expect(useToasts.getState().toasts.map((toast) => toast.message)).toEqual([
+    "Hinweis nicht entfernt. Dein Konto gehört nicht mehr zu den Betreibern.",
+  ]);
 });

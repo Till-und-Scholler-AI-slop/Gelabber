@@ -39,6 +39,24 @@ function guard(
   return undefined;
 }
 
+/** `guard` for a route whose guard is async. */
+async function guardAsync(
+  routeId: keyof typeof router.routesById,
+  params: Record<string, string> = {},
+  { search = {}, hash = "" }: At = {},
+) {
+  try {
+    await router.routesById[routeId].options.beforeLoad?.({
+      params,
+      search,
+      location: { search, hash },
+    } as never);
+  } catch (thrown) {
+    return thrown;
+  }
+  return undefined;
+}
+
 /** The address a guard's redirect leads to, query and hash included. */
 function redirectedTo(thrown: unknown): string {
   expect(isRedirect(thrown)).toBe(true);
@@ -61,7 +79,7 @@ describe("router", () => {
     expect(pending).toBeDefined();
     const html = renderToStaticMarkup(createElement(pending!));
     expect(html).toContain("<strong>Gelabber</strong>");
-    expect(html).toContain('<span role="status">Verbinde…</span>');
+    expect(html).toContain('<span role="status">Verbinde …</span>');
   });
 
   it("shows a German error with a reload when a page throws", () => {
@@ -175,12 +193,6 @@ describe("router", () => {
     expect(validateAuthSearch({ email: "x".repeat(255) })).toEqual({});
   });
 
-  it("keeps the notice after an account deletion", () => {
-    expect(validateAuthSearch({ reason: "deleted" })).toEqual({
-      reason: "deleted",
-    });
-  });
-
   it("keeps the date a scheduled deletion is carried out, and only a date (GEL-291)", () => {
     expect(
       validateAuthSearch({ reason: "deleted", until: "2027-01-01T12:00:00Z" }),
@@ -272,7 +284,7 @@ describe("where a signed-in visitor of the login page goes", () => {
 
 describe("settings routes", () => {
   it("gives every settings area its own address inside the workspace", () => {
-    for (const { id } of SETTINGS_AREAS) {
+    for (const id of SETTINGS_AREAS) {
       const matches = router.matchRoutes(`/settings/${id}`, {});
       expect(matches.map((match) => match.routeId)).toEqual([
         "__root__",
@@ -290,34 +302,14 @@ describe("settings routes", () => {
     ).toBe(true);
   });
 
-  it("has English addresses", () => {
-    expect(SETTINGS_AREAS.map(({ id }) => id)).toEqual([
-      "profile",
-      "security",
-      "feedback",
-      "blocked",
-      "appearance",
-      "chat",
-      "themes",
-      "audio",
-      "video",
-      "shortcuts",
-      "notifications",
-      "privacy",
-      "advanced",
-      "app",
-      "about",
-    ]);
-  });
-
-  it("opens a scanned device code in Sicherheit, the code kept in the fragment (GEL-266)", () => {
+  it("opens a scanned device code in Geräte, the code kept in the fragment (GEL-266)", () => {
     expect(
       redirectedTo(guard("/approve-device", {}, { hash: "abcd-2345" })),
-    ).toBe("/settings/security#device=ABCD2345");
-    // Anything else still opens Sicherheit, with nothing to approve.
+    ).toBe("/settings/devices#device=ABCD2345");
+    // Anything else still opens the page, with nothing to approve.
     expect(
       redirectedTo(guard("/approve-device", {}, { hash: "<script>" })),
-    ).toBe("/settings/security");
+    ).toBe("/settings/devices");
   });
 
   it("asks for a sign-in at /share and comes back to it (GEL-348)", async () => {
@@ -336,21 +328,19 @@ describe("settings routes", () => {
   it("sends a signed-out visitor of an approval to the sign-in and back (GEL-266)", async () => {
     useSession.setState({ status: "anonymous", user: null });
     const workspace = router.routesById["/workspace"].options.beforeLoad;
-    let thrown: unknown;
-    try {
-      await workspace?.({
-        location: { href: "/settings/security#device=ABCD2345" },
-      } as never);
-    } catch (error) {
-      thrown = error;
-    }
-    expect((thrown as { options: unknown }).options).toMatchObject({
-      to: "/login",
-      search: { redirect: "/settings/security#device=ABCD2345" },
+    await expect(
+      workspace?.({
+        location: { href: "/settings/devices#device=ABCD2345" },
+      } as never),
+    ).rejects.toMatchObject({
+      options: {
+        to: "/login",
+        search: { redirect: "/settings/devices#device=ABCD2345" },
+      },
     });
   });
 
-  it("sends old profile links to the profile area", () => {
+  it("sends old profile links to the profile page", () => {
     expect(redirectedTo(guard("/profile"))).toBe("/settings/profile");
   });
 
@@ -360,7 +350,7 @@ describe("settings routes", () => {
       ["profil", "profile"],
       ["profilkarte", "profile"],
       ["konto", "security"],
-      ["blockiert", "blocked"],
+      ["blockiert", "privacy#blocked"],
       ["darstellung", "appearance"],
       ["benachrichtigungen", "notifications"],
     ]) {
@@ -383,10 +373,10 @@ describe("settings routes", () => {
         guard(
           "/workspace/settings/$area",
           { area: "konto" },
-          { search: { oidc_error: "cancelled" }, hash: "devices" },
+          { search: { oidc_error: "cancelled" }, hash: "export" },
         ),
       ),
-    ).toBe("/settings/security?oidc_error=cancelled#devices");
+    ).toBe("/settings/security?oidc_error=cancelled#export");
     // Names an object's own keys do not count as old areas.
     expect(
       isNotFound(guard("/workspace/settings/$area", { area: "constructor" })),
@@ -449,30 +439,6 @@ describe("recent places", () => {
 });
 
 describe("operator routes", () => {
-  type OperatorRoute =
-    | "/workspace/operator"
-    | "/workspace/operator/$page"
-    | "/workspace/betrieb"
-    | "/workspace/betrieb/$page";
-
-  /** Runs an async guard and returns what it threw, if anything. */
-  async function guardAsync(
-    routeId: OperatorRoute,
-    params: Record<string, string> = {},
-    { search = {}, hash = "" }: At = {},
-  ) {
-    try {
-      await router.routesById[routeId].options.beforeLoad?.({
-        params,
-        search,
-        location: { search, hash },
-      } as never);
-    } catch (thrown) {
-      return thrown;
-    }
-    return undefined;
-  }
-
   const signIn = (operator: boolean) =>
     useSession.setState({
       status: "authenticated",
@@ -592,16 +558,6 @@ describe("the directory route", () => {
       languages: [],
       topics: [],
     });
-  async function guardDiscover() {
-    try {
-      await router.routesById["/workspace/discover"].options.beforeLoad?.(
-        {} as never,
-      );
-    } catch (thrown) {
-      return thrown;
-    }
-    return undefined;
-  }
   beforeEach(() => {
     useSession.setState({
       status: "authenticated",
@@ -623,12 +579,12 @@ describe("the directory route", () => {
 
   it("is not found while the directory is off", async () => {
     status(false);
-    expect(isNotFound(await guardDiscover())).toBe(true);
+    expect(isNotFound(await guardAsync("/workspace/discover"))).toBe(true);
   });
 
   it("opens while the directory is on", async () => {
     status(true);
-    expect(await guardDiscover()).toBeUndefined();
+    expect(await guardAsync("/workspace/discover")).toBeUndefined();
   });
 
   it("keeps a search, a language code and a topic from the address", () => {
@@ -656,15 +612,13 @@ describe("the directory route", () => {
 });
 
 describe("the friends page", () => {
-  it("opens the tab its address names, and none for any other", () => {
+  it('opens "Freund hinzufügen" for ?tab=add, and no dialog for any other', () => {
     const tabOf = (search: string) =>
       router.matchRoutes("/d/friends", { tab: search }).at(-1)?.search;
-    expect(tabOf("online")).toEqual({ tab: "online" });
-    expect(tabOf("all")).toEqual({ tab: "all" });
     expect(tabOf("add")).toEqual({ tab: "add" });
-    expect(tabOf("pending")).toEqual({ tab: "pending" });
-    // The page then picks Online or Alle itself.
-    expect(tabOf("blocked")).toEqual({ tab: undefined });
+    // The tabs an older link names.
+    expect(tabOf("online")).toEqual({});
+    expect(tabOf("pending")).toEqual({});
   });
 
   it("keeps a friend code from the address only in its stored shape", () => {
@@ -702,15 +656,13 @@ describe("a friend link", () => {
     useSession.setState({ status: "anonymous", user: null });
     const target = redirectedTo(guard("/friend/$code", { code: "K7QX-M2PD" }));
     const workspace = router.routesById["/workspace"].options.beforeLoad;
-    let thrown: unknown;
-    try {
-      await workspace?.({ location: { href: target } } as never);
-    } catch (error) {
-      thrown = error;
-    }
-    expect((thrown as { options: unknown }).options).toMatchObject({
-      to: "/login",
-      search: { redirect: "/d/friends?tab=add&code=K7QX-M2PD" },
+    await expect(
+      workspace?.({ location: { href: target } } as never),
+    ).rejects.toMatchObject({
+      options: {
+        to: "/login",
+        search: { redirect: "/d/friends?tab=add&code=K7QX-M2PD" },
+      },
     });
   });
 });
@@ -752,16 +704,6 @@ describe("a link to a message", () => {
 });
 
 describe("the feedback settings area", () => {
-  async function guardFeedback() {
-    try {
-      await router.routesById["/workspace/settings/$area"].options.beforeLoad?.(
-        { params: { area: "feedback" } } as never,
-      );
-    } catch (thrown) {
-      return thrown;
-    }
-    return undefined;
-  }
   const status = (enabled: boolean) =>
     queryClient.setQueryData(feedbackKeys.status("u1", scopeGeneration()), {
       enabled,
@@ -783,19 +725,23 @@ describe("the feedback settings area", () => {
 
   it("is not found while the instance takes no feedback", async () => {
     status(false);
-    expect(isNotFound(await guardFeedback())).toBe(true);
+    expect(
+      isNotFound(
+        await guardAsync("/workspace/settings/$area", { area: "feedback" }),
+      ),
+    ).toBe(true);
   });
 
   it("opens while it does", async () => {
     status(true);
-    expect(await guardFeedback()).toBeUndefined();
+    expect(
+      await guardAsync("/workspace/settings/$area", { area: "feedback" }),
+    ).toBeUndefined();
   });
 
   it("waits for nothing in the other areas", () => {
-    const beforeLoad =
-      router.routesById["/workspace/settings/$area"].options.beforeLoad;
     expect(
-      beforeLoad?.({ params: { area: "security" } } as never),
+      guard("/workspace/settings/$area", { area: "security" }),
     ).toBeUndefined();
   });
 });

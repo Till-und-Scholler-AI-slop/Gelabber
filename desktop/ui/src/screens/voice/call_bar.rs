@@ -1,65 +1,36 @@
-//! The call bar (components/VoiceSessionControls.tsx, VoiceControls.tsx,
-//! room.css `.voice-session-dock`): one 56px strip with the user panel,
-//! from the sidebar's edge to the window's. Left the connection and where
-//! the call runs, in the middle who is in it, right the microphone,
-//! headset, camera, "Live", the Live's sound and "Verlassen". The call
-//! settings open from the small arrow beside the microphone and the
-//! headset (GEL-169); everything else from the user panel's gear.
+//! The call bar: one strip from the sidebar's edge to the window's while a
+//! call runs. Left the channel, which is the way to the connection; then
+//! the microphone, whose button fills with the own voice, headset, camera,
+//! Live and whiteboard; at the end "Verlassen". The angle in a control, a
+//! right click or a long press opens its devices. What stands where is
+//! [`bar_layout`].
 
-use egui::{Color32, Id, Key, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2};
-use gelabber_call::{
-    Call, CallState, CallStatus, LiveSeat, LiveSound, LiveSource, MicStatus, VideoKey,
-};
-use gelabber_i18n::{common as shared, settings as settings_texts, voice as texts};
+use std::sync::Arc;
+
+use egui::{Color32, Id, Key, PointerButton, Rect, Response, Sense, Ui, pos2, vec2};
+use gelabber_call::{CallState, CallStatus, LiveSound, MicStatus, VideoKey};
+use gelabber_i18n::{common as shared, voice as texts};
 use uuid::Uuid;
 
-use super::look;
-use super::{picture_stats, quick, session, sound_app, volume};
+use super::bar_layout::{self, ANGLE, Layout, Wants};
+use super::bubble::{Bubble, Pressed};
+use super::{connection, live_menu, menu, mixer, quick, session};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::platform::call_control::{self, CallAction, Origin};
-use crate::route::Route;
-use crate::screens::settings::{controls, prefs};
+use crate::screens::settings::prefs;
 use crate::screens::shell::common::{self, line, paint_mid};
-use crate::text::{self, Block, TextStyle};
-use crate::theme::{Theme, corner, mix};
+use crate::text::{self, Block};
+use crate::theme::{Theme, corner, mix, motion as times, space};
 use crate::widgets::tooltip::{Side, Tooltip};
-use crate::widgets::{Button, IconButton, Popover, eased, hairline_h};
+use crate::widgets::{Button, IconButton, Popover, eased, float, hairline_h, lerp, motion};
 
-/// `SHOWN_PEOPLE`.
-const SHOWN: usize = 3;
-
-/// Below a laptop's width (`max-width: 1023px`) the bar keeps its
-/// controls' names for tooltips only: no "Kein Mikrofon", "Live" or
-/// "Verlassen" in words.
-pub fn narrow(ctx: &egui::Context) -> bool {
-    ctx.content_rect().width() < 1024.0
-}
-
-/// The button that ends the own Live has room for its word beside the
-/// avatars and every other control (room.css, `max-width: 1279px`).
-fn room_to_end_in_words(ctx: &egui::Context) -> bool {
-    ctx.content_rect().width() >= 1280.0
-}
-
-/// The bar's height for `width`: the dock's 56px, or taller with a notice
-/// in its own row under the controls (`.voice-session-dock` gap 6).
-pub fn height(ui: &Ui, app: &AppCtx, width: f32) -> f32 {
-    let state = app.call.state();
-    match current_notice(ui.ctx(), &state) {
-        Some(notice) if session::joined(&state).is_some() => {
-            let row = notice_block(ui, &notice, width).height().max(notice.row());
-            (1.0 + 8.0 + 36.0 + 6.0 + row + 8.0).max(DOCK_HEIGHT)
-        }
-        _ => DOCK_HEIGHT,
-    }
-}
-
-const DOCK_HEIGHT: f32 = crate::theme::layout::DOCK_HEIGHT;
-/// The notice row: its "Hinweis schließen" is an `xs` icon button.
-const NOTICE_ROW: f32 = 28.0;
-/// A notice's action ("Mikrofon wählen"): a small button.
-const NOTICE_ACTION: f32 = 32.0;
+/// The bar's height.
+pub const HEIGHT: f32 = crate::theme::layout::DOCK_HEIGHT;
+const ICON: f32 = 18.0;
+const PAD: f32 = 10.0;
+/// Pressed this long, a control opens its menu.
+const LONG_PRESS: f64 = 0.45;
 
 /// Whether the bar shows: while a call runs, or to offer a lost one again.
 pub fn visible(app: &AppCtx) -> bool {
@@ -67,124 +38,75 @@ pub fn visible(app: &AppCtx) -> bool {
         .with_state(|s| session::joined(s).is_some() || s.lost_call.is_some())
 }
 
-/// `.voice-session-lost`: the warning, "Verbindung verloren" over the
-/// channel, "Erneut versuchen" and "Schließen".
-fn lost(ui: &mut Ui, app: &mut AppCtx, rect: Rect, call: gelabber_call::LostCall) {
-    let gelabber_call::LostCall {
-        server, channel, ..
-    } = call;
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let painter = ui.painter().clone();
-    painter.rect_filled(rect, 0.0, c.panel);
-    hairline_h(&painter, &theme, rect.left()..=rect.right(), rect.top());
-    let cy = rect.top() + 1.0 + 8.0 + (rect.height() - 1.0 - 16.0) / 2.0;
-    let left = rect.left() + 16.0;
-    let right = rect.right() - 16.0;
-    let close = Rect::from_min_size(pos2(right - 36.0, cy - 18.0), Vec2::splat(36.0));
-    if ui
-        .add(IconButton::new(Icon::Close, shared::close()).at(close))
-        .clicked()
-    {
+/// A lost call: what happened to which channel, and the ways on.
+fn lost(ui: &mut Ui, app: &mut AppCtx, rect: Rect, call: &gelabber_call::LostCall) {
+    let (server, channel) = (call.server, call.channel);
+    let c = Theme::of(ui.ctx()).c;
+    let height = crate::theme::control::MD;
+    let mid = rect.center().y;
+    let mut end = rect.right() - space::S3;
+    let at = |end: &mut f32, width: f32| {
+        let at = Rect::from_center_size(pos2(*end - width / 2.0, mid), vec2(width, height));
+        *end = at.left() - space::S2;
+        at
+    };
+    let close = IconButton::new(Icon::Close, shared::close());
+    if ui.add(close.at(at(&mut end, height))).clicked() {
         app.call.dismiss_lost_call();
     }
-    let label = shared::try_again();
-    let width = Block::single(ui, label, text::UI.weight(600.0), c.text).width() + 34.0;
-    let retry = Rect::from_min_size(
-        pos2(close.left() - 6.0 - width, cy - 18.0),
-        vec2(width, 36.0),
-    );
-    if ui.put(retry, Button::new(label)).clicked() {
+    let again = Button::new(shared::try_again());
+    let width = again.natural_width(ui);
+    if ui.put(at(&mut end, width), again).clicked() {
         session::retry(ui.ctx(), app, server, channel);
     }
+    let x = rect.left() + space::S4;
+    let words = x + icons::MD + space::S2;
+    let title = Block::single(ui, texts::call_lost(), text::UI.weight(600.0), c.danger);
     // A server or path problem: the diagnostics say more (GEL-237).
-    let mut end = retry.left();
     if call.cause.diagnosable() {
-        let label = texts::quality_all_details();
-        let width = Block::single(ui, label, text::UI.weight(600.0), c.text).width() + 34.0;
-        let details = Rect::from_min_size(pos2(end - 6.0 - width, cy - 18.0), vec2(width, 36.0));
-        if ui.put(details, Button::new(label).ghost()).clicked() {
-            crate::screens::settings::open_media(
-                ui.ctx(),
-                crate::screens::settings::MediaTarget::Diagnostics,
-            );
+        let more = Button::new(texts::quality_all_details()).ghost();
+        let width = more.natural_width(ui);
+        if end - width - space::S2 - words >= title.width()
+            && ui.put(at(&mut end, width), more).clicked()
+        {
+            open_diagnostics(ui.ctx());
         }
-        end = details.left();
     }
-    let x = left + 2.0;
-    icons::paint(&painter, Icon::Warning, pos2(x, cy - 8.0), 16.0, c.danger);
-    let x = x + 16.0 + 8.0;
-    let max = (end - 6.0 - x).max(10.0);
+    let painter = ui.painter().clone();
+    icons::paint(
+        &painter,
+        Icon::Warning,
+        pos2(x, mid - icons::MD / 2.0),
+        icons::MD,
+        c.danger,
+    );
+    let room = (end - words).max(1.0);
     let name = app
         .client
         .with_state(|s| s.call_name(server, channel))
         .unwrap_or_default();
-    let strong = line(
+    let title = line(
         ui,
         texts::call_lost(),
-        TextStyle::new(12.0, 600.0, 1.3),
+        text::UI.weight(600.0),
         c.danger,
-        max,
+        room,
     );
-    strong.paint(&painter, pos2(x, cy - 15.6));
-    ui.interact(
-        Rect::from_min_size(pos2(x, cy - 15.6), strong.size()),
+    let place = line(ui, &name, text::META, c.muted, room);
+    let top = mid - (title.height() + place.height()) / 2.0;
+    title.paint(&painter, pos2(words, top));
+    place.paint(&painter, pos2(words, top + title.height()));
+    let said = ui.interact(
+        Rect::from_min_size(pos2(words, top), title.size()),
         Id::unique("gelabber-call-lost-text"),
         Sense::hover(),
-    )
-    .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, texts::call_lost()));
-    let place = line(ui, &name, TextStyle::new(12.0, 400.0, 1.3), c.muted, max);
-    place.paint(&painter, pos2(x, cy));
+    );
+    crate::widgets::announce(&said, egui::Role::Status, texts::call_lost());
 }
 
-/// One person in the call, for the avatars and the "Im Anruf" list.
-struct InCall {
-    id: Uuid,
-    /// As the viewer sees them in the server (GEL-91).
-    name: String,
-    /// The account's name, for the initials.
-    account: String,
-    url: Option<String>,
-    speaking: bool,
-    me: bool,
-}
-
-fn people(app: &AppCtx, call: &CallState, server: Uuid, channel: Uuid) -> Vec<InCall> {
-    app.client.with_state(|s| {
-        let me = s.me().map(|m| m.id);
-        let members = s
-            .detail(server)
-            .map(|d| d.members.clone())
-            .unwrap_or_default();
-        let mut out: Vec<InCall> = session::occupants(s, call, server, channel, true)
-            .into_iter()
-            .map(|(id, o)| {
-                let member = members.iter().find(|m| m.user_id == id);
-                let peer = s.conversation_person(channel, id);
-                // Without a member list, as in a conversation's call.
-                let account = match (&peer, member) {
-                    (Some(p), _) => Some((p.shown_name(), p.avatar_url.as_deref())),
-                    (None, Some(m)) => Some((m.name.as_str(), m.avatar_url.as_deref())),
-                    (None, None) => s
-                        .me()
-                        .filter(|m| m.id == id && s.detail(server).is_none())
-                        .map(|m| (m.name.as_str(), m.avatar_url.as_deref())),
-                };
-                let shown = account.map(|(name, url)| s.shown(Some(server), id, name, url));
-                let someone = texts::people_someone();
-                InCall {
-                    id,
-                    name: shown.map_or(someone, |p| p.name).to_owned(),
-                    account: account.map_or(someone, |(name, _)| name).to_owned(),
-                    url: shown.and_then(|p| p.avatar_url).map(str::to_owned),
-                    speaking: session::speaking(call, id, o.muted, o.deafened),
-                    me: Some(id) == me,
-                }
-            })
-            .collect();
-        out.sort_by_cached_key(|p| gelabber_client::store::collation_key(&p.name));
-        out
-    })
+fn open_diagnostics(ctx: &egui::Context) {
+    use crate::screens::settings::{MediaTarget, open_media};
+    open_media(ctx, MediaTarget::Diagnostics);
 }
 
 /// The call's keys in the window while joined (GEL-256,
@@ -259,526 +181,978 @@ fn shortcuts(ui: &Ui, app: &AppCtx) {
     }
 }
 
-/// Draws the bar into `rect` (56px high).
+/// The menus of the bar; one is open at a time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Menu {
+    Connection,
+    Microphone,
+    Mixer,
+    Live,
+    More,
+}
+
+/// The open menu and its level.
+type Open = Option<(Menu, usize)>;
+
+fn open_id() -> Id {
+    Id::unique("gelabber-call-bar-menu")
+}
+
+fn opened(ctx: &egui::Context) -> Open {
+    ctx.data(|d| d.get_temp::<Open>(open_id())).flatten()
+}
+
+fn set_open(ctx: &egui::Context, open: Open) {
+    ctx.data_mut(|d| d.insert_temp(open_id(), open));
+}
+
+fn toggle(ctx: &egui::Context, menu: Menu) {
+    let open = opened(ctx).is_some_and(|(open, _)| open == menu);
+    set_open(ctx, (!open).then_some((menu, 0)));
+}
+
+/// The call the bar is drawn for.
+struct Running<'a> {
+    state: &'a CallState,
+    call: (Uuid, Uuid),
+    name: Arc<str>,
+    can_live: bool,
+    own: live_menu::Own,
+}
+
+/// Draws the bar into `rect` ([`HEIGHT`] high).
 pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
     let theme = Theme::of(ui.ctx());
-    let c = theme.c;
+    let ctx = ui.ctx().clone();
+    ui.painter().rect_filled(rect, 0.0, theme.c.panel);
+    hairline_h(ui.painter(), &theme, rect.x_range(), rect.top());
     let state = app.call.state();
-    let Some((server, channel)) = session::joined(&state) else {
+    let Some(call) = session::joined(&state) else {
         // A key held as the call ended is not the next call's, nor is an
-        // open Live menu.
-        release_window(ui.ctx(), app.call);
-        ui.ctx().data_mut(|d| d.insert_temp(live_menu_id(), false));
-        if let Some(call) = state.lost_call {
+        // open menu.
+        release_window(&ctx, app.call);
+        set_open(&ctx, None);
+        ctx.data_mut(|d| d.remove::<bool>(asked_id()));
+        if let Some(call) = &state.lost_call {
             lost(ui, app, rect, call);
         }
         return;
     };
     shortcuts(ui, app);
-    let painter = ui.painter().clone();
-    painter.rect_filled(rect, 0.0, c.panel);
-    hairline_h(&painter, &theme, rect.left()..=rect.right(), rect.top());
-    let narrow = narrow(ui.ctx());
-    let shown_notice = current_notice(ui.ctx(), &state);
-    let notice_h = shown_notice.as_ref().map_or(0.0, |n| {
-        6.0 + notice_block(ui, n, rect.width()).height().max(n.row())
-    });
-    // The rows: 36 high (and the notice's), centred between the 8px
-    // paddings under the line.
-    let slack = ((rect.height() - 1.0 - 16.0) - (36.0 + notice_h)).max(0.0) / 2.0;
-    let cy = rect.top() + 1.0 + 8.0 + slack + 18.0;
-    let left = rect.left() + 16.0;
-    let right = rect.right() - 16.0;
-
+    microphone_allowed_again(&ctx, app, &state);
     // The running call's rights, as the API sent them: a preview of the
     // server (GEL-110) leaves the call as it is.
-    let (channel_name, server_name, can_live) = app.client.with_state(|s| {
+    let (name, can_live) = app.client.with_state(|s| {
         (
-            s.call_name(server, channel),
-            s.raw_server(server).map(|v| v.name.clone()),
-            s.raw_server(server)
+            s.call_name(call.0, call.1),
+            s.raw_server(call.0)
                 .is_none_or(|v| v.can(gelabber_client::Permission::GoLive)),
         )
     });
-
-    // Right side, from the end.
-    let leave_label =
-        (!narrow).then(|| Block::single(ui, texts::call_leave(), text::UI, c.on_danger));
-    // Every `.voice-control` keeps a 1px (transparent) border; narrow, the
-    // padding is 8 and the word goes.
-    let leave_w = match &leave_label {
-        Some(label) => 1.0 + 12.0 + 18.0 + 4.0 + label.width() + 12.0 + 1.0,
-        None => 1.0 + 8.0 + 18.0 + 8.0 + 1.0,
+    let on = Running {
+        state: &state,
+        call,
+        name: name
+            .as_deref()
+            .unwrap_or(texts::call_voice_channel())
+            .into(),
+        can_live,
+        own: own_live(app, &state, call),
     };
-    let leave = Rect::from_min_size(pos2(right - leave_w, cy - 18.0), vec2(leave_w, 36.0));
-    let response = common::click(ui, leave, Id::unique("gelabber-call-leave"));
-    response
-        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, texts::call_leave()));
-    let leave_keys = key_text(ui.ctx(), CallAction::Leave);
-    Tooltip::new(texts::call_leave())
-        .detail(leave_keys.as_deref())
-        .on_hover_or_focus(&response, Side::Above);
-    let fill = eased(
-        ui.ctx(),
-        response.id.with("hover"),
-        response.hovered(),
-        c.danger_bg,
-        mix(c.danger_bg, Color32::BLACK, 0.12),
+    let c = theme.c;
+    let word = |s: &str| Block::single(ui, s, text::UI, c.text).width() + space::S2;
+    let wants = Wants {
+        live_word: word(texts::live_badge()),
+        leave_word: word(texts::call_leave()),
+        camera: state.rights.camera,
+        // A conversation has no whiteboard.
+        board: call.0 != call.1,
+    };
+    let at = bar_layout::layout(rect, wants);
+    channel(ui, &on, &at);
+    microphone(ui, app, &on, &at);
+    headset(ui, app, &state, at.headset);
+    if let Some(rect) = at.camera {
+        camera(ui, app, &state, rect);
+    }
+    live(ui, app, &on, &at);
+    if let Some(rect) = at.board {
+        board(ui, app, call, rect);
+    }
+    if let Some(rect) = at.more {
+        let name = texts::controls_more();
+        let more = Control::new("more", Icon::More, name).menu(Menu::More);
+        if more.show(ui, rect) {
+            toggle(&ctx, Menu::More);
+        }
+    }
+    leave(ui, app, &at);
+    menus(ui, app, &on, &at);
+    if opened(&ctx).is_none() {
+        notice(ui, app, &state, &at);
+    }
+}
+
+/// The own Live's picture and how many watch it, once its source runs.
+fn own_live(app: &AppCtx, state: &CallState, call: (Uuid, Uuid)) -> live_menu::Own {
+    let me = state.participants.iter().find(|p| p.me)?;
+    me.live.as_ref()?;
+    let room = session::room(app, call.0, call.1);
+    let watchers = room.map_or(0, |room| super::watchers::count(&room, me.user));
+    Some((VideoKey::live(me.user), watchers))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tone {
+    Plain,
+    /// Microphone or headset closed.
+    Off,
+    /// The camera sends, the whiteboard shows.
+    On,
+    /// The own Live runs.
+    Live,
+    /// Closed for good, by the server or a moderator: no press.
+    Locked,
+}
+
+impl Tone {
+    fn inks(self, ui: &Ui) -> (Color32, Color32, Color32) {
+        let c = Theme::of(ui.ctx()).c;
+        let red = c.danger_bg.gamma_multiply(0.16);
+        match self {
+            Self::Plain => (c.hover.gamma_multiply(0.0), c.hover, c.muted),
+            Self::Off | Self::Locked => (red, c.danger_bg.gamma_multiply(0.24), c.danger),
+            Self::On => (c.selected, c.selected, c.text),
+            Self::Live => (c.live, mix(c.live, Color32::BLACK, 0.12), c.on_live),
+        }
+    }
+}
+
+/// A control of the bar. The angle at the end of one with `angle` opens
+/// its menu, as a right click or a long press on it does.
+struct Control<'a> {
+    key: &'a str,
+    icon: Icon,
+    name: &'a str,
+    /// The tooltip, where it says something else than the name.
+    title: &'a str,
+    detail: Option<String>,
+    word: Option<&'a str>,
+    tone: Tone,
+    angle: Option<(Menu, &'a str)>,
+    /// The menu it opens itself.
+    menu: Option<Menu>,
+}
+
+impl<'a> Control<'a> {
+    fn new(key: &'a str, icon: Icon, name: &'a str) -> Self {
+        Self {
+            key,
+            icon,
+            name,
+            title: name,
+            detail: None,
+            word: None,
+            tone: Tone::Plain,
+            angle: None,
+            menu: None,
+        }
+    }
+
+    fn title(mut self, title: &'a str, detail: Option<String>) -> Self {
+        self.title = title;
+        self.detail = detail;
+        self
+    }
+
+    fn word(mut self, word: Option<&'a str>) -> Self {
+        self.word = word;
+        self
+    }
+
+    fn tone(mut self, tone: Tone) -> Self {
+        self.tone = tone;
+        self
+    }
+
+    fn angle(mut self, menu: Menu, name: &'a str) -> Self {
+        self.angle = Some((menu, name));
+        self
+    }
+
+    fn menu(mut self, menu: Menu) -> Self {
+        self.menu = Some(menu);
+        self
+    }
+
+    /// Draws it; true once pressed.
+    fn show(self, ui: &mut Ui, rect: Rect) -> bool {
+        let (response, _) = self.sensed(ui, rect);
+        let (rest, hover, ink) = self.tone.inks(ui);
+        let radius = corner(Theme::of(ui.ctx()).radius.sm);
+        let lit = response.lit || response.open;
+        let id = control_id(self.key).with("hover");
+        let fill = eased(ui.ctx(), id, lit, rest, hover);
+        ui.painter().rect_filled(rect, radius, fill);
+        self.content(ui, rect, &response, ink);
+        response.pressed
+    }
+
+    /// Its click areas: the button and the angle at its end.
+    fn sensed(&self, ui: &Ui, rect: Rect) -> (Sensed, Rect) {
+        let ctx = ui.ctx();
+        let id = control_id(self.key);
+        let locked = self.tone == Tone::Locked;
+        let main = match self.angle {
+            Some(_) => rect.with_max_x(rect.right() - ANGLE),
+            None => rect,
+        };
+        let button = if locked {
+            ui.interact(main, id, Sense::hover())
+        } else {
+            common::click(ui, main, id)
+        };
+        let on = matches!(self.tone, Tone::On | Tone::Live);
+        button.widget_info(|| {
+            let mut info = egui::WidgetInfo::labeled(egui::Role::Button, !locked, self.name);
+            info.selected = on.then_some(true);
+            info
+        });
+        if locked {
+            // Why it takes no press, also without the pointer on it.
+            ctx.accesskit_node_builder(id, |node| node.set_description(self.title));
+        }
+        let now = opened(ctx).map(|(menu, _)| menu);
+        let own = self.menu.or(self.angle.map(|(menu, _)| menu));
+        let open = now.is_some() && now == own;
+        if !open {
+            Tooltip::new(self.title)
+                .detail(self.detail.as_deref())
+                .on_hover_or_focus(&button, Side::Above);
+        }
+        common::focus_visible(ui, &button, main, Theme::of(ctx).radius.sm);
+        let mut pressed = button.clicked();
+        let mut angle = None;
+        if let Some((menu, name)) = self.angle {
+            let at = rect.with_min_x(main.right());
+            let response = common::click(ui, at, id.with("angle"));
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+            if !open {
+                Tooltip::new(name).on_hover_or_focus(&response, Side::Above);
+            }
+            common::focus_visible(ui, &response, at, Theme::of(ctx).radius.sm);
+            let held = held_long(ui, &button, &mut pressed);
+            if response.clicked() || button.secondary_clicked() || held {
+                toggle(ctx, menu);
+            }
+            angle = Some(response);
+        }
+        let near = |r: &Response| r.hovered() || r.has_focus();
+        let sensed = Sensed {
+            pressed,
+            open,
+            lit: button.hovered() || angle.as_ref().is_some_and(Response::hovered),
+            near: near(&button) || angle.as_ref().is_some_and(near),
+        };
+        (sensed, main)
+    }
+
+    /// Icon, word and angle.
+    fn content(&self, ui: &Ui, rect: Rect, on: &Sensed, ink: Color32) {
+        let c = Theme::of(ui.ctx()).c;
+        let ink = if self.tone == Tone::Plain && (on.lit || on.open) {
+            c.text
+        } else {
+            ink
+        };
+        let mid = rect.center().y;
+        let word = self.word.map(|w| Block::single(ui, w, text::UI, ink));
+        let main = if self.angle.is_some() {
+            rect.width() - ANGLE
+        } else {
+            rect.width()
+        };
+        let x = if word.is_some() {
+            rect.left() + PAD
+        } else {
+            rect.left() + (main - ICON) / 2.0
+        };
+        icons::paint(
+            ui.painter(),
+            self.icon,
+            pos2(x, mid - ICON / 2.0),
+            ICON,
+            ink,
+        );
+        if let Some(word) = word {
+            word.paint_tinted(
+                ui.painter(),
+                pos2(x + ICON + space::S2, mid - word.height() / 2.0),
+                Some(ink),
+            );
+        }
+        if self.angle.is_some() {
+            let faint = !(on.near || on.open);
+            let ink = if faint { ink.gamma_multiply(0.6) } else { ink };
+            let size = 12.0;
+            // A little in from the end, under the middle of its area.
+            let at = pos2(rect.right() - ANGLE + 2.0, mid - size / 2.0);
+            if on.open {
+                icons::paint(ui.painter(), Icon::Chevron, at, size, ink);
+            } else {
+                icons::paint_rotated(ui.painter(), Icon::Chevron, at, size, ink);
+            }
+        }
+    }
+}
+
+/// What the pointer and the keyboard do with a control.
+struct Sensed {
+    pressed: bool,
+    /// Its menu is open.
+    open: bool,
+    /// The pointer is on it.
+    lit: bool,
+    /// The pointer or the focus is on it.
+    near: bool,
+}
+
+/// The id of the bar's control `key`.
+pub(super) fn control_id(key: &str) -> Id {
+    Id::unique(("gelabber-call-control", key))
+}
+
+/// A press that has stayed on `button` for [`LONG_PRESS`], once; its release
+/// is no click any more.
+fn held_long(ui: &Ui, button: &Response, clicked: &mut bool) -> bool {
+    let id = button.id.with("held");
+    let (primary, since, now) = ui.input(|i| {
+        let p = &i.pointer;
+        let since = p.press_start_time().unwrap_or(i.time);
+        (p.button_down(PointerButton::Primary), since, i.time)
+    });
+    let down = primary && button.is_pointer_button_down_on();
+    let was = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+    if !down {
+        if was {
+            *clicked = false;
+            ui.data_mut(|d| d.remove::<bool>(id));
+        }
+        return false;
+    }
+    if was {
+        return false;
+    }
+    let left = LONG_PRESS - (now - since);
+    if left > 0.0 {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_secs_f64(left));
+        return false;
+    }
+    ui.data_mut(|d| d.insert_temp(id, true));
+    true
+}
+
+/// The channel: grey while all is well, else the connection's state. It
+/// opens the connection.
+fn channel(ui: &mut Ui, on: &Running, at: &Layout) {
+    let theme = Theme::of(ui.ctx());
+    let c = theme.c;
+    let rect = at.channel;
+    let verdict = connection::Verdict::of(on.state);
+    let joining = on.state.status == CallStatus::Connecting;
+    let words: &str = if joining || verdict == connection::Verdict::Reconnecting {
+        texts::call_connecting()
+    } else {
+        &on.name
+    };
+    let response = common::click(ui, rect, control_id("connection"));
+    let label = texts::quality_show_details(verdict.text());
+    let name = format!("{}: {label}", on.name);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
+    let open = opened(ui.ctx()).is_some_and(|(menu, _)| menu == Menu::Connection);
+    if !open {
+        Tooltip::new(verdict.text())
+            .detail((!at.named || verdict.bad()).then_some(&*on.name))
+            .on_hover_or_focus(&response, Side::Above);
+    }
+    let lit = response.hovered() || open;
+    let clear = c.hover.gamma_multiply(0.0);
+    let fill = eased(ui.ctx(), response.id.with("hover"), lit, clear, c.hover);
+    ui.painter()
+        .rect_filled(rect, corner(theme.radius.sm), fill);
+    common::focus_visible(ui, &response, rect, theme.radius.sm);
+    let mid = rect.center().y;
+    let bad = verdict.bad();
+    let mut x = rect.left() + space::S2;
+    if bad || !at.named {
+        let sign = if at.named {
+            Rect::from_min_size(pos2(x, rect.top()), vec2(ICON, rect.height()))
+        } else {
+            rect
+        };
+        connection::sign(ui, sign, on.state);
+        x += ICON + space::S2;
+    }
+    if at.named {
+        let ink = if bad {
+            c.warning
+        } else if lit {
+            c.text
+        } else {
+            c.muted
+        };
+        let room = (rect.right() - space::S2 - x).max(1.0);
+        let words = line(ui, words, text::UI, ink, room);
+        paint_mid(ui.painter(), &words, x, mid);
+    }
+    if response.clicked() {
+        toggle(ui.ctx(), Menu::Connection);
+    }
+}
+
+/// How the microphone stands.
+enum Mic {
+    /// Open or closed by the user; push-to-talk opens it while held.
+    Free { muted: bool, ptt: bool },
+    /// None that works, and whether the system refused it.
+    Missing { denied: bool },
+    /// Closed for a reason of its own.
+    Locked(String),
+}
+
+impl Mic {
+    fn of(ctx: &egui::Context, app: &AppCtx, on: &Running) -> Self {
+        let state = on.state;
+        // A moderator's mute first (GEL-145), then the missing right, by
+        // the server's flag, the channel's list or the AFK channel
+        // (GEL-84, GEL-92, GEL-198), then the running test (GEL-170).
+        if state.moderator_muted {
+            return Self::Locked(texts::moderator_muted().to_owned());
+        }
+        if !state.rights.speak {
+            return Self::Locked(speak_hint(app, on.call.0, on.call.1));
+        }
+        if state.test_muted {
+            return Self::Locked(texts::controls_test_muted().to_owned());
+        }
+        match state.mic {
+            MicStatus::Denied => Self::Missing { denied: true },
+            MicStatus::Unavailable => Self::Missing { denied: false },
+            _ => Self::Free {
+                muted: state.muted || state.deafened,
+                ptt: state
+                    .rights
+                    .push_to_talk(prefs::get(ctx).voice_input == "ptt"),
+            },
+        }
+    }
+}
+
+/// The microphone: its button is the meter of the own voice.
+fn microphone(ui: &mut Ui, app: &AppCtx, on: &Running, at: &Layout) {
+    let ctx = ui.ctx().clone();
+    let theme = Theme::of(&ctx);
+    let c = theme.c;
+    let state = on.state;
+    let mic = Mic::of(&ctx, app, on);
+    let worded = |w: &'static str| at.words.then_some(w);
+    let mut mark = None;
+    let (control, open) = match &mic {
+        Mic::Locked(why) => (
+            Control::new("microphone", Icon::MicOff, texts::controls_mute())
+                .title(why, None)
+                .word(worded(texts::controls_muted()))
+                .tone(Tone::Locked),
+            false,
+        ),
+        Mic::Missing { .. } => (
+            Control::new("microphone", Icon::MicOff, texts::mic_none())
+                .word(worded(texts::mic_none()))
+                .tone(Tone::Off),
+            false,
+        ),
+        Mic::Free { muted, ptt } => {
+            let (title, mut detail) = call_tip(&ctx, CallKey::Mute, *muted);
+            // A microphone that sends nothing keeps a mark, also after its
+            // bubble was put away; so does another noise filter than the
+            // chosen one (GEL-233), which the menu explains.
+            let chosen = prefs::get(&ctx).processing_mode;
+            if super::diagnostics::filter_mismatch(&chosen, state).is_some() {
+                mark = Some(texts::controls_filter_mismatch());
+            } else if state.mic_silent && !muted {
+                mark = Some(texts::controls_mic_silent());
+            }
+            if let Some(why) = mark {
+                detail = Some(match detail {
+                    Some(keys) => format!("{why} ({keys})"),
+                    None => why.to_owned(),
+                });
+            }
+            let word = match (muted, ptt) {
+                (true, _) => worded(texts::controls_muted()),
+                // Also without room for the others: it says why nothing
+                // is sent.
+                (false, true) if at.words => Some(texts::controls_ptt_badge()),
+                (false, true) => Some(texts::controls_ptt_short()),
+                (false, false) => worded(texts::controls_microphone()),
+            };
+            let (icon, tone) = match muted {
+                true => (Icon::MicOff, Tone::Off),
+                false => (Icon::Mic, Tone::Plain),
+            };
+            let talks = !muted && (!ptt || app.call.with_state(|s| s.push_to_talk_open));
+            (
+                Control::new("microphone", icon, texts::controls_mute())
+                    .title(title, detail)
+                    .word(word)
+                    .tone(tone),
+                talks,
+            )
+        }
+    };
+    let control = control.angle(Menu::Microphone, texts::controls_input_settings());
+    // No key is followed while there is nothing to open: its release would
+    // be missed and the microphone left open once it works again.
+    push_to_talk(
+        ui,
+        app,
+        matches!(
+            mic,
+            Mic::Free {
+                muted: false,
+                ptt: true
+            }
+        ),
     );
-    painter.rect_filled(leave, corner(theme.radius.md), fill);
-    let pad = if leave_label.is_some() { 13.0 } else { 9.0 };
+
+    let rect = at.mic;
+    let (sensed, _) = control.sensed(ui, rect);
+    let red = control.tone != Tone::Plain;
+    let radius = corner(theme.radius.sm);
+    let turned = motion::toggled_in(&ctx, "call-mic-red", red, times::FEEDBACK);
+    let lit = sensed.lit || sensed.open;
+    let (rest, over) = (c.surface, c.hover);
+    let calm = eased(
+        &ctx,
+        control_id("microphone").with("hover"),
+        lit,
+        rest,
+        over,
+    );
+    let (closed, _, _) = Tone::Off.inks(ui);
+    ui.painter().rect_filled(rect, radius, calm);
+    ui.painter()
+        .rect_filled(rect, radius, closed.gamma_multiply(turned));
+    let voice = own_voice(&ctx, app, state, open);
+    if voice > 0.0 {
+        let filled = rect.with_max_x(rect.left() + rect.width() * voice);
+        ui.painter()
+            .with_clip_rect(filled.intersect(ui.clip_rect()))
+            .rect_filled(rect, radius, c.speaking.gamma_multiply(0.3));
+    }
+    let quiet = matches!(mic, Mic::Free { ptt: true, .. }) && !open && !red;
+    let ink = lerp(if quiet { c.muted } else { c.text }, c.danger, turned);
+    control.content(ui, rect, &sensed, ink);
+    if let Some(why) = mark {
+        warning_dot(ui, rect, control.word.is_some(), why);
+    }
+    if !sensed.pressed {
+        return;
+    }
+    match mic {
+        Mic::Free { muted, .. } => app.call.set_muted(!muted),
+        Mic::Missing { .. } => toggle(&ctx, Menu::Microphone),
+        Mic::Locked(_) => {}
+    }
+}
+
+/// How far the own voice fills the microphone: at once while it is open,
+/// and empty again 100 ms after it closed.
+fn own_voice(ctx: &egui::Context, app: &AppCtx, state: &CallState, open: bool) -> f32 {
+    let open = open && state.status == CallStatus::Connected;
+    let id = control_id("microphone").with("voice");
+    let there = motion::toggled_in(ctx, "call-mic-open", open, times::FEEDBACK);
+    if open {
+        let me = state.participants.iter().find(|p| p.me).map(|p| p.user);
+        let level = me.and_then(|me| app.call.levels().get(&me).copied());
+        let level = mixer::follow(ctx, id, mixer::metered(level));
+        ctx.data_mut(|d| d.insert_temp(id, level));
+    }
+    ctx.data(|d| d.get_temp::<f32>(id)).unwrap_or(0.0) * there
+}
+
+/// The dot at the corner of the microphone's icon, and why it is there.
+fn warning_dot(ui: &Ui, rect: Rect, worded: bool, why: &str) {
+    let c = Theme::of(ui.ctx()).c;
+    let icon = if worded {
+        rect.left() + PAD
+    } else {
+        rect.left() + (rect.width() - ANGLE - ICON) / 2.0
+    };
+    let at = pos2(icon + ICON - 2.0, rect.center().y - ICON / 2.0 + 2.0);
+    ui.painter().circle_filled(at, 4.5, c.surface);
+    ui.painter().circle_filled(at, 3.0, c.warning);
+    let mark = Rect::from_center_size(at, vec2(8.0, 8.0));
+    let mark = ui.interact(mark, control_id("microphone-mark"), Sense::hover());
+    crate::widgets::announce(&mark, egui::Role::Image, why);
+}
+
+/// The headset: closes the ears, and its angle opens the mixer.
+fn headset(ui: &mut Ui, app: &AppCtx, state: &CallState, rect: Rect) {
+    let name = texts::controls_deafen();
+    let (title, detail) = call_tip(ui.ctx(), CallKey::Deafen, state.deafened);
+    let icon = if state.deafened || state.moderator_deafened {
+        Icon::HeadsetOff
+    } else {
+        Icon::Headset
+    };
+    let control =
+        Control::new("headset", icon, name).angle(Menu::Mixer, texts::controls_output_settings());
+    let control = if state.moderator_deafened {
+        control
+            .title(texts::moderator_deafened(), None)
+            .tone(Tone::Locked)
+    } else {
+        let tone = if state.deafened {
+            Tone::Off
+        } else {
+            Tone::Plain
+        };
+        control.title(title, detail).tone(tone)
+    };
+    if control.show(ui, rect) {
+        app.call.set_deafened(!state.deafened);
+    }
+}
+
+fn camera_words(state: &CallState) -> &'static str {
+    if state.camera {
+        texts::controls_camera_off()
+    } else {
+        texts::controls_camera_on()
+    }
+}
+
+fn camera(ui: &mut Ui, app: &AppCtx, state: &CallState, rect: Rect) {
+    let (icon, tone) = if state.camera {
+        (Icon::Camera, Tone::On)
+    } else {
+        (Icon::CameraOff, Tone::Plain)
+    };
+    let control = Control::new("camera", icon, texts::controls_camera())
+        .title(camera_words(state), key_text(ui.ctx(), CallAction::Camera))
+        .tone(tone);
+    if control.show(ui, rect) {
+        super::camera_preview::press(ui.ctx(), app.call);
+    }
+}
+
+fn live_words(state: &CallState) -> &'static str {
+    if state.live {
+        texts::live_end()
+    } else {
+        texts::live_go_live()
+    }
+}
+
+/// Live: a press opens the system's picker or ends the own Live, and its
+/// angle opens what there is to set.
+fn live(ui: &mut Ui, app: &AppCtx, on: &Running, at: &Layout) {
+    let mut pressed = false;
+    if let Some(button) = at.live.or(at.more) {
+        ui.data_mut(|d| d.insert_temp(live_button_id(), button));
+    }
+    if let Some(rect) = at.live {
+        let name = live_words(on.state);
+        let tone = if on.state.live {
+            Tone::Live
+        } else {
+            Tone::Plain
+        };
+        let control = Control::new("live", Icon::Live, name)
+            .title(name, key_text(ui.ctx(), CallAction::Live))
+            .word(at.words.then_some(texts::live_badge()))
+            .tone(tone)
+            .angle(Menu::Live, texts::live_settings());
+        pressed = control.show(ui, rect);
+    }
+    let asked = ui.data_mut(|d| d.remove_temp::<bool>(asked_id()));
+    if pressed || asked.is_some() {
+        press_live(ui.ctx(), app, on, at);
+    }
+}
+
+fn press_live(ctx: &egui::Context, app: &AppCtx, on: &Running, at: &Layout) {
+    let seat = on.state.live_seat;
+    if on.state.live {
+        app.call.stop_live();
+    } else if live_menu::unavailable(on.can_live, seat).is_some() {
+        // The menu says why.
+        let menu = at.live.map_or(Menu::More, |_| Menu::Live);
+        set_open(ctx, Some((menu, 0)));
+    } else {
+        live_menu::start(ctx, app.call);
+    }
+}
+
+fn live_button_id() -> Id {
+    Id::unique("gelabber-call-live-button")
+}
+
+/// Where the Live button is, or the menu it is in: the own Live comes from
+/// there and goes back.
+pub(super) fn live_button(ctx: &egui::Context) -> Option<Rect> {
+    ctx.data(|d| d.get_temp(live_button_id()))
+}
+
+fn asked_id() -> Id {
+    Id::unique("gelabber-call-live-asked")
+}
+
+/// The Live key was pressed (GEL-256): the bar does what its button does.
+pub(crate) fn ask_live(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.insert_temp(asked_id(), true));
+}
+
+/// The Live key's press still waits for the bar.
+#[cfg(test)]
+pub(crate) fn live_asked(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp(asked_id())).unwrap_or(false)
+}
+
+/// The server's whiteboard is on the stage before the user.
+fn board_shown(ctx: &egui::Context, app: &AppCtx, call: (Uuid, Uuid)) -> bool {
+    super::floating::on_call_page(app.nav.route(), call.1) && super::stage::board_shown(ctx, call)
+}
+
+fn press_board(ctx: &egui::Context, app: &mut AppCtx, call: (Uuid, Uuid)) {
+    if board_shown(ctx, app, call) {
+        super::stage::show_board(ctx, call, false);
+    } else {
+        crate::screens::whiteboard::open(ctx, app, call.0);
+    }
+}
+
+fn board(ui: &mut Ui, app: &mut AppCtx, call: (Uuid, Uuid), rect: Rect) {
+    let tone = if board_shown(ui.ctx(), app, call) {
+        Tone::On
+    } else {
+        Tone::Plain
+    };
+    let name = gelabber_i18n::whiteboard::title();
+    if Control::new("board", Icon::Whiteboard, name)
+        .tone(tone)
+        .show(ui, rect)
+    {
+        press_board(ui.ctx(), app, call);
+    }
+}
+
+fn leave(ui: &mut Ui, app: &AppCtx, at: &Layout) {
+    let theme = Theme::of(ui.ctx());
+    let c = theme.c;
+    let rect = at.leave;
+    let name = texts::call_leave();
+    let response = common::click(ui, rect, control_id("leave"));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+    Tooltip::new(name)
+        .detail(key_text(ui.ctx(), CallAction::Leave).as_deref())
+        .on_hover_or_focus(&response, Side::Above);
+    let over = mix(c.danger_bg, Color32::BLACK, 0.12);
+    let id = response.id.with("hover");
+    let fill = eased(ui.ctx(), id, response.hovered(), c.danger_bg, over);
+    let mid = rect.center().y;
+    let painter = ui.painter();
+    painter.rect_filled(rect, corner(theme.radius.sm), fill);
+    let x = if at.words {
+        rect.left() + PAD
+    } else {
+        rect.center().x - ICON / 2.0
+    };
     icons::paint(
-        &painter,
+        painter,
         Icon::HangUp,
-        pos2(leave.left() + pad, cy - 9.0),
-        18.0,
+        pos2(x, mid - ICON / 2.0),
+        ICON,
         c.on_danger,
     );
-    if let Some(label) = &leave_label {
-        paint_mid(&painter, label, leave.left() + 13.0 + 18.0 + 4.0, cy);
+    if at.words {
+        let word = Block::single(ui, name, text::UI, c.on_danger);
+        paint_mid(painter, &word, x + ICON + space::S2, mid);
     }
+    common::focus_visible(ui, &response, rect, theme.radius.sm);
     if response.clicked() {
         app.call.leave();
     }
-    let mut x = leave.left() - 4.0 - 6.0;
+}
 
-    // Controls, gap 4.
-    let muted = state.muted || state.deafened;
-    // Stream sound, while someone's Live plays here.
-    let watching = state
-        .participants
-        .iter()
-        .any(|p| !p.me && p.watching && p.live.is_some());
-    if watching {
-        let stream_muted = prefs::get(ui.ctx()).source_audio_muted;
-        let sound = control(
-            ui,
-            &mut x,
-            cy,
-            if stream_muted {
-                Icon::SpeakerOff
-            } else {
-                Icon::Speaker
-            },
-            None,
-            false,
-            if stream_muted { Tone::Off } else { Tone::Plain },
-            gelabber_i18n::voice_settings::output_live_sound(),
-            gelabber_i18n::voice_settings::output_live_sound(),
-            None,
-        );
-        let rect = sound.rect;
-        quick::sound_button(ui, sound, rect);
-    }
-    if state.live {
-        ui.ctx().data_mut(|d| d.insert_temp(live_menu_id(), false));
-        // While live: who watches, and a press lists them with "Live
-        // beenden"; the button beside it ends the Live at once
-        // (`LiveControl`, GEL-234).
-        let end = control(
-            ui,
-            &mut x,
-            cy,
-            Icon::Stop,
-            room_to_end_in_words(ui.ctx()).then_some(texts::live_end_short()),
-            false,
-            Tone::Plain,
-            texts::live_end(),
-            texts::live_end(),
-            key_text(ui.ctx(), CallAction::Live).as_deref(),
-        );
-        x += 2.0;
-        own_live(ui, app, &mut x, cy, narrow, server, channel);
-        if end.clicked() {
-            // This button goes; the Live button beside it takes the focus
-            // (asked for once it is drawn: a click elsewhere takes it away).
-            ui.memory_mut(|m| m.request_focus(control_id(texts::live_go_live())));
-            app.call.stop_live();
-        }
-    } else {
-        ui.ctx().data_mut(|d| d.insert_temp(own_live_id(), false));
-        let live = control(
-            ui,
-            &mut x,
-            cy,
-            Icon::Live,
-            (!narrow).then_some(texts::live_badge()),
-            true,
-            Tone::Plain,
-            texts::live_go_live(),
-            texts::live_go_live(),
-            key_text(ui.ctx(), CallAction::Live).as_deref(),
-        );
-        live_menu(ui, app, &live, &state, can_live);
-    }
-    // Only where the server allows the camera (GEL-84).
-    if state.rights.camera {
-        let camera = control(
-            ui,
-            &mut x,
-            cy,
-            if state.camera {
-                Icon::Camera
-            } else {
-                Icon::CameraOff
-            },
-            None,
-            false,
-            if state.camera { Tone::On } else { Tone::Plain },
-            texts::controls_camera(),
-            if state.camera {
-                texts::controls_camera_off()
-            } else {
-                texts::controls_camera_on()
-            },
-            key_text(ui.ctx(), CallAction::Camera).as_deref(),
-        );
-        if camera.clicked() {
-            super::camera_preview::press(ui.ctx(), app.call);
-        }
-    }
-    // Closed, the headset says "Taub" and the microphone "Stumm" beside
-    // their icons, as "Kein Mikrofon" does (`VoiceAudioToggles`); narrow,
-    // only the icons.
-    // Each with the arrow that opens its settings after it, 2px apart
-    // (`.voice-control-split`).
-    settings_arrow(
-        ui,
-        app,
-        &mut x,
-        cy,
-        texts::controls_output_settings(),
-        quick::Panel::Output,
-    );
-    let deafen_tip = call_tip(ui.ctx(), CallKey::Deafen, state.deafened);
-    if state.moderator_deafened {
-        // A moderator deafened the account (GEL-145): locked, and says so.
-        control(
-            ui,
-            &mut x,
-            cy,
-            Icon::HeadsetOff,
-            (!narrow).then_some(texts::controls_deafened()),
-            false,
-            Tone::Locked,
-            texts::controls_deafen(),
-            texts::moderator_deafened(),
-            None,
-        );
-    } else {
-        let deafen = control(
-            ui,
-            &mut x,
-            cy,
-            if state.deafened {
-                Icon::HeadsetOff
-            } else {
-                Icon::Headset
-            },
-            (state.deafened && !narrow).then_some(texts::controls_deafened()),
-            false,
-            if state.deafened {
-                Tone::Off
-            } else {
-                Tone::Plain
-            },
-            texts::controls_deafen(),
-            deafen_tip.0,
-            deafen_tip.1.as_deref(),
-        );
-        if deafen.clicked() {
-            app.call.set_deafened(!state.deafened);
-        }
-    }
-    let mic_arrow = settings_arrow(
-        ui,
-        app,
-        &mut x,
-        cy,
-        texts::controls_input_settings(),
-        quick::Panel::Input,
-    );
-    if state.moderator_muted {
-        // A moderator muted the account (GEL-145): the microphone stays
-        // closed, its control locked; the own choice waits underneath.
-        control(
-            ui,
-            &mut x,
-            cy,
-            Icon::MicOff,
-            (!narrow).then_some(texts::controls_muted()),
-            false,
-            Tone::Locked,
-            texts::controls_mute(),
-            texts::moderator_muted(),
-            None,
-        );
-        release_window(ui.ctx(), app.call);
-    } else if !state.rights.speak {
-        // One who may not speak listens (GEL-84): the microphone stays
-        // closed, and its control says why: the server's flag, or the
-        // channel's "Sprechen" list (GEL-92), or that it is the AFK
-        // channel (GEL-198).
-        let why = speak_hint(app, server, channel);
-        control(
-            ui,
-            &mut x,
-            cy,
-            Icon::MicOff,
-            (!narrow).then_some(texts::controls_muted()),
-            false,
-            Tone::Locked,
-            texts::controls_mute(),
-            &why,
-            None,
-        );
-        release_window(ui.ctx(), app.call);
-    } else if state.test_muted {
-        // The microphone test mutes the call while it runs (GEL-170).
-        control(
-            ui,
-            &mut x,
-            cy,
-            Icon::MicOff,
-            (!narrow).then_some(texts::controls_muted()),
-            false,
-            Tone::Locked,
-            texts::controls_mute(),
-            texts::controls_test_muted(),
-            None,
-        );
-        release_window(ui.ctx(), app.call);
-    } else if matches!(state.mic, MicStatus::Unavailable | MicStatus::Denied) {
-        // `MicProblem`: the call goes on without one; pressing says why.
-        let mic = control(
-            ui,
-            &mut x,
-            cy,
-            Icon::MicOff,
-            (!narrow).then_some(texts::mic_none()),
-            false,
-            Tone::Problem,
-            texts::mic_none(),
-            texts::mic_none(),
-            None,
-        );
-        warning_dot(ui, &mic);
-        mic_problem(ui, app, &mic, mic_arrow, state.mic == MicStatus::Denied);
-        // No key is followed meanwhile, so none is held: its release would
-        // be missed and the microphone left open once it works again.
-        release_window(ui.ctx(), app.call);
-    } else {
-        let p = prefs::get(ui.ctx());
-        let ptt = state.rights.push_to_talk(p.voice_input == "ptt");
-        push_to_talk(ui, app, ptt && !muted);
-        // The call's gate, whichever source holds it (and its release delay).
-        let held = app.call.with_state(|s| s.push_to_talk_open);
-        let (title, mut detail) = call_tip(ui.ctx(), CallKey::Mute, muted);
-        let mut mark = |why: &str| {
-            detail = Some(match &detail {
-                Some(keys) => format!("{why} · {keys}"),
-                None => why.to_owned(),
-            });
-        };
-        // A microphone that sends nothing keeps a mark, also after its
-        // notice was put away (`logic::SilentMic`); the tooltip says why.
-        let silent = state.mic_silent && !muted;
-        if silent {
-            mark(texts::controls_mic_silent());
-        }
-        // Another noise filter runs than the chosen one (GEL-233): the same
-        // mark; the call settings at the arrow say which, why and what to do.
-        let mismatch = super::diagnostics::filter_mismatch(&p.processing_mode, &state).is_some();
-        if mismatch {
-            mark(texts::controls_filter_mismatch());
-        }
-        let word = if state.muted && !state.deafened && !narrow {
-            Some(texts::controls_muted())
-        } else {
-            (ptt && !muted).then_some(texts::controls_ptt_badge())
-        };
-        let mic = control(
-            ui,
-            &mut x,
-            cy,
-            if muted { Icon::MicOff } else { Icon::Mic },
-            word,
-            false,
-            if muted {
-                Tone::Off
-            } else if ptt && held {
-                Tone::Talking
-            } else if ptt {
-                Tone::Idle
-            } else {
-                Tone::Plain
-            },
-            texts::controls_mute(),
-            title,
-            detail.as_deref(),
-        );
-        if silent || mismatch {
-            let dot = warning_dot(ui, &mic);
-            if mismatch {
-                let mark = ui.interact(dot, Id::unique("gelabber-filter-mismatch"), Sense::hover());
-                crate::widgets::announce(
-                    &mark,
-                    egui::Role::Image,
-                    texts::controls_filter_mismatch(),
-                );
-            }
-        }
-        if mic.clicked() {
-            app.call.set_muted(!muted);
-        }
-    }
-    let controls_left = x + 4.0;
-
-    let list = people(app, &state, server, channel);
-    let mut shown: Vec<&InCall> = list
-        .iter()
-        .filter(|p| p.speaking)
-        .chain(list.iter().filter(|p| !p.speaking))
-        .take(SHOWN)
-        .collect();
-    shown.sort_by_cached_key(|p| gelabber_client::store::collation_key(&p.name));
-    let more = list.len() - shown.len();
-    let more_block = (more > 0)
-        .then(|| Block::single(ui, &format!("+{more}"), text::META.weight(600.0), c.muted));
-    let people_w = if shown.is_empty() {
-        0.0
-    } else {
-        let avatars_w = shown.len() as f32 * 24.0 - (shown.len() as f32 - 1.0) * 5.0;
-        6.0 + avatars_w + more_block.as_ref().map_or(0.0, |b| 4.0 + b.width()) + 6.0
+/// The open menu over its control.
+fn menus(ui: &mut Ui, app: &mut AppCtx, on: &Running, at: &Layout) {
+    let ctx = ui.ctx().clone();
+    let Some((open, level)) = opened(&ctx) else {
+        return;
     };
-
-    // Status head: flex 0 1 340px; it gives way to the people, who keep
-    // their width.
-    let head_room = controls_left - 6.0 - people_w - 6.0 - left;
-    let head_w = 340.0_f32.min(head_room).max(96.0);
-    let head = Rect::from_min_size(pos2(left, cy - 18.0), vec2(head_w, 36.0));
-    status(
-        ui,
-        app,
-        head,
-        &state,
-        server,
-        channel,
-        channel_name.as_deref(),
-        server_name.as_deref(),
-    );
-
-    // People in the middle (auto margins between head and controls).
-    if !shown.is_empty() {
-        let start = head.right() + 6.0;
-        let end = controls_left - 6.0;
-        let x0 = start + ((end - start) - people_w).max(0.0) / 2.0;
-        let button = Rect::from_min_size(pos2(x0, cy - 18.0), vec2(people_w, 36.0));
-        let names: Vec<String> = list.iter().map(|p| p.name.clone()).collect();
-        let names = names.join(", ");
-        let response = common::click(ui, button, Id::unique("gelabber-call-people"));
-        response.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Button, true, texts::people_label(&names))
-        });
-        if !crate::widgets::popover::open_at(ui.ctx(), button) {
-            Tooltip::new(&names).on_hover_or_focus(&response, Side::Above);
-        }
-        if response.hovered() {
-            painter.rect_filled(button, corner(theme.radius.md), c.hover);
-        }
-        let under = if response.hovered() { c.hover } else { c.panel };
-        let mut ax = button.left() + 6.0;
-        for p in &shown {
-            let r = Rect::from_min_size(pos2(ax, cy - 12.0), Vec2::splat(24.0));
-            // The 2px panel ring (room.css wins over the green one), the
-            // glow over it.
-            painter.circle_filled(r.center(), 14.0, under);
-            if p.speaking {
-                look::speaking_ring(ui, &painter, r, false);
+    let (anchor, key) = match open {
+        Menu::Connection => (Some(at.channel), "connection"),
+        Menu::Microphone => (Some(at.mic), "microphone"),
+        Menu::Mixer => (Some(at.headset), "headset"),
+        Menu::Live => (at.live, "live"),
+        Menu::More => (at.more, "more"),
+    };
+    let Some(anchor) = anchor else {
+        // The window became wider or narrower.
+        set_open(&ctx, None);
+        return;
+    };
+    let width = match open {
+        Menu::Mixer => mixer::width(&ctx),
+        _ => menu::WIDTH,
+    };
+    let popover = Popover::new(("call-menu", open), anchor)
+        .above()
+        .min_width(width)
+        .max_width(width);
+    let popover = match open {
+        Menu::More | Menu::Live => popover.align_end(),
+        _ => popover,
+    };
+    let shown = popover.show(&ctx, |ui| {
+        menu::levels(ui, open, level, |ui| match open {
+            Menu::Connection => connection::show(ui, app, on.state, on.call, level),
+            Menu::Microphone => microphone_menu(ui, app, on),
+            Menu::Mixer => {
+                mixer::show(ui, app, on.state);
+                None
             }
-            common::avatar(
-                ui,
-                app.images,
-                r,
-                Some(p.id),
-                &p.account,
-                p.url.as_deref(),
-                10.0,
-                1.0,
-                under,
-            );
-            ax += 24.0 - 5.0;
-        }
-        if let Some(b) = more_block {
-            paint_mid(&painter, &b, ax + 5.0 + 4.0, cy);
-        }
-        people_popover(ui, app, &response, &list);
-    }
-    if let Some(shown) = shown_notice {
-        let row = Rect::from_min_max(
-            pos2(left, cy + 18.0 + 6.0),
-            pos2(right, cy + 18.0 + notice_h),
-        );
-        match (notice(ui, &shown, row), &shown) {
-            (Some(NoticePress::Action), _) => quick::open_at(ui.ctx(), mic_arrow),
-            (Some(NoticePress::Close), Notice::SilentMic) => app.call.dismiss_silent_mic(),
-            (Some(NoticePress::Close), Notice::Sound(_)) => {
-                let subject = Some(state.live_sound.clone());
-                ui.ctx()
-                    .data_mut(|d| d.insert_temp(dismissed_id(), subject));
+            Menu::Live => of_live(live_menu::show(ui, app.call, level, on.can_live, on.own)),
+            Menu::More => more(ui, app, on, level),
+        })
+    });
+    match shown {
+        Some(None) => {}
+        Some(Some(Some(level))) => set_open(&ctx, Some((open, level))),
+        Some(Some(None)) => set_open(&ctx, None),
+        None => {
+            set_open(&ctx, None);
+            // Esc leaves the focus where the menu came from.
+            if ctx.input(|i| i.key_pressed(Key::Escape)) {
+                let id = control_id(key);
+                let id = match open {
+                    Menu::Connection | Menu::More => id,
+                    _ => id.with("angle"),
+                };
+                ctx.memory_mut(|m| m.request_focus(id));
             }
-            (Some(NoticePress::Close), Notice::MicBack) | (None, _) => {}
         }
     }
 }
 
-/// What the bar says in the row under its controls, one thing at a time.
+fn of_live(next: Option<live_menu::Next>) -> Option<Option<usize>> {
+    next.map(|next| match next {
+        live_menu::Next::Close => None,
+        live_menu::Next::Level(level) => Some(level),
+    })
+}
+
+/// "…": what has no place in the bar.
+fn more(ui: &mut Ui, app: &mut AppCtx, on: &Running, level: usize) -> Option<Option<usize>> {
+    if level != live_menu::MAIN {
+        return of_live(live_menu::show(ui, app.call, level, on.can_live, on.own));
+    }
+    let ctx = ui.ctx().clone();
+    let state = on.state;
+    let mut close = false;
+    if state.rights.camera {
+        let icon = if state.camera {
+            Icon::CameraOff
+        } else {
+            Icon::Camera
+        };
+        if menu::action(ui, icon, camera_words(state), false) {
+            super::camera_preview::press(&ctx, app.call);
+            close = true;
+        }
+    }
+    if on.call.0 != on.call.1
+        && menu::action(
+            ui,
+            Icon::Whiteboard,
+            gelabber_i18n::whiteboard::title(),
+            false,
+        )
+    {
+        press_board(&ctx, app, on.call);
+        close = true;
+    }
+    float::rule(ui);
+    let available = live_menu::unavailable(on.can_live, state.live_seat).is_none();
+    if (state.live || available) && menu::action(ui, Icon::Live, live_words(state), state.live) {
+        if state.live {
+            app.call.stop_live();
+        } else {
+            live_menu::start(&ctx, app.call);
+        }
+        close = true;
+    }
+    let next = of_live(live_menu::show(ui, app.call, level, on.can_live, on.own));
+    if close { Some(None) } else { next }
+}
+
+/// The microphone's menu: its devices, or why there is none.
+fn microphone_menu(ui: &mut Ui, app: &mut AppCtx, on: &Running) -> Option<Option<usize>> {
+    let done = match Mic::of(ui.ctx(), app, on) {
+        Mic::Missing { denied } => {
+            float::note(ui, mic_problem_text(denied), egui::Role::Status);
+            let settings = denied && crate::platform::has_microphone_settings();
+            float::inset(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = space::S1;
+                ui.add_space(space::S1);
+                let open = Button::new(texts::mic_open_settings()).primary().fill();
+                if settings && ui.add(open).clicked() {
+                    crate::platform::open_microphone_settings();
+                }
+                let again = Button::new(shared::try_again()).fill();
+                let again = if settings {
+                    again.ghost()
+                } else {
+                    again.primary()
+                };
+                if ui.add(again).clicked() {
+                    app.call.retry_microphone();
+                }
+            });
+            if denied {
+                return None;
+            }
+            float::rule(ui);
+            quick::input(ui, app)
+        }
+        _ => quick::input(ui, app),
+    };
+    done.then_some(None)
+}
+
+/// Back from the system's settings, a refused microphone is asked for
+/// again by itself.
+fn microphone_allowed_again(ctx: &egui::Context, app: &AppCtx, state: &CallState) {
+    if state.mic == MicStatus::Denied
+        && ctx.input(|i| i.events.contains(&egui::Event::WindowFocused(true)))
+    {
+        app.call.retry_microphone();
+    }
+}
+
+/// What the bar says about one of its controls, one thing at a time.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Notice {
-    /// The open microphone delivers nothing (`SilentMicNotice`): said
-    /// before anything about a Live's sound, with "Mikrofon wählen".
+    /// The open microphone delivers nothing: said before anything about a
+    /// Live's sound, with "Mikrofon wählen".
     SilentMic,
-    /// The microphone sends again after that notice (`MicBackNotice`): for
-    /// a few seconds in its place, at its height, with nothing to do about
-    /// it.
+    /// The microphone sends again after that; it goes by itself.
     MicBack,
     /// About the own Live's sound ([`dock_notice`]).
     Sound(String),
-}
-
-impl Notice {
-    pub fn text(&self) -> &str {
-        match self {
-            Self::SilentMic => texts::notice_mic_silent(),
-            Self::MicBack => texts::notice_mic_back(),
-            Self::Sound(text_s) => text_s,
-        }
-    }
-
-    /// What the notice offers to do about it, a small button before
-    /// "Hinweis schließen".
-    fn action(&self) -> Option<&'static str> {
-        match self {
-            Self::SilentMic => Some(texts::notice_choose_mic()),
-            Self::MicBack | Self::Sound(_) => None,
-        }
-    }
-
-    /// A confirmation (`.is-confirmation`): a check instead of the warning,
-    /// no "Hinweis schließen", as it goes by itself.
-    fn confirmation(&self) -> bool {
-        matches!(self, Self::MicBack)
-    }
-
-    /// The row's least height: its highest control; the confirmation keeps
-    /// the silent microphone's, so the bar does not jump twice.
-    fn row(&self) -> f32 {
-        if self.action().is_some() || self.confirmation() {
-            NOTICE_ACTION
-        } else {
-            NOTICE_ROW
-        }
-    }
 }
 
 /// The notice the bar shows for `state`, if any.
@@ -793,11 +1167,32 @@ pub fn current_notice(ctx: &egui::Context, state: &CallState) -> Option<Notice> 
     notice_text(ctx, state).map(Notice::Sound)
 }
 
-/// A notice's action button: a small `Button`, its words and 12px padding
-/// in a 1px border.
-pub(super) fn action_width(ui: &Ui, label: &str) -> f32 {
-    let c = Theme::of(ui.ctx()).c;
-    Block::single(ui, label, text::UI.weight(600.0), c.text).width() + 26.0
+/// The notice's bubble over the control it is about.
+fn notice(ui: &Ui, app: &AppCtx, state: &CallState, at: &Layout) {
+    let ctx = ui.ctx();
+    let Some(shown) = current_notice(ctx, state) else {
+        return;
+    };
+    let (words, control) = match &shown {
+        Notice::SilentMic => (texts::notice_nobody_hears(), at.mic),
+        Notice::MicBack => (texts::notice_mic_back(), at.mic),
+        Notice::Sound(words) => (words.as_str(), at.live.or(at.more).unwrap_or(at.mic)),
+    };
+    let bubble = Bubble {
+        words,
+        action: (shown == Notice::SilentMic).then(texts::notice_choose_mic),
+        good: shown == Notice::MicBack,
+        close: texts::dock_dismiss_notice(),
+    };
+    match (bubble.show(ctx, control), shown) {
+        (Some(Pressed::Action), _) => set_open(ctx, Some((Menu::Microphone, 0))),
+        (Some(Pressed::Close), Notice::SilentMic) => app.call.dismiss_silent_mic(),
+        (Some(Pressed::Close), _) => {
+            let subject = Some(state.live_sound.clone());
+            ctx.data_mut(|d| d.insert_temp(dismissed_id(), subject));
+        }
+        (None, _) => {}
+    }
 }
 
 /// `dockNotices` of the desktop app: what the bar says about the own
@@ -837,115 +1232,6 @@ fn notice_text(ctx: &egui::Context, state: &CallState) -> Option<String> {
 
 fn dismissed_id() -> Id {
     Id::unique("gelabber-call-notice-dismissed")
-}
-
-/// The notice's words, wrapped beside its icon, its action and the close
-/// button in a bar `width` wide. A notice with something to do about it
-/// (the silent microphone) reads at the bar's own size and colour
-/// (`.voice-session-notice.has-action`).
-fn notice_block(ui: &Ui, shown: &Notice, width: f32) -> Block {
-    let c = Theme::of(ui.ctx()).c;
-    let action = shown
-        .action()
-        .map_or(0.0, |label| action_width(ui, label) + 8.0);
-    let close = if shown.confirmation() {
-        0.0
-    } else {
-        8.0 + NOTICE_ROW
-    };
-    let room = width - 32.0 - 4.0 - 15.0 - 8.0 - close - action;
-    let (style, color) = if shown.action().is_some() || shown.confirmation() {
-        (text::UI, c.text)
-    } else {
-        (text::META, c.muted)
-    };
-    Block::wrapped(ui, shown.text(), style, color, room.max(40.0))
-}
-
-/// What was pressed in the notice's row.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum NoticePress {
-    Action,
-    Close,
-}
-
-/// `.voice-session-notice`: a row of the bar under its controls, the
-/// warning icon (a confirmation's check), the words, the notice's action
-/// 12px after them if it has one, and "Hinweis schließen" at the end (not
-/// on a confirmation). The words are a status: a
-/// screen reader says them when they come.
-fn notice(ui: &mut Ui, shown: &Notice, row: Rect) -> Option<NoticePress> {
-    let ctx = ui.ctx().clone();
-    let c = Theme::of(&ctx).c;
-    let text_s = shown.text();
-    let block = notice_block(ui, shown, row.width() + 32.0);
-    let painter = ui.painter().clone();
-    let mid = row.center().y;
-    let (icon, tint) = if shown.confirmation() {
-        (Icon::Check, c.online_text)
-    } else {
-        (Icon::Warning, c.warning)
-    };
-    icons::paint(
-        &painter,
-        icon,
-        pos2(row.left() + 4.0, mid - 7.5),
-        15.0,
-        tint,
-    );
-    let tr = Rect::from_min_size(
-        pos2(row.left() + 4.0 + 15.0 + 8.0, mid - block.height() / 2.0),
-        block.size(),
-    );
-    block.paint(&painter, tr.min);
-    let words = ui.interact(tr, Id::unique("gelabber-call-notice-text"), Sense::hover());
-    crate::widgets::announce(&words, egui::Role::Status, text_s);
-    let close = Rect::from_min_size(
-        pos2(row.right() - NOTICE_ROW, mid - NOTICE_ROW / 2.0),
-        Vec2::splat(NOTICE_ROW),
-    );
-    let mut pressed = None;
-    if let Some(label) = shown.action() {
-        let width = action_width(ui, label);
-        let button = Rect::from_min_size(
-            pos2(tr.right() + 12.0, mid - NOTICE_ACTION / 2.0),
-            vec2(width, NOTICE_ACTION),
-        );
-        if ui.put(button, Button::new(label).small()).clicked() {
-            pressed = Some(NoticePress::Action);
-        }
-    }
-    if !shown.confirmation()
-        && ui
-            .add(
-                IconButton::new(Icon::Close, texts::dock_dismiss_notice())
-                    .size(NOTICE_ROW)
-                    .icon_size(14.0)
-                    .at(close),
-            )
-            .clicked()
-    {
-        pressed = Some(NoticePress::Close);
-    }
-    pressed
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Tone {
-    Plain,
-    /// Microphone or headset closed: danger on a 16 % danger fill.
-    Off,
-    /// Camera on: accent text on the selected fill.
-    On,
-    /// Push-to-talk held: the speaking colour.
-    Talking,
-    /// Push-to-talk waiting: the icon dimmed.
-    Idle,
-    /// No microphone: the text colour, no fill.
-    Problem,
-    /// Closed for good, as the server allows no speaking (GEL-84): the
-    /// closed microphone's colours, and no press.
-    Locked,
 }
 
 /// Who reports the push-to-talk key: the window's own keys, or the global
@@ -1023,17 +1309,6 @@ fn key_text(
         .shortcuts
         .effective(action)
         .map(|s| s.text())
-}
-
-/// Opens the Live menu (the Live key, GEL-256), shown with the call bar.
-pub(crate) fn open_live_menu(ctx: &egui::Context) {
-    ctx.data_mut(|d| d.insert_temp(live_menu_id(), true));
-}
-
-/// The Live menu is open.
-#[cfg(test)]
-pub(crate) fn live_menu_open(ctx: &egui::Context) -> bool {
-    ctx.data(|d| d.get_temp(live_menu_id())).unwrap_or(false)
 }
 
 /// Whether the window's key holds push-to-talk now, as last told to the call.
@@ -1269,59 +1544,6 @@ pub(super) fn call_tip(
     }
 }
 
-/// The warning dot over the microphone icon's corner (`.voice-control-dot`),
-/// ringed in the panel: no microphone, one that sends nothing, or another
-/// noise filter than the chosen one. Returns the ring's rect.
-fn warning_dot(ui: &Ui, mic: &egui::Response) -> Rect {
-    let c = Theme::of(ui.ctx()).c;
-    let dot = pos2(mic.rect.left() + 20.0 + 4.0, mic.rect.top() + 6.0 + 4.0);
-    ui.painter().circle_filled(dot, 4.0, c.panel);
-    ui.painter().circle_filled(dot, 2.5, c.warning);
-    Rect::from_center_size(dot, vec2(8.0, 8.0))
-}
-
-/// The arrow beside the microphone or the headset (`CallSettingsArrow`,
-/// `.voice-control-more`): 24 wide and as high as the button, ending at
-/// `*x`, which it moves left by its width and 2px, so the button before it
-/// pairs with it. It opens that one's settings (`quick::Panel`); returns
-/// its rect.
-fn settings_arrow(
-    ui: &mut Ui,
-    app: &mut AppCtx,
-    x: &mut f32,
-    cy: f32,
-    name: &str,
-    panel: quick::Panel,
-) -> Rect {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let rect = Rect::from_min_size(pos2(*x - 24.0, cy - 18.0), vec2(24.0, 36.0));
-    *x -= 24.0 + 2.0;
-    let response = common::click(ui, rect, Id::unique(("gelabber-call-control", name)));
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
-    let open = crate::widgets::popover::open_at(ui.ctx(), rect);
-    if !open {
-        Tooltip::new(name).on_hover_or_focus(&response, Side::Above);
-    }
-    // The arrow that owns the open panel shows it: the hover's fill and
-    // the caret turned down (`[aria-expanded="true"]`). Closed, the caret
-    // is the bar's full muted colour, not a fainter one (GEL-515).
-    let lit = open || response.hovered();
-    if lit {
-        ui.painter()
-            .rect_filled(rect, corner(theme.radius.md), c.hover);
-    }
-    let fg = if lit { c.text } else { c.muted };
-    let at = pos2(rect.center().x - 6.0, cy - 6.0);
-    if open {
-        icons::paint(ui.painter(), Icon::Chevron, at, 12.0, fg);
-    } else {
-        icons::paint_rotated(ui.painter(), Icon::Chevron, at, 12.0, fg);
-    }
-    quick::button(ui, app, response, rect, panel);
-    rect
-}
-
 /// Why the microphone is locked in the call's channel. The server is read
 /// as the API sent it: a preview of it (GEL-110) leaves the call as it is.
 fn speak_hint(app: &AppCtx, server: Uuid, channel: Uuid) -> String {
@@ -1342,975 +1564,11 @@ fn speak_hint(app: &AppCtx, server: Uuid, channel: Uuid) -> String {
         .unwrap_or_else(|| texts::controls_speak_not_allowed().to_owned())
 }
 
-/// A `.voice-control-compact` button ending at `*x`; moves `*x` left.
-/// `title` and `detail` are its tooltip (`Tooltip`), which makes way
-/// while the control's own popover is open.
-#[allow(clippy::too_many_arguments)]
-fn control(
-    ui: &mut Ui,
-    x: &mut f32,
-    cy: f32,
-    icon: Icon,
-    label: Option<&str>,
-    caret: bool,
-    tone: Tone,
-    name: &str,
-    title: &str,
-    detail: Option<&str>,
-) -> egui::Response {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    // "PTT" is a caps badge; "Live" a word.
-    let style = if label == Some(texts::controls_ptt_badge()) {
-        text::CAPS.tracking(0.04)
-    } else {
-        text::UI
-    };
-    let block = label.map(|l| Block::single(ui, l, style, c.text));
-    let mut w = 1.0 + 8.0 + 17.0 + 8.0 + 1.0;
-    if let Some(b) = &block {
-        w += 4.0 + b.width();
-    }
-    if caret {
-        w += 4.0 + 12.0;
-    }
-    let w = w.max(36.0);
-    let rect = Rect::from_min_size(pos2(*x - w, cy - 18.0), vec2(w, 36.0));
-    *x -= w + 4.0;
-    let id = control_id(name);
-    let enabled = tone != Tone::Locked;
-    let response = if enabled {
-        common::click(ui, rect, id)
-    } else {
-        ui.interact(rect, id, Sense::hover())
-    };
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, name));
-    if !enabled {
-        // Why it takes no press, also without the pointer on it.
-        ui.ctx()
-            .accesskit_node_builder(id, |node| node.set_description(title));
-    }
-    if !crate::widgets::popover::open_at(ui.ctx(), rect) {
-        Tooltip::new(title)
-            .detail(detail)
-            .on_hover_or_focus(&response, Side::Above);
-    }
-    let hovered = response.hovered();
-    let (fill, fg) = match tone {
-        Tone::Off | Tone::Locked => (c.danger_bg.gamma_multiply(0.16), c.danger),
-        Tone::On => (c.selected, c.accent_text),
-        Tone::Talking => (
-            if hovered {
-                c.hover
-            } else {
-                Color32::TRANSPARENT
-            },
-            c.speaking,
-        ),
-        Tone::Idle if hovered => (c.hover, c.text),
-        Tone::Idle => (Color32::TRANSPARENT, c.muted),
-        Tone::Problem => (
-            if hovered {
-                c.hover
-            } else {
-                Color32::TRANSPARENT
-            },
-            c.text,
-        ),
-        Tone::Plain if hovered => (c.hover, c.text),
-        Tone::Plain => (Color32::TRANSPARENT, c.muted),
-    };
-    let painter = ui.painter();
-    painter.rect(
-        rect,
-        corner(theme.radius.md),
-        fill,
-        Stroke::NONE,
-        StrokeKind::Inside,
-    );
-    let mut cx = rect.left() + 9.0;
-    if block.is_none() && !caret {
-        cx = rect.center().x - 8.5;
-    }
-    let icon_fg = if tone == Tone::Idle {
-        fg.gamma_multiply(0.55)
-    } else {
-        fg
-    };
-    icons::paint(painter, icon, pos2(cx, cy - 8.5), 17.0, icon_fg);
-    cx += 17.0 + 4.0;
-    if let Some(b) = &block {
-        b.paint_tinted(painter, pos2(cx, cy - b.height() / 2.0), Some(fg));
-        cx += b.width() + 4.0;
-    }
-    if caret {
-        icons::paint_rotated(
-            painter,
-            Icon::Chevron,
-            pos2(cx, cy - 6.0),
-            12.0,
-            fg.gamma_multiply(0.75),
-        );
-    }
-    response
-}
-
-/// The connection's state in words and where the call runs (`CallStatus`):
-/// the bars once connected (else the state's icon) and the word are one
-/// button that opens "Verbindung"; the place under the word is the link
-/// back to the channel.
-#[allow(clippy::too_many_arguments)]
-fn status(
-    ui: &mut Ui,
-    app: &mut AppCtx,
-    head: Rect,
-    state: &CallState,
-    server: Uuid,
-    channel: Uuid,
-    channel_name: Option<&str>,
-    server_name: Option<&str>,
-) {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let painter = ui.painter().clone();
-    let cy = head.center().y;
-    let mut x = head.left();
-    let (word, color) = match &state.status {
-        CallStatus::Connected => (texts::call_connected(), c.online_text),
-        CallStatus::Reconnecting => (texts::call_reconnecting(), mix(c.warning, c.text, 0.3)),
-        CallStatus::Failed(_) => (texts::call_lost(), c.danger),
-        _ => (texts::call_connecting(), c.muted),
-    };
-    let channel_name = channel_name.unwrap_or(texts::call_voice_channel());
-    let where_ = match server_name {
-        Some(s) if !s.is_empty() => format!("{channel_name} · {s}"),
-        _ => channel_name.to_owned(),
-    };
-    let mut link_right = head.right();
-    if matches!(state.status, CallStatus::Failed(_)) {
-        let label = shared::try_again();
-        let width = Block::single(ui, label, text::UI.weight(600.0), c.text).width() + 34.0;
-        let r = Rect::from_min_size(pos2(head.right() - width, cy - 18.0), vec2(width, 36.0));
-        if ui.put(r, Button::new(label)).clicked() {
-            session::retry(ui.ctx(), app, server, channel);
-        }
-        link_right = r.left() - 8.0;
-    }
-    // The button spans both lines; the link lies over the second.
-    let button = Rect::from_min_max(pos2(head.left(), cy - 18.0), pos2(link_right, cy + 18.0));
-    // The last sample speaks only for a live connection: otherwise the
-    // button says the state it shows.
-    let label = match &state.status {
-        CallStatus::Connected => state
-            .connection
-            .as_ref()
-            .and_then(super::diagnostics::summary)
-            .unwrap_or_else(|| texts::quality_measuring().into()),
-        _ => word.to_owned(),
-    };
-    let response = common::click(ui, button, Id::unique("gelabber-call-quality"));
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(
-            egui::Role::Button,
-            true,
-            texts::quality_show_details(&label),
-        )
-    });
-    if !crate::widgets::popover::open_at(ui.ctx(), button) {
-        Tooltip::new(&label).on_hover_or_focus(&response, Side::Above);
-    }
-    connection_popover(ui, app, &response, state);
-    match &state.status {
-        CallStatus::Connected => {
-            let bars = Rect::from_min_size(pos2(x, cy - 18.0), Vec2::splat(36.0));
-            let level = state.quality.min(4);
-            if response.hovered() {
-                painter.rect_filled(bars, corner(theme.radius.md), c.hover);
-            }
-            let tone = match level {
-                4 | 3 => c.online,
-                2 => c.warning,
-                1 => c.danger,
-                _ => c.muted,
-            };
-            let bottom = bars.top() + 11.0 + 14.0;
-            let mut bx = bars.center().x - 9.0;
-            for (i, h) in [4.0, 7.0, 10.0, 13.0].iter().enumerate() {
-                let lit = (i as u8) < level;
-                let r = Rect::from_min_max(pos2(bx, bottom - h), pos2(bx + 3.0, bottom));
-                painter.rect_filled(
-                    r,
-                    corner(1.0),
-                    if lit { tone } else { tone.gamma_multiply(0.28) },
-                );
-                bx += 5.0;
-            }
-            x = bars.right() + 8.0;
-        }
-        CallStatus::Failed(_) => {
-            icons::paint(
-                &painter,
-                Icon::Warning,
-                pos2(x + 2.0, cy - 8.0),
-                16.0,
-                c.danger,
-            );
-            x += 2.0 + 16.0 + 8.0;
-        }
-        other => {
-            let tone = if *other == CallStatus::Reconnecting {
-                c.warning
-            } else {
-                c.muted
-            };
-            let pulses =
-                *other == CallStatus::Connecting && !crate::theme::motion::reduced(ui.ctx());
-            let alpha = if pulses {
-                let t = ui.input(|i| i.time) as f32;
-                ui.ctx().request_repaint();
-                let phase = (t / 1.2).fract();
-                let k = if phase < 0.5 {
-                    phase * 2.0
-                } else {
-                    2.0 - phase * 2.0
-                };
-                1.0 - 0.65 * k
-            } else {
-                1.0
-            };
-            icons::paint(
-                &painter,
-                Icon::Signal,
-                pos2(x + 2.0, cy - 8.0),
-                16.0,
-                tone.gamma_multiply(alpha),
-            );
-            x += 2.0 + 16.0 + 8.0;
-        }
-    }
-    let style = TextStyle::new(12.0, 600.0, 1.3);
-    let small = TextStyle::new(12.0, 400.0, 1.3);
-    let max = (link_right - x).max(10.0);
-    let strong = line(ui, word, style, color, max);
-    // The grid's two rows share the bars' 36px once connected (18 each),
-    // else they are the lines' own 15.6.
-    let half = if state.status == CallStatus::Connected {
-        18.0
-    } else {
-        15.6
-    };
-    let top = cy - half / 2.0 - 15.6 / 2.0;
-    let under = cy + half / 2.0 - 15.6 / 2.0;
-    strong.paint(&painter, pos2(x, top));
-    // From just under the middle: the button's centre stays its own.
-    let link = Rect::from_min_size(pos2(x, (cy + 1.0).max(under)), vec2(max, 14.6));
-    let response = common::click(ui, link, Id::unique("gelabber-call-link"));
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::Role::Link, true, format!("{word}: {where_}"))
-    });
-    let hover = response.hovered();
-    let place = line(
-        ui,
-        &where_,
-        small,
-        if hover { c.text } else { c.muted },
-        max,
-    );
-    place.paint(&painter, pos2(x, under));
-    if hover {
-        let y = under + small.baseline() + 1.5;
-        painter.hline(x..=x + place.width(), y, Stroke::new(1.0, c.text));
-    }
-    if response.clicked() {
-        app.nav.navigate_route(&Route::of_call(server, channel));
-    }
-}
-
-/// "Verbindung" (`ConnectionDetails`, 340 wide, over the status): the
-/// compact status, what goes out and comes in, the call's volumes, the way
-/// to the settings and to the diagnostics.
-fn connection_popover(ui: &mut Ui, app: &mut AppCtx, button: &egui::Response, state: &CallState) {
-    let ctx = ui.ctx().clone();
-    let id = Id::unique("gelabber-call-connection-open");
-    let mut open = ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
-    if button.clicked() {
-        open = !open;
-        ctx.data_mut(|d| d.insert_temp(id, open));
-        return;
-    }
-    if !open {
-        return;
-    }
-    let pings = app.call.diagnostics().pings(30);
-    let measuring = super::diagnostics::measuring(state);
-    let mut show = None;
-    let shown = Popover::new("call-connection", button.rect)
-        .min_width(340.0)
-        .show(&ctx, |ui| {
-            let theme = Theme::of(ui.ctx());
-            let c = theme.c;
-            ui.spacing_mut().item_spacing = Vec2::ZERO;
-            let width = 340.0 - 18.0;
-            super::diagnostics::status(
-                ui,
-                state.connection.as_ref(),
-                measuring,
-                &pings,
-                true,
-                width,
-            );
-            ui.add_space(12.0);
-            let top = ui.cursor().min;
-            hairline_h(ui.painter(), &theme, top.x..=top.x + width, top.y);
-            ui.add_space(1.0);
-            let rate = |bps: Option<f64>| {
-                bps.map_or("–".to_owned(), |b| {
-                    gelabber_call::diagnostics::format_bps(Some(b))
-                })
-            };
-            let conn = state.connection.clone().unwrap_or_default();
-            for (arrow, label, value) in [
-                ("↑", texts::quality_sending(), rate(conn.sent_bps)),
-                ("↓", texts::quality_receiving(), rate(conn.received_bps)),
-            ] {
-                // The popover's own 16px text, not the body's.
-                let style = TextStyle::new(16.0, 400.0, 1.5);
-                let (row, _) =
-                    ui.allocate_exact_size(vec2(width, 7.0 + 24.0 + 7.0), Sense::hover());
-                let a = Block::single(ui, arrow, style, c.accent_text);
-                // `.connection-dir`: 1ch wide, the width of a "0".
-                let ch = Block::single(ui, "0", style, c.accent_text).width();
-                let l = Block::single(ui, label, style, c.subtle);
-                let v = Block::single(ui, &value, style.weight(500.0), c.text);
-                paint_mid(ui.painter(), &a, row.left(), row.center().y);
-                paint_mid(ui.painter(), &l, row.left() + ch + 8.0, row.center().y);
-                paint_mid(ui.painter(), &v, row.right() - v.width(), row.center().y);
-                hairline_h(ui.painter(), &theme, row.x_range(), row.bottom());
-                ui.add_space(1.0);
-            }
-            // The call's volumes are the headset arrow's alone (GEL-515,
-            // F20).
-            ui.add_space(14.0);
-            let top = ui.cursor().min;
-            let w1 = Block::single(
-                ui,
-                texts::quality_settings(),
-                text::UI.weight(600.0),
-                c.text,
-            )
-            .width()
-                + 26.0;
-            let a = Rect::from_min_size(top, vec2(w1, 32.0));
-            if ui
-                .put(a, Button::new(texts::quality_settings()).small().ghost())
-                .clicked()
-            {
-                show = Some(crate::screens::settings::MediaTarget::Audio);
-            }
-            let w2 = Block::single(
-                ui,
-                texts::quality_all_details(),
-                text::UI.weight(600.0),
-                c.text,
-            )
-            .width()
-                + 26.0;
-            let b = Rect::from_min_size(pos2(top.x + width - w2, top.y), vec2(w2, 32.0));
-            let details = ui.put(b, Button::new(texts::quality_all_details()).small());
-            // Focus starts on the way to the details.
-            crate::widgets::popover::autofocus(&details);
-            if details.clicked() {
-                show = Some(crate::screens::settings::MediaTarget::Diagnostics);
-            }
-        });
-    if let Some(target) = show {
-        crate::screens::settings::open_media(&ctx, target);
-    }
-    if shown.is_none() || show.is_some() {
-        ctx.data_mut(|d| d.insert_temp(id, false));
-    }
-}
-
-fn mic_problem_id() -> Id {
-    Id::unique("gelabber-mic-problem-open")
-}
-
-/// The popover of `MicProblem` (`.voice-mic-problem`, at most 320 wide):
-/// why, "Erneut versuchen" and "Mikrofon wählen", which opens the
-/// microphone's settings at its `arrow`, as the silent microphone's notice
-/// does (GEL-515).
-fn mic_problem(ui: &mut Ui, app: &mut AppCtx, button: &egui::Response, arrow: Rect, denied: bool) {
-    let ctx = ui.ctx().clone();
-    let mut open = ctx
-        .data(|d| d.get_temp::<bool>(mic_problem_id()))
-        .unwrap_or(false);
-    if button.clicked() {
-        open = !open;
-        ctx.data_mut(|d| d.insert_temp(mic_problem_id(), open));
-        return;
-    }
-    if !open {
-        return;
-    }
-    let mut retry = false;
-    let mut choose = false;
-    let shown = Popover::new("mic-problem", button.rect).show(&ctx, |ui| {
-        let theme = Theme::of(ui.ctx());
-        let c = theme.c;
-        ui.spacing_mut().item_spacing = Vec2::ZERO;
-        let text_s = mic_problem_text(denied);
-        let width = 320.0 - 18.0;
-        let p = Block::wrapped(ui, text_s, text::BODY, c.text, width);
-        let (r, response) = ui.allocate_exact_size(vec2(p.width(), p.height()), Sense::hover());
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text_s));
-        p.paint(ui.painter(), r.min);
-        ui.add_space(12.0);
-        let top = ui.cursor().min;
-        let w1 =
-            Block::single(ui, shared::try_again(), text::UI.weight(600.0), c.text).width() + 26.0;
-        let a = Rect::from_min_size(top, vec2(w1, 32.0));
-        if ui
-            .put(a, Button::new(shared::try_again()).small())
-            .clicked()
-        {
-            retry = true;
-        }
-        let w2 =
-            Block::single(ui, texts::mic_choose(), text::UI.weight(600.0), c.text).width() + 26.0;
-        let b = Rect::from_min_size(pos2(a.right() + 8.0, top.y), vec2(w2, 32.0));
-        if ui
-            .put(b, Button::new(texts::mic_choose()).small().ghost())
-            .clicked()
-        {
-            choose = true;
-        }
-    });
-    if retry {
-        app.call.retry_microphone();
-    }
-    if choose {
-        quick::open_at(&ctx, arrow);
-    }
-    if shown.is_none() || retry || choose {
-        ctx.data_mut(|d| d.insert_temp(mic_problem_id(), false));
-    }
-}
-
 /// Why there is no microphone, as the desktop app says it.
 pub fn mic_problem_text(denied: bool) -> &'static str {
     if denied {
         texts::mic_blocked_system()
     } else {
         texts::mic_not_found()
-    }
-}
-
-fn live_menu_id() -> Id {
-    Id::unique("gelabber-live-menu-open")
-}
-
-/// Why going live is not on offer now, if it is not (`liveUnavailable`):
-/// the right is missing, or it came after the seat was taken (GEL-234).
-fn live_unavailable(can_live: bool, seat: LiveSeat) -> Option<&'static str> {
-    if !can_live {
-        return Some(texts::live_not_allowed());
-    }
-    match seat {
-        LiveSeat::Ready => None,
-        LiveSeat::Outdated => Some(texts::live_rejoin_needed()),
-        LiveSeat::Renewing => Some(texts::live_rejoining()),
-    }
-}
-
-/// The "Live gehen" menu (`LiveMenuItems`), above the button's end.
-fn live_menu(
-    ui: &mut Ui,
-    app: &mut AppCtx,
-    button: &egui::Response,
-    state: &CallState,
-    can_live: bool,
-) {
-    let ctx = ui.ctx().clone();
-    let id = live_menu_id();
-    let mut open = ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
-    if button.clicked() {
-        open = !open;
-        ctx.data_mut(|d| d.insert_temp(id, open));
-        return;
-    }
-    if !open {
-        return;
-    }
-    let mut p = prefs::get(&ctx);
-    let sound = sound_on(&p.source_audio_share);
-    let reason = live_unavailable(can_live, state.live_seat);
-    let shown = Popover::new("live-menu", button.rect)
-        .align_end()
-        .scrolls()
-        .min_width(320.0)
-        .show(&ctx, |ui| {
-            let theme = Theme::of(ui.ctx());
-            ui.set_width(320.0 - 18.0);
-            ui.spacing_mut().item_spacing.y = 0.0;
-            let mut done = false;
-            let go_live = menu_row(
-                ui,
-                Icon::Live,
-                texts::live_go_live(),
-                Some(reason.unwrap_or(texts::live_hint())),
-                reason.is_some(),
-                false,
-            );
-            if go_live.clicked() && reason.is_none() {
-                app.call
-                    .start_live(LiveSource::Screen { with_audio: sound });
-                done = true;
-            }
-            if can_live
-                && state.live_seat == LiveSeat::Outdated
-                && menu_entry(
-                    ui,
-                    Icon::Speaker,
-                    texts::live_rejoin(),
-                    Some(texts::live_rejoin_hint()),
-                    false,
-                    false,
-                )
-            {
-                go_live.request_focus();
-                app.call.renew_live_seat();
-            }
-            ui.add_space(4.0);
-            let top = ui.cursor().min;
-            hairline_h(ui.painter(), &theme, top.x..=top.x + 320.0 - 18.0, top.y);
-            ui.add_space(1.0 + 4.0);
-            // "Text scharf halten", "Vorschaubild zeigen" and "Ton
-            // mitsenden" with their switch tracks.
-            sharp_switch(ui, &mut p, 320.0 - 18.0, 27.0);
-            preview_switch(ui, &mut p, 320.0 - 18.0, 27.0);
-            sound_switch(ui, &mut p, 320.0 - 18.0, 27.0);
-            sound_app::entry(ui, app.call, &mut p, false, 320.0 - 18.0, 27.0);
-            quality(ui, app.call, &mut p, 320.0 - 18.0, None);
-            done
-        });
-    if prefs::get(&ctx) != p {
-        prefs::update(&ctx, |q| *q = p.clone());
-    }
-    match shown {
-        Some(false) => {}
-        _ => {
-            ctx.data_mut(|d| d.insert_temp(id, false));
-        }
-    }
-}
-
-fn quality(
-    ui: &mut Ui,
-    call: &Call,
-    p: &mut prefs::Prefs,
-    width: f32,
-    sends: Option<(VideoKey, usize)>,
-) {
-    super::tile::menu_title(ui, settings_texts::media_quality_label(), width);
-    let rect = Rect::from_min_size(
-        ui.cursor().min + vec2(6.0, 0.0),
-        vec2(width - 12.0, f32::INFINITY),
-    );
-    let used = controls::place(ui, UiBuilder::new().max_rect(rect), |ui| {
-        ui.spacing_mut().item_spacing.y = 0.0;
-        if let Some((key, watchers)) = sends {
-            picture_stats::sending(ui, call, key, watchers, width - 12.0);
-            ui.add_space(8.0);
-        }
-        crate::screens::settings::media::live_quality(ui, call, p);
-        ui.min_rect()
-    });
-    ui.allocate_exact_size(vec2(width, used.height() + 6.0), Sense::hover());
-}
-
-/// "Text scharf halten" (`KeepSharpSwitch`, GEL-26): a Live lowers its
-/// frame rate before its resolution; it applies at once.
-fn sharp_switch(ui: &mut Ui, p: &mut prefs::Prefs, width: f32, indent: f32) {
-    let sharp = p.screen_mode == "sharp";
-    let hint = if sharp {
-        texts::live_keep_sharp_on()
-    } else {
-        texts::live_keep_sharp_off()
-    };
-    if switch_entry(
-        ui,
-        texts::live_keep_sharp(),
-        Some(hint),
-        sharp,
-        width,
-        indent,
-    ) {
-        p.screen_mode = if sharp { "smooth" } else { "sharp" }.into();
-    }
-}
-
-/// "Vorschaubild zeigen" (`PreviewSwitch`, GEL-222): whether members see a
-/// picture of the own Live before they join.
-fn preview_switch(ui: &mut Ui, p: &mut prefs::Prefs, width: f32, indent: f32) {
-    let (label, hint) = (texts::live_preview(), texts::live_preview_hint());
-    if switch_entry(ui, label, Some(hint), p.live_preview, width, indent) {
-        p.live_preview = !p.live_preview;
-    }
-}
-
-/// "Ton mitsenden" (`ShareSoundSwitch`): the title and the switch track at
-/// the end; where the sound comes from is the entry under it. `indent` is
-/// where the words start (after the menu's icon column, or 10 without one).
-fn sound_switch(ui: &mut Ui, p: &mut prefs::Prefs, width: f32, indent: f32) {
-    let sound = sound_on(&p.source_audio_share);
-    if switch_entry(ui, texts::live_share_sound(), None, sound, width, indent) {
-        p.source_audio_share = if sound { "off" } else { "on" }.into();
-    }
-}
-
-/// A menu entry with a title, maybe a hint, and a switch track at the end;
-/// true when it was clicked.
-pub(super) fn switch_entry(
-    ui: &mut Ui,
-    label: &str,
-    hint: Option<&str>,
-    on: bool,
-    width: f32,
-    indent: f32,
-) -> bool {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let title = Block::single(ui, label, text::UI, c.text);
-    let room = width - 10.0 - indent - 10.0 - 32.0;
-    let small = hint.map(|h| Block::wrapped(ui, h, text::META, c.muted, room));
-    let words = title.height() + small.as_ref().map_or(0.0, |b| 2.0 + b.height());
-    let h = (16.0 + words).max(36.0);
-    let (rect, response) = ui.allocate_exact_size(vec2(width, h), Sense::click());
-    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, label));
-    crate::widgets::popover::focus_first(&response);
-    if response.hovered() {
-        ui.painter()
-            .rect_filled(rect, corner(theme.radius.sm), c.hover);
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    let tx = rect.left() + 10.0 + indent;
-    let ty = rect.center().y - words / 2.0;
-    title.paint(ui.painter(), pos2(tx, ty));
-    if let Some(small) = small {
-        small.paint(ui.painter(), pos2(tx, ty + title.height() + 2.0));
-    }
-    let track = Rect::from_min_size(
-        pos2(rect.right() - 10.0 - 32.0, rect.center().y - 9.0),
-        vec2(32.0, 18.0),
-    );
-    let (fill, border, knob) = if on {
-        (c.accent, c.accent, c.accent_ink)
-    } else {
-        (c.surface, c.border_strong, c.muted)
-    };
-    ui.painter().rect(
-        track,
-        corner(9.0),
-        fill,
-        Stroke::new(1.0, border),
-        StrokeKind::Inside,
-    );
-    let kx = track.left() + 1.0 + 2.0 + if on { 14.0 } else { 0.0 };
-    ui.painter()
-        .circle_filled(pos2(kx + 6.0, track.top() + 1.0 + 2.0 + 6.0), 6.0, knob);
-    response.clicked()
-}
-
-/// The id of the bar's control called `name`.
-fn control_id(name: &str) -> Id {
-    Id::unique(("gelabber-call-control", name))
-}
-
-/// Tests hand the bar the room, which the offline client cannot load.
-#[cfg(test)]
-pub(super) fn test_room_id() -> Id {
-    Id::unique("gelabber-call-bar-test-room")
-}
-
-fn own_live_id() -> Id {
-    Id::unique("gelabber-own-live-open")
-}
-
-/// The Live button while live, ending at `*x`: the Live icon, "Live"
-/// (not narrow), after a divider the eye and how many watch, the caret, on
-/// the Live pill. Still named "Live gehen"; a press lists who watches, with
-/// "Live beenden", "Quelle wechseln" and "Ton mitsenden" (`top-end`).
-fn own_live(
-    ui: &mut Ui,
-    app: &mut AppCtx,
-    x: &mut f32,
-    cy: f32,
-    narrow: bool,
-    server: Uuid,
-    channel: Uuid,
-) {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let ctx = ui.ctx().clone();
-    let room = session::room(app, server, channel);
-    #[cfg(test)]
-    let room = room.or_else(|| ctx.data(|d| d.get_temp::<session::Room>(test_room_id())));
-    let me = room.as_ref().and_then(|r| r.me);
-    let count = match (&room, me) {
-        (Some(room), Some(me)) => super::watchers::count(room, me),
-        _ => 0,
-    };
-    let word = (!narrow).then(|| Block::single(ui, texts::live_badge(), text::UI, c.on_live));
-    let number = Block::single(
-        ui,
-        &gelabber_i18n::intl::count(count as u64),
-        text::UI.weight(600.0),
-        c.on_live,
-    );
-    // `.voice-control-watchers`: padding-left 7 after its divider, gap 4.
-    let watchers_w = 1.0 + 7.0 + 15.0 + 4.0 + number.width();
-    let mut w = 1.0 + 8.0 + 17.0 + 4.0 + watchers_w + 4.0 + 12.0 + 8.0 + 1.0;
-    if let Some(b) = &word {
-        w += b.width() + 4.0;
-    }
-    let rect = Rect::from_min_size(pos2(*x - w, cy - 18.0), vec2(w, 36.0));
-    *x -= w + 4.0;
-    let response = common::click(ui, rect, control_id(texts::live_go_live()));
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::Role::Button, true, true, texts::live_go_live())
-    });
-    let open = ctx
-        .data(|d| d.get_temp::<bool>(own_live_id()))
-        .unwrap_or(false);
-    if !open {
-        let tip = texts::live_you_are_live_watchers(&super::watchers::title(count));
-        Tooltip::new(&tip).on_hover_or_focus(&response, Side::Above);
-    }
-    let painter = ui.painter().clone();
-    painter.rect_filled(rect, corner(theme.radius.md), c.live);
-    let mut cx = rect.left() + 9.0;
-    icons::paint(&painter, Icon::Live, pos2(cx, cy - 8.5), 17.0, c.on_live);
-    cx += 17.0 + 4.0;
-    if let Some(b) = &word {
-        paint_mid(&painter, b, cx, cy);
-        cx += b.width() + 4.0;
-    }
-    let divider = mix(c.live, c.on_live, 0.4);
-    painter.vline(cx + 0.5, (cy - 9.0)..=(cy + 9.0), Stroke::new(1.0, divider));
-    cx += 1.0 + 7.0;
-    icons::paint(&painter, Icon::Eye, pos2(cx, cy - 7.5), 15.0, c.on_live);
-    cx += 15.0 + 4.0;
-    paint_mid(&painter, &number, cx, cy);
-    cx += number.width() + 4.0;
-    icons::paint_rotated(
-        &painter,
-        Icon::Chevron,
-        pos2(cx, cy - 6.0),
-        12.0,
-        c.on_live.gamma_multiply(0.75),
-    );
-    if response.clicked() {
-        ctx.data_mut(|d| d.insert_temp(own_live_id(), !open));
-        return;
-    }
-    let (Some(room), Some(me), true) = (room, me, open) else {
-        return;
-    };
-    let mut p = prefs::get(&ctx);
-    let before = p.clone();
-    let call = app.call.clone();
-    // Not while the first picker is still open.
-    let source_runs = call.with_state(|s| {
-        s.participants
-            .iter()
-            .any(|p| p.user == me && p.live.is_some())
-    });
-    let mut extra = |ui: &mut Ui| {
-        let label = texts::live_switch_source();
-        let width = 272.0 - 18.0;
-        let switch =
-            source_runs && super::watchers::action(ui, Icon::Screen, label, c.text, c.muted, width);
-        if switch {
-            call.switch_live_source();
-        }
-        sharp_switch(ui, &mut p, width, 0.0);
-        preview_switch(ui, &mut p, width, 0.0);
-        sound_switch(ui, &mut p, width, 0.0);
-        sound_app::entry(ui, &call, &mut p, source_runs, width, 0.0);
-        quality(ui, &call, &mut p, width, Some((VideoKey::live(me), count)));
-        switch
-    };
-    let shown = super::watchers::list(ui, app, &room, me, rect, true, Some(&mut extra));
-    if p != before {
-        prefs::update(&ctx, |q| *q = p.clone());
-    }
-    if !matches!(shown, Some(false)) {
-        ctx.data_mut(|d| d.insert_temp(own_live_id(), false));
-    }
-}
-
-/// `sharesSourceAudio` in the desktop app, whose capture leaves itself out.
-fn sound_on(share: &str) -> bool {
-    share != "off"
-}
-
-/// A `.voice-menu-item`: icon, title and hint; true when chosen.
-fn menu_entry(
-    ui: &mut Ui,
-    icon: Icon,
-    title: &str,
-    hint: Option<&str>,
-    disabled: bool,
-    danger: bool,
-) -> bool {
-    menu_row(ui, icon, title, hint, disabled, danger).clicked() && !disabled
-}
-
-/// [`menu_entry`]'s row.
-fn menu_row(
-    ui: &mut Ui,
-    icon: Icon,
-    title: &str,
-    hint: Option<&str>,
-    disabled: bool,
-    danger: bool,
-) -> egui::Response {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let width = ui.available_width().max(320.0 - 18.0);
-    let tone = if disabled {
-        c.subtle
-    } else if danger {
-        c.danger
-    } else {
-        c.text
-    };
-    let icon_tone = if disabled {
-        c.subtle
-    } else if danger {
-        c.danger
-    } else {
-        c.muted
-    };
-    let t = Block::single(ui, title, text::UI, tone);
-    let h_block = hint.map(|h| Block::wrapped(ui, h, text::META, c.muted, width - 20.0 - 27.0));
-    let content = t.height() + h_block.as_ref().map_or(0.0, |b| 2.0 + b.height());
-    let (rect, response) =
-        ui.allocate_exact_size(vec2(width, (content + 16.0).max(36.0)), Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::MenuItem, !disabled, title));
-    if let Some(hint) = hint {
-        ui.ctx()
-            .accesskit_node_builder(response.id, |node| node.set_description(hint));
-    }
-    crate::widgets::popover::focus_first(&response);
-    // `:focus-visible` gives an entry the hover fill.
-    let keyed = response.has_focus() && crate::widgets::keyboard_focus(ui.ctx());
-    if (response.hovered() || keyed) && !disabled {
-        ui.painter()
-            .rect_filled(rect, corner(theme.radius.sm), c.hover);
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    icons::paint(
-        ui.painter(),
-        icon,
-        pos2(rect.left() + 10.0, rect.top() + 8.0 + 1.0),
-        17.0,
-        icon_tone,
-    );
-    t.paint(
-        ui.painter(),
-        pos2(rect.left() + 10.0 + 27.0, rect.top() + 8.0),
-    );
-    if let Some(b) = h_block {
-        b.paint(
-            ui.painter(),
-            pos2(
-                rect.left() + 10.0 + 27.0,
-                rect.top() + 8.0 + t.height() + 2.0,
-            ),
-        );
-    }
-    response
-}
-
-/// "Im Anruf": everyone with their volume, above the avatars.
-fn people_popover(ui: &mut Ui, app: &mut AppCtx, button: &egui::Response, list: &[InCall]) {
-    let ctx = ui.ctx().clone();
-    let id = Id::unique("gelabber-call-people-open");
-    let mut open = ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
-    if button.clicked() {
-        open = !open;
-        ctx.data_mut(|d| d.insert_temp(id, open));
-        return;
-    }
-    if !open {
-        return;
-    }
-    let call = app.call.clone();
-    let shown = Popover::new("call-people", button.rect)
-        .min_width(260.0 + 8.0 + 18.0)
-        .show(&ctx, |ui| {
-            let theme = Theme::of(ui.ctx());
-            let c = theme.c;
-            let width = 260.0;
-            ui.spacing_mut().item_spacing.y = 0.0;
-            ui.add_space(4.0);
-            for (i, p) in list.iter().enumerate() {
-                if i > 0 {
-                    ui.add_space(14.0);
-                }
-                let (row, _) = ui.allocate_exact_size(vec2(width + 8.0, 32.0), Sense::hover());
-                let avatar =
-                    Rect::from_min_size(pos2(row.left() + 4.0, row.top()), Vec2::splat(32.0));
-                look::avatar(
-                    ui,
-                    app.images,
-                    avatar,
-                    Some(p.id),
-                    &p.account,
-                    p.url.as_deref(),
-                    12.0,
-                    c.elevated,
-                    None,
-                    p.speaking,
-                );
-                let name = if p.me {
-                    texts::people_you(&p.name)
-                } else {
-                    p.name.clone()
-                };
-                let n = line(
-                    ui,
-                    &name,
-                    text::UI.weight(600.0),
-                    c.text,
-                    width - 32.0 - 60.0,
-                );
-                paint_mid(ui.painter(), &n, avatar.right() + 8.0, row.center().y);
-                if p.speaking {
-                    let s = Block::single(ui, texts::people_speaking(), text::META, c.online_text);
-                    paint_mid(
-                        ui.painter(),
-                        &s,
-                        row.right() - 4.0 - s.width(),
-                        row.center().y,
-                    );
-                }
-                if list.len() > 1 {
-                    ui.add_space(6.0);
-                }
-                if !p.me {
-                    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(
-                        Rect::from_min_size(ui.cursor().min + vec2(4.0, 0.0), vec2(width, 200.0)),
-                    ));
-                    volume::control(&mut child, &call, p.id);
-                    let used = child.min_rect().height();
-                    ui.allocate_exact_size(vec2(width, used), Sense::hover());
-                }
-            }
-            ui.add_space(4.0);
-        });
-    if shown.is_none() {
-        ctx.data_mut(|d| d.insert_temp(id, false));
     }
 }

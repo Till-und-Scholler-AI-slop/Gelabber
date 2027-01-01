@@ -168,7 +168,7 @@ class Quiet(unittest.TestCase):
 
     def test_production_code_and_a_new_test_script(self):
         code = '#[cfg(test)]\nmod tests {\n    #[test]\n    fn a() {\n        assert_eq!(f(), 1);\n    }\n}\n'
-        changed = 'fn f() -> u8 {\n    1\n}\n\n' + code.replace('assert_eq!(f(), 1)', 'assert_eq!(f(), 1)')
+        changed = 'fn f() -> u8 {\n    1\n}\n\n' + code
         source = 'fn f() -> u8 {\n    loop {\n        return 1;\n    }\n}\n\n' + code
         self.assertEqual(run({'ui/src/lib.rs': changed}, {'ui/src/lib.rs': source})[0], [])
         package = '{\n  "scripts": {\n    "test": "vitest run"\n  }\n}\n'

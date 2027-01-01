@@ -10,6 +10,7 @@
 // has about as many pixels as a phone's whole width, so the comparison comes
 // closer, until the car fills the picture and the difference shows.
 
+import { phone } from "./phone.ts";
 import type { Screen } from "./player.ts";
 import { play } from "./player.ts";
 import type { Scene } from "./scenes.ts";
@@ -31,7 +32,6 @@ const PHONE_PACE = 0.65;
 /** How much closer a phone looks, and at what: the car. */
 const CLOSER = 3;
 const CAR = 0.82;
-const phone = matchMedia("(max-width: 759px)");
 
 const between = (a: Box, b: Box, t: number): Box => ({
   x: a.x + (b.x - a.x) * t,

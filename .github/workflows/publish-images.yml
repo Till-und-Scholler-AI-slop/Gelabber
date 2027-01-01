@@ -46,19 +46,8 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
           persist-credentials: false
-      # Docker pulls docker.io images through mirror.gcr.io and falls back to
-      # Docker Hub when the mirror lacks one: Docker Hub limits and at times
-      # refuses GitHub's shared runner addresses (GEL-621). Before any
-      # container starts, since the restart stops them.
       - name: Docker Hub through mirror.gcr.io
-        run: |
-          set -euo pipefail
-          config=/etc/docker/daemon.json
-          current='{}'
-          if [ -s "$config" ]; then current="$(sudo cat "$config")"; fi
-          jq '."registry-mirrors" = ["https://mirror.gcr.io"]' <<<"$current" | sudo tee "$config" >/dev/null
-          sudo systemctl restart docker
-          docker info --format '{{json .RegistryConfig.Mirrors}}'
+        run: .github/workflows/scripts/docker-hub-mirror.sh
       - name: Image names and OCI metadata
         env:
           SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
@@ -86,6 +75,18 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      # The web image's build compresses the new entry files against these
+      # (GEL-1061). Without them, or with some missing, it only has fewer
+      # differences to send.
+      - name: Entry files of the last releases
+        if: matrix.name == 'web'
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p previous-web
+          python3 .github/workflows/scripts/previous_web_files.py previous-web
       - name: Build SHA image
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -95,6 +96,7 @@ jobs:
           push: true
           provenance: false
           tags: ${{ env.GHCR_IMAGE }}:${{ env.IMAGE_TAG }}
+          build-contexts: ${{ matrix.name == 'web' && 'previous=previous-web' || '' }}
           build-args: |
             OCI_REVISION=${{ env.SOURCE_SHA }}
             OCI_VERSION=${{ env.GELABBER_VERSION }}

@@ -9,7 +9,6 @@ import { randomUuid } from "../lib/uuid.ts";
 import { useAccountThemes } from "./account.ts";
 import { chooseTheme, saveTheme } from "./device.ts";
 import { MAX_THEMES, type ThemeDefinition } from "./model.ts";
-import { themeTitle } from "./presets.ts";
 import {
   closeDraft,
   endThemePreview,
@@ -26,7 +25,7 @@ export async function keepFileTheme(theme: ThemeDefinition): Promise<void> {
   }
   const before = useThemePreview.getState().preview;
   if (await saveTheme({ ...theme, id: `custom-${randomUuid()}` }))
-    kept(before, translate(themes, "notice.applied", { name: theme.name }));
+    kept(before, translate(themes, "notice.saved"));
   else notKept();
 }
 
@@ -36,9 +35,8 @@ export async function keepPreview(): Promise<void> {
   if (preview?.kind === "file") return keepFileTheme(preview.theme);
   if (preview?.kind === "listed") {
     const { doc } = useAccountThemes.getState();
-    const name = themeTitle(preview.id, doc);
     if (await chooseTheme(preview.id, doc))
-      kept(preview, translate(themes, "notice.applied", { name }));
+      kept(preview, translate(themes, "notice.saved"));
     else notKept();
   } else if (preview && draft) {
     if (await saveTheme(draft.theme)) {

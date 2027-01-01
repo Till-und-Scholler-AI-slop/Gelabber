@@ -100,6 +100,7 @@ describe("a share and the session", () => {
   it("waits for a sign-in while signed out", async () => {
     signIn(null);
     stop = followShare();
+    expect((await waitingShare(null))?.text).toBe("Hallo");
     signIn("ada");
     await expect.poll(() => waitingShare("bea")).toBeNull();
   });

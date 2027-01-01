@@ -19,6 +19,7 @@ use uuid::Uuid;
 use super::access::Operator;
 use super::accounts::{PAGE, offset};
 use super::audit::{self, Action, Targets};
+use super::reports::{Person, person};
 use crate::auth::{self, validate};
 use crate::error::{ApiError, FieldErrors};
 use crate::json::Body;
@@ -38,13 +39,6 @@ pub fn router() -> axum::Router<AppState> {
     axum::Router::new()
         .route("/api/operator/invitations", get(list).post(create))
         .route("/api/operator/invitations/{id}", delete(revoke))
-}
-
-/// Someone an invitation names: who created it, who used it.
-#[derive(Debug, Serialize)]
-pub struct Person {
-    pub id: Uuid,
-    pub name: String,
 }
 
 /// One invitation as the operator sees it.
@@ -92,10 +86,6 @@ impl InvitationRow {
             "expired"
         } else {
             "open"
-        };
-        let person = |id: Option<Uuid>, name: Option<String>| match (id, name) {
-            (Some(id), Some(name)) => Some(Person { id, name }),
-            _ => None,
         };
         Invitation {
             link: format!("{base}/register?invitation={}", self.code),
@@ -371,7 +361,7 @@ async fn has_account(conn: &mut PgConnection, email: &str) -> Result<bool, ApiEr
     .await?)
 }
 
-/// Inserts the row with a fresh code; a code collision (≈5·10¹⁷ codes)
+/// Inserts the row with a fresh code; a code collision (≈8·10¹⁷ codes)
 /// is retried.
 async fn insert(
     conn: &mut PgConnection,

@@ -135,6 +135,29 @@ describe("manual presence", () => {
     });
   });
 
+  // GEL-824
+  it("goes back to what the server has when two choices in a row fail", async () => {
+    request.mockResolvedValueOnce({ mode: "invisible", until: null });
+    await setPresenceMode("invisible");
+    request.mockRejectedValue(new Error("offline"));
+    const first = setPresenceMode("dnd");
+    const second = setPresenceMode("idle");
+    await expect(first).rejects.toThrow("offline");
+    await expect(second).rejects.toThrow("offline");
+    expect(usePresenceMode.getState().mode).toBe("invisible");
+    expect(isDoNotDisturb()).toBe(false);
+  });
+
+  it("goes back to an earlier choice the server saved meanwhile", async () => {
+    request.mockResolvedValueOnce({ mode: "dnd", until: null });
+    request.mockRejectedValueOnce(new Error("offline"));
+    const first = setPresenceMode("dnd");
+    const second = setPresenceMode("idle");
+    await first;
+    await expect(second).rejects.toThrow("offline");
+    expect(usePresenceMode.getState().mode).toBe("dnd");
+  });
+
   it("lets only the newest choice speak", async () => {
     let first!: (value: unknown) => void;
     request.mockReturnValueOnce(

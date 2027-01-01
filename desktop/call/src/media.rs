@@ -2,12 +2,12 @@
 //! sounds, recovery) and mediasoupConnection.ts (device, transports,
 //! producers, consumers) over gelabber-media-core.
 //!
-//! Ordering rules from the Tauri app's media.rs: `produce` and `consume`
-//! block until the transport's CONNECT/PRODUCE requests are answered, so
-//! they run on blocking threads and the answers come from the runtime;
-//! every request gets an answer (a refusal once the seat is gone), or the
-//! transport's lock would stay held; a consumer gets its video sink before
-//! it is resumed (`consumerReady`), so its first key frame is not lost.
+//! Ordering rules: `produce` and `consume` block until the transport's
+//! CONNECT/PRODUCE requests are answered, so they run on blocking threads
+//! and the answers come from the runtime; every request gets an answer (a
+//! refusal once the seat is gone), or the transport's lock would stay held;
+//! a consumer gets its video sink before it is resumed (`consumerReady`),
+//! so its first key frame is not lost.
 
 mod camera_preview;
 mod voice;
@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 use gelabber_client::{
     AudioQuality, Client, GatewayEvent, LiveLimit, ServerFrame, SigFrame, SigKind, VoiceRights,
 };
+use gelabber_i18n::call as texts;
 use gelabber_media_core as core;
 use parking_lot::Mutex;
 use serde_json::{Value, json};
@@ -33,10 +34,10 @@ use crate::left_call::{LeftCall, Place};
 use crate::live_causes::LIMIT_SEND;
 use crate::logic::{self, Kind};
 use crate::program_volumes::{self, Wanted};
-use crate::socket::{MediaError, MediaSocket, SocketEvent};
+use crate::socket::{Heard, MediaError, MediaSocket, SocketEvent};
 use crate::{
     CallSettings, CallState, CallStatus, Device, Devices, Frame, Inner, LiveApp, LiveSeat,
-    LiveSound, LiveSource, MicStatus, MicTestPhase, Participant, Sound, VideoKey, VideoRequest,
+    LiveSound, MicStatus, MicTestPhase, Participant, Sound, VideoKey, VideoRequest,
 };
 
 pub(crate) use camera_preview::set as preview_camera;
@@ -64,8 +65,11 @@ const BACKGROUND_POLL: Duration = Duration::from_millis(250);
 const PICKER_POLL: Duration = Duration::from_millis(250);
 const FIRST_PICTURE: Duration = Duration::from_secs(5);
 const FIRST_PICTURE_POLL: Duration = Duration::from_millis(50);
+/// `consumerReady` and `consumerFailed` requests open at once: the socket and
+/// the media server refuse more than 64 of all kinds.
+const CONSUMER_REQUESTS: usize = 32;
 /// How often the quality bars are measured, on a speaking poll.
-const QUALITY_PERIOD: Duration = Duration::from_secs(2);
+const QUALITY_PERIOD: Duration = Duration::from_millis(crate::diagnostics::INTERVAL_MS);
 
 #[derive(Default)]
 pub(crate) struct Media {
@@ -568,7 +572,7 @@ pub(crate) fn renew_seat(inner: &Arc<Inner>) {
     }
 }
 
-pub(crate) fn start_live(inner: &Arc<Inner>, source: LiveSource) {
+pub(crate) fn start_live(inner: &Arc<Inner>, with_audio: bool) {
     let Some(session) = inner.media.current() else {
         return;
     };
@@ -576,7 +580,6 @@ pub(crate) fn start_live(inner: &Arc<Inner>, source: LiveSource) {
         return;
     }
     inner.write(|s| s.live = true);
-    let LiveSource::Screen { with_audio } = source;
     spawn(inner, async move { session.start_screen(with_audio).await });
 }
 
@@ -848,7 +851,7 @@ fn note_microphone(state: &mut CallState, levels: &Value) {
     state.raw_microphone_failed = failed("rawInput");
 }
 
-/// `selectInput`: the chosen microphone, else the system's when that one
+/// The chosen microphone, else the system's when that one
 /// does not open; returns the one in use ("" the system's).
 fn select_input(engine: &core::Engine, id: &str) -> Result<String, String> {
     match engine.configure_audio(&json!({ "input": id })) {
@@ -884,12 +887,12 @@ pub(crate) fn dismiss_silent_mic(inner: &Arc<Inner>) {
     }
 }
 
-/// How often the microphone test reads the meters (`POLL_MS`).
+/// How often the microphone test reads the meters.
 const MIC_TEST_POLL: Duration = Duration::from_millis(80);
-/// A capture that delivers no block for this long has failed (`STALL_MS`).
+/// A capture that delivers no block for this long has failed.
 const MIC_TEST_STALL: Duration = Duration::from_millis(2000);
 
-/// `createNativeMicrophoneTest`: the core captures and processes without
+/// The microphone test: the core captures and processes without
 /// a call; its meters every 80 ms until the turn moves on.
 pub(crate) fn start_mic_test(inner: &Arc<Inner>, turn: u64) {
     let call = Arc::downgrade(inner);
@@ -934,7 +937,7 @@ pub(crate) fn start_mic_test(inner: &Arc<Inner>, turn: u64) {
         .flatten();
         let (engine, device) = match started {
             Some(Ok(started)) => started,
-            _ => return fail(&inner, logic::mic_test_failed()),
+            _ => return fail(&inner, texts::mic_test_failed()),
         };
         if inner.mic_test_turn() != turn {
             end_mic_test(inner, engine).await;
@@ -957,7 +960,7 @@ pub(crate) fn start_mic_test(inner: &Arc<Inner>, turn: u64) {
             let reader = engine.clone();
             let levels = blocking(move || reader.audio_levels()).await;
             let Some(Ok(levels)) = levels else {
-                fail(&inner, logic::mic_test_no_levels());
+                fail(&inner, texts::mic_test_no_levels());
                 return end_mic_test(inner, engine).await;
             };
             if inner.mic_tape.lock().is_full() {
@@ -979,7 +982,7 @@ pub(crate) fn start_mic_test(inner: &Arc<Inner>, turn: u64) {
                     t.noise_filter = logic::noise_filter_levels(&levels);
                 });
             } else if now.duration_since(moved) >= MIC_TEST_STALL {
-                fail(&inner, logic::mic_test_stalled());
+                fail(&inner, texts::mic_test_stalled());
                 return end_mic_test(inner, engine).await;
             }
         }
@@ -1147,6 +1150,7 @@ pub(crate) fn on_gateway(inner: &Arc<Inner>, event: &GatewayEvent) {
     }
     match event {
         GatewayEvent::Ready => session.on_ready(),
+        GatewayEvent::PathDoubt => session.probe_media(),
         GatewayEvent::Frame(ServerFrame::Sig(sig)) => session.on_sig(sig),
         GatewayEvent::Frame(ServerFrame::Err { e, r, s, c }) => {
             // The reason is a code of its own, with its own sentence.
@@ -1430,8 +1434,8 @@ impl Session {
             Some(Err(e)) => {
                 tracing::warn!("media engine: {e}");
                 let message = match e {
-                    core::Error::NoAudioDevice => logic::no_audio_device().to_owned(),
-                    e => logic::engine_failed(&e.to_string()),
+                    core::Error::NoAudioDevice => texts::no_audio_device().to_owned(),
+                    e => texts::engine_failed(&e.to_string()),
                 };
                 self.give_up(Leave::Refused(message));
                 return;
@@ -1450,12 +1454,13 @@ impl Session {
         }
         if !self.fake && !settings.output.is_empty() {
             options["output"] = settings.output.clone().into();
-            options["inputGain"] = settings.input_gain.clamp(0.0, 2.0).into();
         }
         let _ = blocking(move || {
             prepare_microphone(&engine, &settings);
-            if options != json!({}) {
-                let _ = engine.configure_audio(&options);
+            if options != json!({})
+                && let Err(e) = engine.configure_audio(&options)
+            {
+                tracing::debug!("audio devices: {e}");
             }
         })
         .await;
@@ -1481,6 +1486,9 @@ impl Session {
             Err(error) => {
                 let code = error.code();
                 let transient = matches!(code, "network" | "timeout" | "internal" | "rate_limited");
+                if code == "timeout" {
+                    client.check_gateway();
+                }
                 if transient {
                     self.live_renewal_failed();
                     self.schedule_rebuild(generation);
@@ -1570,9 +1578,11 @@ impl Session {
             pending: Mutex::new(HashSet::new()),
             queued: Mutex::new(Vec::new()),
             consume_lock: tokio::sync::Mutex::new(()),
+            consumer_requests: tokio::sync::Semaphore::new(CONSUMER_REQUESTS),
             codecs: Mutex::new(None),
             states: Mutex::new(HashMap::new()),
             closed: AtomicBool::new(false),
+            heard: Mutex::default(),
             runtime: tokio::runtime::Handle::current(),
         });
         {
@@ -1625,25 +1635,16 @@ impl Session {
             s.watch_supported = true;
             s.live_seat = logic::seat_for_live(may_go_live);
         });
-        let watching: Vec<Uuid> = self.st.lock().watching.iter().copied().collect();
-        for user in watching {
-            let _ = sock
-                .request("w", json!({ "u": user, "k": "s", "on": true }))
-                .await;
-        }
-        // Best effort: without an answer the Lives play as their owners set
-        // them.
-        let view_modes: Vec<(Uuid, bool)> = self
-            .st
-            .lock()
-            .view_modes
-            .iter()
-            .map(|(u, s)| (*u, *s))
-            .collect();
-        for (user, sharp) in view_modes {
-            let _ = sock
-                .request("viewMode", json!({ "u": user, "sharp": sharp }))
-                .await;
+        // Queued under the lock, as `set_watch` and `view_mode` do: a change
+        // made meanwhile goes out after these (GEL-819).
+        {
+            let st = self.st.lock();
+            for user in &st.watching {
+                seat.queue_watch(*user, true);
+            }
+            for (user, sharp) in &st.view_modes {
+                seat.queue("viewMode", json!({ "u": user, "sharp": sharp }));
+            }
         }
         tokio::spawn(self.clone().ticker(generation));
         self.publish_all(&seat).await;
@@ -1660,7 +1661,7 @@ impl Session {
         if let Some(mic) = mic {
             let paused = self.inner().is_some_and(|i| i.read(CallState::mic_closed));
             self.apply_local_audio();
-            match seat.publish(Kind::A, &mic, None, paused).await {
+            match seat.publish(Kind::A, &mic, paused).await {
                 Ok(()) => self.announce(Kind::A, true),
                 Err(e) => return self.mic_not_sent(seat, &e),
             }
@@ -1681,7 +1682,7 @@ impl Session {
     /// already; whether it went out. A capture stopped meanwhile is taken
     /// back, one the server refuses stops with a word.
     async fn send_video(self: &Arc<Self>, seat: &Arc<Seat>, kind: Kind, local: &Local) -> bool {
-        match seat.publish(kind, local, None, false).await {
+        match seat.publish(kind, local, false).await {
             Ok(()) => {
                 let kept = self.keep_published(seat, kind, local.epoch).await;
                 self.announce_once(kept, kind);
@@ -1701,7 +1702,7 @@ impl Session {
         let Some(audio) = audio.filter(|a| a.epoch == epoch) else {
             return;
         };
-        match seat.publish(Kind::Sa, &audio, None, false).await {
+        match seat.publish(Kind::Sa, &audio, false).await {
             Ok(()) => {
                 let kept = self.keep_published(seat, Kind::Sa, epoch).await;
                 self.announce_once(kept, Kind::Sa);
@@ -1831,19 +1832,16 @@ impl Session {
                 if self.live()
                     && let Some(inner) = self.inner()
                 {
-                    let denied = logic::mic_refused(&e);
-                    inner.write(|s| {
-                        s.mic = if denied {
-                            MicStatus::Denied
-                        } else {
-                            MicStatus::Unavailable
-                        };
-                    });
-                    inner.notify(if denied {
-                        logic::mic_denied()
+                    let (status, words) = if logic::mic_refused(&e) {
+                        (MicStatus::Denied, texts::mic_denied())
                     } else {
-                        logic::mic_not_found()
-                    });
+                        (MicStatus::Unavailable, texts::mic_not_found())
+                    };
+                    // Another try that ends as the last one says nothing new.
+                    if inner.read(|s| s.mic != status) {
+                        inner.write(|s| s.mic = status);
+                        inner.notify(words);
+                    }
                 }
                 return None;
             }
@@ -1932,7 +1930,7 @@ impl Session {
         self.apply_local_audio();
         if let Some(seat) = self.seat() {
             let paused = self.inner().is_some_and(|i| i.read(CallState::mic_closed));
-            match seat.publish(Kind::A, &mic, None, paused).await {
+            match seat.publish(Kind::A, &mic, paused).await {
                 Ok(()) => self.announce(Kind::A, true),
                 Err(e) => self.mic_not_sent(&seat, &e),
             }
@@ -1950,7 +1948,7 @@ impl Session {
                     && self.live()
                 {
                     if self.st.lock().mic.is_some() {
-                        inner.notify(logic::mic_switch_failed());
+                        inner.notify(texts::mic_switch_failed());
                     } else {
                         let denied = logic::mic_refused(&e);
                         inner.write(|s| {
@@ -1996,7 +1994,7 @@ impl Session {
         self.apply_local_audio();
         if let Some(seat) = self.seat() {
             let paused = self.inner().is_some_and(|i| i.read(CallState::mic_closed));
-            if let Err(e) = seat.publish(Kind::A, &local, None, paused).await {
+            if let Err(e) = seat.publish(Kind::A, &local, paused).await {
                 self.mic_not_sent(&seat, &e);
             }
         }
@@ -2080,7 +2078,7 @@ impl Session {
                     }
                     inner.drop_frame(VideoKey::camera(self.me));
                     self.publish_participants();
-                    inner.notify(logic::camera_unavailable());
+                    inner.notify(texts::camera_unavailable());
                 }
                 return;
             }
@@ -2199,7 +2197,7 @@ impl Session {
             }
             state = source.state().unwrap_or(Value::Null);
         }
-        // `screenCancelled` of capture.ts: a failure after the picker was up
+        // A failure after the picker was up
         // counts as a cancel; one before it gets the message without reason.
         match state["state"].as_str() {
             Some("live") => {
@@ -2239,7 +2237,7 @@ impl Session {
         let picked = self.pick_screen(&engine, &settings, wanted).await;
         let failed = || {
             if wanted(&self.st.lock()) {
-                inner.notify(logic::source_switch_failed());
+                inner.notify(texts::source_switch_failed());
             }
         };
         let Picked { source, app, .. } = match picked {
@@ -2274,7 +2272,7 @@ impl Session {
         };
         // Without a seat, the next one sends what is current then.
         if let Some(seat) = self.seat() {
-            match seat.publish(Kind::S, &new, None, false).await {
+            match seat.publish(Kind::S, &new, false).await {
                 Ok(()) => {
                     let kept = self.keep_published(&seat, Kind::S, new.epoch).await;
                     self.announce_once(kept, Kind::S);
@@ -2288,7 +2286,7 @@ impl Session {
                     if st.screen_turn == live && st.screen.is_some() {
                         st.screen = Some(old);
                         drop(st);
-                        inner.notify(logic::source_switch_failed());
+                        inner.notify(texts::source_switch_failed());
                     } else {
                         drop(st);
                         drop_source(old.source);
@@ -2467,7 +2465,7 @@ impl Session {
         self.publish_participants();
     }
 
-    /// `addLocalSourceAudio`: the chosen application's sound joins the
+    /// The chosen application's sound joins the
     /// running Live, under its epoch.
     async fn add_live_sound(self: &Arc<Self>, turn: u64) {
         let Some(inner) = self.inner() else { return };
@@ -2530,7 +2528,7 @@ impl Session {
         if !seat.producers.lock().contains_key(&Kind::S) {
             return;
         }
-        match seat.publish(Kind::Sa, &audio, None, false).await {
+        match seat.publish(Kind::Sa, &audio, false).await {
             Ok(()) => {
                 // Switched off while it went up: the others never hear of it.
                 let (now, newer) = {
@@ -2606,8 +2604,8 @@ impl Session {
                     seat.apply_parameters().await;
                 }
             }
-            // The sound can end on its own (the application quit); the
-            // picture goes on.
+            // The sound can end on its own (the application quit) and come
+            // back (GEL-827); the picture goes on.
             let audio = self
                 .st
                 .lock()
@@ -2618,17 +2616,12 @@ impl Session {
                 && let Ok(state) = audio.state()
                 && let Some(inner) = self.inner()
             {
-                let ended = state["state"].as_str().is_some_and(|st| st != "live");
-                // `noteSilentSource`: a chosen application that plays nothing.
+                let live = state["state"].as_str().is_none_or(|st| st == "live");
+                // A chosen application that plays nothing.
                 let silent = logic::silent_app(&app, state["streams"].as_u64(), &mut quiet);
                 inner.write(|s| {
-                    if !matches!(s.live_sound, LiveSound::Sharing | LiveSound::Silent(_)) {
-                        return;
-                    }
-                    if ended {
-                        s.live_sound = LiveSound::Ended;
-                    } else if let Some(silent) = silent {
-                        s.live_sound = silent.map_or(LiveSound::Sharing, LiveSound::Silent);
+                    if let Some(sound) = logic::polled_sound(&s.live_sound, live, silent) {
+                        s.live_sound = sound;
                     }
                 });
             }
@@ -2980,7 +2973,10 @@ impl Session {
         // The new seat's replay says them again.
         inner.write(|s| s.live_causes.forget_owner_limits());
         self.publish_participants();
-        if !keep_media {
+        if keep_media {
+            // What cost the gateway its socket may have taken this one too.
+            self.probe_media();
+        } else {
             // A rebuild that waits goes ahead now: the way back is open.
             let wake = self.st.lock().rebuild_wake.take();
             match wake {
@@ -3247,7 +3243,7 @@ impl Session {
             inner
                 .runtime()
                 .spawn(async move { session.stop_video(Kind::S).await });
-            inner.notify(logic::live_forbidden_message());
+            inner.notify(texts::live_not_allowed());
         }
     }
 
@@ -3384,6 +3380,7 @@ impl Session {
             return;
         }
         inner.write(|s| s.status = CallStatus::Reconnecting);
+        self.probe_media();
         let token = {
             let mut st = self.st.lock();
             if st.recovery.contains_key(direction) {
@@ -3429,6 +3426,32 @@ impl Session {
         });
     }
 
+    /// The path to the media server is in doubt: a seat whose connection
+    /// brings nothing any more is made anew at once (GEL-1108). The gateway's
+    /// socket may be dead as well.
+    fn probe_media(self: &Arc<Self>) {
+        let (Some(inner), Some(seat)) = (self.inner(), self.seat()) else {
+            return;
+        };
+        let session = self.clone();
+        inner.runtime().spawn(async move {
+            let received = || {
+                let seat = seat.clone();
+                async move { blocking(move || seat.received()).await.unwrap_or_default() }
+            };
+            let probing = seat.heard.lock().probing();
+            if seat.sock.survives(probing, received).await {
+                return;
+            }
+            if let Some(inner) = session.inner().filter(|_| session.live()) {
+                tracing::debug!("media connection silent, a new seat");
+                inner.client().http().line_lost();
+                inner.client().check_gateway();
+                session.schedule_rebuild(seat.generation);
+            }
+        });
+    }
+
     /// A new seat asked for with "Neu beitreten" did not come (GEL-234):
     /// says so once, while the next try runs.
     fn live_renewal_failed(&self) {
@@ -3437,7 +3460,7 @@ impl Session {
         };
         if inner.read(|s| s.live_seat) == LiveSeat::Renewing {
             inner.write(|s| s.live_seat = LiveSeat::Outdated);
-            inner.notify(logic::live_rejoin_failed());
+            inner.notify(texts::live_rejoin_failed());
         }
     }
 
@@ -3717,14 +3740,15 @@ impl Session {
                 logic::Speaking::level(meters["processed"].as_f64().unwrap_or(0.0), moved),
             ));
         }
-        let voices: Vec<(String, Uuid, Arc<Mutex<core::Consumer>>)> = seat
+        let sounds: Vec<(String, Kind, Uuid, Arc<Mutex<core::Consumer>>)> = seat
             .consumers
             .lock()
             .iter()
-            .filter(|(_, r)| r.k == Kind::A && !r.paused)
-            .map(|(id, r)| (id.clone(), r.owner, r.consumer.clone()))
+            .filter(|(_, r)| matches!(r.k, Kind::A | Kind::Sa) && !r.paused)
+            .map(|(id, r)| (id.clone(), r.k, r.owner, r.consumer.clone()))
             .collect();
-        for (id, owner, consumer) in voices {
+        let mut lives = HashMap::new();
+        for (id, kind, owner, consumer) in sounds {
             let stats = consumer.lock().stats();
             let Ok(stats) = stats else { continue };
             let samples = stats["samplesPlayed"].as_u64().unwrap_or(0);
@@ -3745,9 +3769,14 @@ impl Session {
                     level = logic::bitrate_level(bytes.saturating_sub(before), seconds);
                 }
             }
-            levels.push((owner, level));
+            // Only a voice makes its person speak.
+            if kind == Kind::Sa {
+                lives.insert(owner, level as f32);
+            } else {
+                levels.push((owner, level));
+            }
         }
-        inner.set_levels(levels.iter().map(|(u, l)| (*u, *l as f32)).collect());
+        inner.set_levels(levels.iter().map(|(u, l)| (*u, *l as f32)).collect(), lives);
         let speaking: HashSet<Uuid> = {
             let mut st = self.st.lock();
             for (user, level) in levels {
@@ -3797,6 +3826,7 @@ impl Session {
                 return;
             }
             let stats = logic::merge_stats(&answers);
+            seat.heard.lock().round(logic::received_bytes(&stats));
             let rtt = logic::transport_rtt_ms(&stats);
             let (lost, received) = logic::audio_packets(&stats);
             let loss = {
@@ -3904,7 +3934,7 @@ impl Session {
         inner.client().voice_live_limit(limit);
     }
 
-    /// One diagnostics sample (`sampleConnection`): the transports' pair,
+    /// One diagnostics sample: the transports' pair,
     /// each producer's and consumer's flows.
     fn sample(&self, inner: &Inner, seat: &Seat, transport_stats: &Value) -> crate::Connection {
         use crate::diagnostics::{self, Sample};
@@ -4098,8 +4128,8 @@ fn frame_sink(
 
 // ------------------------------------------------------------------ seat
 
-/// A transport and the requests it still waits on (the Tauri app's
-/// `PageTransport`): each gets an answer, the server's or a refusal.
+/// A transport and the requests it still waits on: each gets an answer,
+/// the server's or a refusal.
 struct Tp {
     native: core::Transport,
     direction: &'static str,
@@ -4285,6 +4315,16 @@ fn received_pan(k: Kind, owner: Uuid, inner: &Inner, settings: &CallSettings) ->
 }
 
 impl Received {
+    /// Applies a `consumerState`.
+    fn follow(&mut self, event: &Value) {
+        if event["op"] == "consumerState"
+            && let Some(paused) = event["paused"].as_bool()
+        {
+            self.paused = paused;
+            let _ = self.consumer.lock().set_paused(paused);
+        }
+    }
+
     fn place(&self, inner: &Inner, settings: &CallSettings) {
         if self.kind == "audio" {
             let pan = received_pan(self.k, self.owner, inner, settings);
@@ -4313,6 +4353,16 @@ impl Received {
     fn volume(&self, inner: &Inner, settings: &CallSettings, deafened: bool) -> f64 {
         received_volume(self.k, self.owner, inner, settings, deafened)
     }
+}
+
+/// What came of a consumer the server announced.
+enum Made {
+    /// In `consumers`: the server may send.
+    Ready(Kind, Uuid),
+    /// The server hears of it.
+    Failed,
+    /// Closed or no longer wanted.
+    Dropped,
 }
 
 pub(crate) struct Seat {
@@ -4350,11 +4400,15 @@ pub(crate) struct Seat {
     pending: Mutex<HashSet<String>>,
     /// Events before the receive transport exists.
     queued: Mutex<Vec<Value>>,
+    /// The core takes consumers one by one; the server is told beside it.
     consume_lock: tokio::sync::Mutex<()>,
+    consumer_requests: tokio::sync::Semaphore,
     /// What every receiver decodes: codecs and revision.
     codecs: Mutex<Option<(Vec<String>, u64)>>,
     states: Mutex<HashMap<&'static str, String>>,
     closed: AtomicBool,
+    /// Whether sound or pictures came lately.
+    heard: Mutex<Heard>,
     runtime: tokio::runtime::Handle,
 }
 
@@ -4422,6 +4476,14 @@ impl Seat {
             .get(direction)
             .cloned()
             .unwrap_or_else(|| "new".into())
+    }
+
+    /// The media bytes that arrived so far.
+    fn received(&self) -> u64 {
+        let Some(recv) = self.recv.lock().clone() else {
+            return 0;
+        };
+        logic::received_bytes(&recv.native.stats().unwrap_or_default())
     }
 
     /// Ends the seat: every request refused, `l` to the server, and the
@@ -4519,7 +4581,7 @@ impl Seat {
             }
             let local = session.st.lock().local(kind).cloned();
             let Some(local) = local else { continue };
-            if self.publish(kind, &local, None, false).await.is_err() || kind == Kind::V {
+            if self.publish(kind, &local, false).await.is_err() || kind == Kind::V {
                 continue;
             }
             // The server ended the Live's sound with its parent.
@@ -4529,7 +4591,7 @@ impl Seat {
             }
             let audio = session.st.lock().screen_audio.clone();
             if let Some(audio) = audio {
-                let _ = self.publish(Kind::Sa, &audio, None, false).await;
+                let _ = self.publish(Kind::Sa, &audio, false).await;
             }
         }
     }
@@ -4635,10 +4697,9 @@ impl Seat {
         self: &Arc<Self>,
         kind: Kind,
         local: &Local,
-        parent: Option<String>,
         paused: bool,
     ) -> Result<(), MediaError> {
-        let result = self.publish_now(kind, local, parent, paused).await;
+        let result = self.publish_now(kind, local, paused).await;
         // `close` cannot take the send transport while a publication holds
         // it: the last one out frees it, off the runtime.
         if self.closed.load(Ordering::Acquire)
@@ -4654,7 +4715,6 @@ impl Seat {
         self: &Arc<Self>,
         kind: Kind,
         local: &Local,
-        parent: Option<String>,
         paused: bool,
     ) -> Result<(), MediaError> {
         let mut send = self.send.lock().await;
@@ -4688,10 +4748,12 @@ impl Seat {
             ("audio/opus".to_owned(), false)
         };
         let same = !kind.video() || self.keeps_codec(kind, settings.video);
-        let replace = self.producers.lock().get(&kind).and_then(|h| {
-            (same && h.epoch == local.epoch).then(|| (h.producer.clone(), h.id.clone()))
-        });
-        if let Some((producer, _)) = replace {
+        let replace = self
+            .producers
+            .lock()
+            .get(&kind)
+            .and_then(|h| (same && h.epoch == local.epoch).then(|| h.producer.clone()));
+        if let Some(producer) = replace {
             let source = local.source.clone();
             let swapped = producer.clone();
             let replaced = blocking(move || swapped.lock().replace_source(&source)).await;
@@ -4725,7 +4787,7 @@ impl Seat {
                     .ok_or_else(|| MediaError::new("missing_parent"))?;
                 Some(screen.id.clone())
             }
-            _ => parent,
+            _ => None,
         };
         if send.is_none() {
             let tp = self.make_transport(core::Direction::Send).await?;
@@ -5130,28 +5192,30 @@ impl Seat {
             }
             let runtime = self.runtime.clone();
             runtime.spawn(async move {
-                let _turn = self.consume_lock.lock().await;
-                self.consume(&frame).await;
+                let made = {
+                    let _turn = self.consume_lock.lock().await;
+                    self.consume(&frame).await
+                };
+                match made {
+                    Made::Ready(k, owner) => {
+                        self.consumer_ready(&id, &generation, k, owner).await;
+                    }
+                    Made::Failed => self.consumer_failed(&id, &generation).await,
+                    Made::Dropped => {}
+                }
                 self.pending.lock().remove(&key);
             });
             return;
         }
-        let paused = frame["paused"].as_bool();
         let mut consumers = self.consumers.lock();
         let Some(received) = consumers.get_mut(&id) else {
-            drop(consumers);
-            // An event for a consumer still being made: after it.
+            // For a consumer still being made: `consume` applies it, which
+            // takes the queue under the consumers' lock too.
             self.queued.lock().push(frame);
             return;
         };
-        if received.generation != generation {
-            return;
-        }
-        if op == "consumerState"
-            && let Some(paused) = paused
-        {
-            received.paused = paused;
-            let _ = received.consumer.lock().set_paused(paused);
+        if received.generation == generation {
+            received.follow(&frame);
         }
     }
 
@@ -5166,7 +5230,8 @@ impl Seat {
         }
     }
 
-    async fn consume(self: &Arc<Self>, event: &Value) {
+    /// Makes a consumer and puts it in `consumers`.
+    async fn consume(self: &Arc<Self>, event: &Value) -> Made {
         let id = event["consumerId"].as_str().unwrap_or_default().to_owned();
         let generation = event["generation"].as_str().unwrap_or_default().to_owned();
         let key = consumer_key(&id, &generation);
@@ -5174,27 +5239,29 @@ impl Seat {
             || self.removed.lock().contains(&key)
             || self.consumers.lock().contains_key(&id)
         {
-            return;
+            return Made::Dropped;
         }
         let Some(session) = self.session.upgrade() else {
-            return;
+            return Made::Dropped;
         };
-        let Some(inner) = session.inner() else { return };
+        let Some(inner) = session.inner() else {
+            return Made::Dropped;
+        };
         let k = event["k"].as_str().and_then(Kind::parse);
         let owner = event["owner"].as_str().and_then(|o| o.parse::<Uuid>().ok());
         let media = event["kind"].as_str().unwrap_or_default();
         let (Some(k), Some(owner)) = (k, owner) else {
-            return self.consumer_failed(&id, &generation).await;
+            return Made::Failed;
         };
         if media != k.media() || (k == Kind::Sa && event["parent"].as_str().is_none()) {
-            return self.consumer_failed(&id, &generation).await;
+            return Made::Failed;
         }
         // A Live no longer watched: the server closes it after the `w`.
         if !self.wanted(k, owner) {
-            return;
+            return Made::Dropped;
         }
         let Some(recv) = self.recv.lock().clone() else {
-            return;
+            return Made::Dropped;
         };
         let params = json!({
             "id": id,
@@ -5209,10 +5276,11 @@ impl Seat {
                 if let Some(Err(e)) = other {
                     tracing::debug!("consume {id}: {}", logic::for_log(&e));
                 }
-                if logic::reports_consumer_failure(self.wanted(k, owner), None) {
-                    self.consumer_failed(&id, &generation).await;
-                }
-                return;
+                return if logic::reports_consumer_failure(self.wanted(k, owner), None) {
+                    Made::Failed
+                } else {
+                    Made::Dropped
+                };
             }
         };
         let settings = inner.settings();
@@ -5236,7 +5304,7 @@ impl Seat {
         if paused {
             let _ = consumer.set_paused(true);
         }
-        let received = Received {
+        let mut received = Received {
             consumer: Arc::new(Mutex::new(consumer)),
             owner,
             k,
@@ -5251,48 +5319,65 @@ impl Seat {
             || self.removed.lock().contains(&key);
         if gone {
             std::thread::spawn(move || drop(received));
-            return;
+            return Made::Dropped;
         }
         {
             let mut consumers = self.consumers.lock();
+            // What came while it was made, before anything newer reaches it
+            // in the map (GEL-822).
+            for event in self.take_queued(&id, &generation) {
+                received.follow(&event);
+            }
             received.place(&inner, &inner.settings());
             received.duck(&session.ducking.lock());
             consumers.insert(id.clone(), received);
         }
-        let ready = self
-            .sock
-            .request(
-                "consumerReady",
-                json!({ "consumerId": id, "generation": generation }),
-            )
-            .await;
+        Made::Ready(k, owner)
+    }
+
+    /// Tells the server that a consumer is made, which starts its media.
+    async fn consumer_ready(&self, id: &str, generation: &str, k: Kind, owner: Uuid) {
+        // Closed and announced again meanwhile, `id` is another consumer.
+        let held = || {
+            self.consumers
+                .lock()
+                .get(id)
+                .is_some_and(|r| r.generation == generation)
+        };
+        let ready = {
+            let _open = self.consumer_requests.acquire().await;
+            if !held() {
+                return;
+            }
+            self.sock
+                .request(
+                    "consumerReady",
+                    json!({ "consumerId": id, "generation": generation }),
+                )
+                .await
+        };
         if let Err(e) = ready {
             tracing::debug!("consumerReady {id}: {e}");
             // Dropped here meanwhile (a watch switched off) or closed by the
             // server: no failure of this client's to count.
-            let wanted = self.wanted(k, owner)
-                && self.consumers.lock().contains_key(&id)
-                && !self.removed.lock().contains(&key);
-            self.remove_consumer(&id);
-            if !self.closed.load(Ordering::Acquire)
-                && logic::reports_consumer_failure(wanted, Some(e.code()))
-            {
-                self.consumer_failed(&id, &generation).await;
+            if !held() {
+                return;
             }
-            return;
+            self.remove_consumer(id);
+            if logic::reports_consumer_failure(self.wanted(k, owner), Some(e.code())) {
+                self.consumer_failed(id, generation).await;
+            }
         }
-        // Events that came while it was made.
-        let later: Vec<Value> = {
-            let mut queued = self.queued.lock();
-            let (mine, rest): (Vec<Value>, Vec<Value>) = queued.drain(..).partition(|q| {
-                q["consumerId"] == id.as_str() && q["generation"] == generation.as_str()
-            });
-            *queued = rest;
-            mine
-        };
-        for event in later {
-            self.clone().handle_event(event);
-        }
+    }
+
+    /// The queued events of one consumer, oldest first.
+    fn take_queued(&self, id: &str, generation: &str) -> Vec<Value> {
+        let mut queued = self.queued.lock();
+        let (mine, rest) = queued
+            .drain(..)
+            .partition(|q| q["consumerId"] == id && q["generation"] == generation);
+        *queued = rest;
+        mine
     }
 
     /// Whether this client still wants `owner`'s `k`: a Live and its sound
@@ -5307,6 +5392,7 @@ impl Seat {
     }
 
     async fn consumer_failed(&self, id: &str, generation: &str) {
+        let _open = self.consumer_requests.acquire().await;
         if self.closed.load(Ordering::Acquire) {
             return;
         }
@@ -5449,9 +5535,13 @@ async fn first_picture(source: &core::Source) -> Option<u32> {
 }
 
 #[cfg(test)]
+mod tests_consumer;
+#[cfg(test)]
 mod tests_live;
 #[cfg(test)]
 mod tests_rejoin;
+#[cfg(test)]
+mod tests_seat;
 
 #[cfg(test)]
 mod tests {
@@ -5884,11 +5974,7 @@ mod tests {
         // The servers disagree: no refusal of the person (GEL-237).
         assert_eq!(
             status,
-            CallStatus::Failed(
-                "Gelabber und der Sprachserver sind sich über deinen Sprachplatz uneinig. \
-                 Bitte erneut beitreten und dem Betreiber Bescheid geben, wenn das wieder passiert."
-                    .into()
-            )
+            CallStatus::Failed("Verbindung getrennt. Tritt noch einmal bei.".into())
         );
         assert_eq!(
             lost,
@@ -5918,7 +6004,7 @@ mod tests {
         // The media server's no, not a sign-in error.
         assert_eq!(
             call.inner.read(|s| s.status.clone()),
-            CallStatus::Failed("Der Sprachserver hat die Verbindung nicht zugelassen.".into())
+            CallStatus::Failed("Nicht verbunden. Tritt noch einmal bei.".into())
         );
     }
 
@@ -5988,7 +6074,7 @@ mod tests {
         assert!(session.stopped.load(Ordering::Acquire));
         assert_eq!(
             call.take_notices(),
-            ["Du hast in diesem Server eine Auszeit."]
+            ["Du hast auf diesem Server eine Auszeit."]
         );
     }
 
@@ -6462,7 +6548,7 @@ mod tests {
             session.on_media_error(1, "connect_timeout", logic::MediaStage::Join);
             assert_eq!(seen(), (CallStatus::Reconnecting, LiveSeat::Outdated));
         }
-        assert_eq!(call.take_notices(), [logic::live_rejoin_failed()]);
+        assert_eq!(call.take_notices(), [texts::live_rejoin_failed()]);
         assert!(call.inner.media.current().is_some(), "the same call");
         assert!(call.inner.read(|s| s.muted));
         session.stop();
@@ -6580,45 +6666,11 @@ mod tests {
             ada,
             Some(gelabber_client::TrackKind::S),
         ));
-        session.on_sig(&SigFrame {
-            t: SigKind::J,
-            s: session.server,
-            c: Some(session.channel),
-            u: Some(session.me),
-            k: None,
-            on: None,
-            m: None,
-            d: None,
-            snap: None,
-            calls: None,
-            replay: false,
-            sm: false,
-            sd: false,
-            w: None,
-            seat: None,
-            r: None,
-        });
+        session.on_sig(&sig(&session, SigKind::J, session.me, None));
         assert_eq!(watch_frames(&sent, 1), vec![(ada, true)]);
         // Only the first answer of a seat: an echo later sends nothing.
         sent.lock().clear();
-        session.on_sig(&SigFrame {
-            t: SigKind::J,
-            s: session.server,
-            c: Some(session.channel),
-            u: Some(session.me),
-            k: None,
-            on: None,
-            m: None,
-            d: None,
-            snap: None,
-            calls: None,
-            replay: false,
-            sm: false,
-            sd: false,
-            w: None,
-            seat: None,
-            r: None,
-        });
+        session.on_sig(&sig(&session, SigKind::J, session.me, None));
         // A marker behind it in the queue: whatever came is in by then.
         let marker = Uuid::from_u128(9);
         call.client().voice_watch(marker, false);
@@ -6735,22 +6787,10 @@ mod tests {
         k: Option<gelabber_client::TrackKind>,
     ) -> SigFrame {
         SigFrame {
-            t,
-            s: session.server,
             c: Some(session.channel),
             u: Some(user),
             k,
-            on: None,
-            m: None,
-            d: None,
-            snap: None,
-            calls: None,
-            replay: false,
-            sm: false,
-            sd: false,
-            w: None,
-            seat: None,
-            r: None,
+            ..SigFrame::new(t, session.server)
         }
     }
 

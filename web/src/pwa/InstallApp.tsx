@@ -1,4 +1,5 @@
 import { ChevronIcon } from "../components/Icons.tsx";
+import { SettingsFold } from "../components/SettingsRows.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { pwa } from "../i18n/catalogs/pwa.ts";
 import { DesktopApp } from "./DesktopApp.tsx";
@@ -10,13 +11,23 @@ import {
 } from "./install.ts";
 import "./install.css";
 
-/** Settings → App: the desktop app where there is one, then the web app. */
+/** Settings › App & Hilfe: the desktop app where there is one, then the web
+ * app until it is installed. */
 export function InstallApp() {
+  const t = useT(pwa);
+  const state = useInstallation();
+  if (state.installed && !state.desktop) return null;
   return (
-    <>
+    <div className="setting-group" data-setting="install">
       <DesktopApp />
-      <InstallPanel state={useInstallation()} />
-    </>
+      {state.installed ? null : (
+        <SettingsFold setting="install-web" title={t("install.disclosure")}>
+          <div className="pwa-install pwa-install--plain">
+            <InstallSteps state={state} />
+          </div>
+        </SettingsFold>
+      )}
+    </div>
   );
 }
 
@@ -64,7 +75,6 @@ function DesktopBrowserHint({ state }: { state: InstallState }) {
 
 export function InstallPanel({ state }: { state: InstallState }) {
   const t = useT(pwa);
-  const offered = state.available || state.pending;
   return (
     <section className="pwa-install" aria-label={t("install.label")}>
       <div className="pwa-install-heading">
@@ -74,6 +84,16 @@ export function InstallPanel({ state }: { state: InstallState }) {
           <p>{state.mobile ? t("install.mobile") : t("install.desktop")}</p>
         </div>
       </div>
+      <InstallSteps state={state} />
+    </section>
+  );
+}
+
+function InstallSteps({ state }: { state: InstallState }) {
+  const t = useT(pwa);
+  const offered = state.available || state.pending;
+  return (
+    <>
       {state.installed ? (
         <p role="status">{t("install.installed")}</p>
       ) : !state.secure ? (
@@ -108,6 +128,6 @@ export function InstallPanel({ state }: { state: InstallState }) {
           <p className="pwa-install-note">{t("install.online")}</p>
         </>
       )}
-    </section>
+    </>
   );
 }

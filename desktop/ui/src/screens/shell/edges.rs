@@ -28,7 +28,8 @@ const REST: f32 = 0.15;
 /// GEL-64): the same for hover, drag and keyboard focus.
 const LINE: f32 = 4.0;
 
-fn toggle_id() -> Id {
+/// The channel list's button: who closes the list goes on from there.
+pub fn toggle_id() -> Id {
     Id::unique("gelabber-channel-list-toggle")
 }
 
@@ -109,6 +110,23 @@ pub fn toggle(ui: &mut Ui, page_left: f32, top: f32) {
     record(ui, |p| p.toggle = Some(look));
 }
 
+/// The way back from a view that has the page's place, where the channel
+/// list's button is otherwise.
+pub fn back(ui: &mut Ui, page_left: f32, top: f32) {
+    let rect = Rect::from_min_size(
+        pos2(page_left + 12.0, top + (HEADER_HEIGHT - 32.0) / 2.0),
+        Vec2::splat(32.0),
+    );
+    let button = crate::widgets::IconButton::new(Icon::Back, gelabber_i18n::common::back());
+    let pressed = ui
+        .push_id("gelabber-right-back", |ui| ui.add(button.at(rect)))
+        .inner
+        .clicked();
+    if pressed {
+        layout::close_right(ui.ctx());
+    }
+}
+
 /// The channel list's right edge; `column` is the list's column (folded:
 /// none wide, at the rail's edge).
 pub fn channels(ui: &mut Ui, column: Rect, cols: Columns, open: bool) {
@@ -123,14 +141,9 @@ pub fn channels(ui: &mut Ui, column: Rect, cols: Columns, open: bool) {
     record(ui, |p| p.channels = look);
 }
 
-/// The member list's left edge in `content` (hidden: at its right end).
-pub fn members(ui: &mut Ui, content: Rect, cols: Columns, shown: bool) {
-    let x = if shown {
-        content.right() - cols.members
-    } else {
-        content.right()
-    };
-    let look = edge(ui, Side::Members, x, content.y_range(), cols.members, shown);
+/// The member list's left edge, at `x` (hidden: at the window's right end).
+pub fn members(ui: &mut Ui, x: f32, ys: egui::Rangef, cols: Columns, shown: bool) {
+    let look = edge(ui, Side::Members, x, ys, cols.members, shown);
     record(ui, |p| p.members = look);
 }
 
@@ -140,15 +153,64 @@ pub fn members(ui: &mut Ui, content: Rect, cols: Columns, shown: bool) {
 /// stage header's Chat button.
 pub fn chat(ui: &mut Ui, x: f32, ys: egui::Rangef, width: f32, max: f32, plan: chat::Plan) {
     let id = chat_edge_id();
-    let drag_id = id.with("drag");
+    let label = gelabber_i18n::voice::chat_edge_label();
+    let moved = splitter(ui, id, label, x, ys, width);
+    if let Some((from, by)) = moved.drag {
+        match layout::chat_drag_width(from, by, max) {
+            Some(next) => layout::set_chat_width(ui.ctx(), Some(next)),
+            None => {
+                ui.data_mut(|d| d.remove::<Drag>(drag_id(id)));
+                chat::set_shown(ui.ctx(), plan, false);
+            }
+        }
+    }
+    if moved.reset {
+        layout::set_chat_width(ui.ctx(), None);
+    }
+    for key in &moved.keys {
+        match layout::chat_edge_key(*key, width, max) {
+            Some(Some(next)) => layout::set_chat_width(ui.ctx(), Some(next)),
+            Some(None) => {
+                chat::set_shown(ui.ctx(), plan, false);
+                ui.memory_mut(|m| m.request_focus(chat::toggle_id()));
+            }
+            None => {}
+        }
+    }
+    let look = moved.look(ui, x, ys);
+    record(ui, |p| p.chat = Some(look));
+}
+
+#[derive(Clone, Copy)]
+struct Drag {
+    x: f32,
+    width: f32,
+}
+
+/// The [`Drag`] that holds the edge `id`.
+fn drag_id(id: Id) -> Id {
+    id.with("drag")
+}
+
+/// What the pointer and the keyboard did with a [`splitter`].
+struct Moved {
+    response: egui::Response,
+    near: bool,
+    /// The column's width when the drag began, and how far it has gone.
+    drag: Option<(f32, f32)>,
+    /// Double-clicked: the default width.
+    reset: bool,
+    /// The splitter's keys pressed on it.
+    keys: Vec<egui::Key>,
+}
+
+/// The edge `id` at `x` of a column `width` wide now.
+fn splitter(ui: &mut Ui, id: Id, label: &str, x: f32, ys: egui::Rangef, width: f32) -> Moved {
+    let drag_id = drag_id(id);
     let rect = Rect::from_x_y_ranges((x - GRAB / 2.0)..=(x + GRAB / 2.0), ys);
     let response = ui.interact(rect, id, Sense::DRAG | Sense::FOCUSABLE);
     response.widget_info(|| {
-        let mut info = egui::WidgetInfo::labeled(
-            egui::Role::Splitter,
-            true,
-            gelabber_i18n::voice::chat_edge_label(),
-        );
+        let mut info = egui::WidgetInfo::labeled(egui::Role::Splitter, true, label);
         info.value = Some(f64::from(width));
         info
     });
@@ -161,25 +223,19 @@ pub fn chat(ui: &mut Ui, x: f32, ys: egui::Rangef, width: f32, max: f32, plan: c
     {
         ui.data_mut(|d| d.insert_temp(drag_id, Drag { x: at.x, width }));
     }
+    let mut drag = None;
     if response.dragged()
         && let Some(start) = ui.data(|d| d.get_temp::<Drag>(drag_id))
         && let Some(at) = ui.ctx().pointer_latest_pos()
     {
-        match layout::chat_drag_width(start.width, at.x - start.x, max) {
-            Some(next) => layout::set_chat_width(ui.ctx(), Some(next)),
-            None => {
-                ui.data_mut(|d| d.remove::<Drag>(drag_id));
-                chat::set_shown(ui.ctx(), plan, false);
-            }
-        }
+        drag = Some((start.width, at.x - start.x));
     }
     if response.drag_stopped() || (!response.dragged() && !ui.input(|i| i.pointer.any_down())) {
         ui.data_mut(|d| d.remove::<Drag>(drag_id));
     }
-    if near && ui.input(|i| i.pointer.button_double_clicked(PointerButton::Primary)) {
-        layout::set_chat_width(ui.ctx(), None);
-    }
+    let mut keys = Vec::new();
     if response.has_focus() {
+        // Left and Right move the edge, not egui's spatial focus.
         ui.memory_mut(|m| {
             m.set_focus_lock_filter(
                 id,
@@ -189,41 +245,35 @@ pub fn chat(ui: &mut Ui, x: f32, ys: egui::Rangef, width: f32, max: f32, plan: c
                 },
             )
         });
-        let keys = [
+        keys.extend([
             egui::Key::ArrowLeft,
             egui::Key::ArrowRight,
             egui::Key::Home,
             egui::Key::End,
             egui::Key::Enter,
-        ];
-        for key in keys {
-            if !ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, key)) {
-                continue;
-            }
-            match layout::chat_edge_key(key, width, max) {
-                Some(Some(next)) => layout::set_chat_width(ui.ctx(), Some(next)),
-                Some(None) => {
-                    chat::set_shown(ui.ctx(), plan, false);
-                    ui.memory_mut(|m| m.request_focus(chat::toggle_id()));
-                }
-                None => {}
-            }
-        }
+        ]);
+        keys.retain(|key| ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, *key)));
     }
-    let look = EdgeLook {
-        x,
-        ys,
+    Moved {
+        reset: near && ui.input(|i| i.pointer.button_double_clicked(PointerButton::Primary)),
+        response,
         near,
-        dragged: response.dragged(),
-        focused: response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()),
-    };
-    record(ui, |p| p.chat = Some(look));
+        drag,
+        keys,
+    }
 }
 
-#[derive(Clone, Copy)]
-struct Drag {
-    x: f32,
-    width: f32,
+impl Moved {
+    /// How the edge looks once its caller has acted on the move.
+    fn look(&self, ui: &Ui, x: f32, ys: egui::Rangef) -> EdgeLook {
+        EdgeLook {
+            x,
+            ys,
+            near: self.near,
+            dragged: self.response.dragged(),
+            focused: self.response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()),
+        }
+    }
 }
 
 /// `present`: the sidebar is out. Folded away, its edge goes too, unless
@@ -237,36 +287,16 @@ fn edge(
     present: bool,
 ) -> Option<EdgeLook> {
     let id = edge_id(side);
-    let drag_id = id.with("drag");
-    if !present && ui.data(|d| d.get_temp::<Drag>(drag_id)).is_none() {
+    if !present && ui.data(|d| d.get_temp::<Drag>(drag_id(id))).is_none() {
         return None;
     }
-    let rect = Rect::from_x_y_ranges((x - GRAB / 2.0)..=(x + GRAB / 2.0), ys);
-    let response = ui.interact(rect, id, Sense::DRAG | Sense::FOCUSABLE);
     let label = match side {
         Side::Channels => texts::edge_channels_label(),
         Side::Members => texts::edge_members_label(),
     };
-    response.widget_info(|| {
-        let mut info = egui::WidgetInfo::labeled(egui::Role::Splitter, true, label);
-        info.value = Some(f64::from(width));
-        info
-    });
-    let near = ui
-        .ctx()
-        .pointer_hover_pos()
-        .is_some_and(|at| rect.contains(at));
-
-    if response.drag_started()
-        && let Some(at) = response.interact_pointer_pos()
-    {
-        ui.data_mut(|d| d.insert_temp(drag_id, Drag { x: at.x, width }));
-    }
-    if response.dragged()
-        && let Some(start) = ui.data(|d| d.get_temp::<Drag>(drag_id))
-        && let Some(at) = ui.ctx().pointer_latest_pos()
-    {
-        match layout::drag_width(side, start.width, at.x - start.x) {
+    let moved = splitter(ui, id, label, x, ys, width);
+    if let Some((from, by)) = moved.drag {
+        match layout::drag_width(side, from, by) {
             None => fold(ui, side, true),
             Some(next) => {
                 fold(ui, side, false);
@@ -274,53 +304,22 @@ fn edge(
             }
         }
     }
-    if response.drag_stopped() || (!response.dragged() && !ui.input(|i| i.pointer.any_down())) {
-        ui.data_mut(|d| d.remove::<Drag>(drag_id));
-    }
-    if near && ui.input(|i| i.pointer.button_double_clicked(PointerButton::Primary)) {
+    if moved.reset {
         layout::set_width(ui.ctx(), side, None);
     }
-    if response.has_focus() {
-        // Left and Right move the edge, not egui's spatial focus.
-        ui.memory_mut(|m| {
-            m.set_focus_lock_filter(
-                id,
-                egui::EventFilter {
-                    horizontal_arrows: true,
-                    ..Default::default()
-                },
-            )
-        });
-        let keys = [
-            egui::Key::ArrowLeft,
-            egui::Key::ArrowRight,
-            egui::Key::Home,
-            egui::Key::End,
-            egui::Key::Enter,
-        ];
-        for key in keys {
-            if !ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, key)) {
-                continue;
-            }
-            match layout::edge_key(side, key, width) {
-                Some(Some(next)) => layout::set_width(ui.ctx(), side, Some(next)),
-                Some(None) => {
-                    fold(ui, side, true);
-                    if side == Side::Channels {
-                        ui.memory_mut(|m| m.request_focus(toggle_id()));
-                    }
+    for key in &moved.keys {
+        match layout::edge_key(side, *key, width) {
+            Some(Some(next)) => layout::set_width(ui.ctx(), side, Some(next)),
+            Some(None) => {
+                fold(ui, side, true);
+                if side == Side::Channels {
+                    ui.memory_mut(|m| m.request_focus(toggle_id()));
                 }
-                None => {}
             }
+            None => {}
         }
     }
-    Some(EdgeLook {
-        x,
-        ys,
-        near,
-        dragged: response.dragged(),
-        focused: response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()),
-    })
+    Some(moved.look(ui, x, ys))
 }
 
 fn fold(ui: &Ui, side: Side, folded: bool) {
@@ -347,7 +346,8 @@ pub fn paint(ui: &Ui) {
             Color32::TRANSPARENT,
             c.hover,
         );
-        ui.painter().rect_filled(t.rect, corner(7.0), fill);
+        ui.painter()
+            .rect_filled(t.rect, corner(theme.radius.sm), fill);
         if t.focused {
             crate::widgets::focus_ring(ui.painter(), t.rect, 7.0, &theme);
         }
@@ -376,7 +376,7 @@ pub fn paint(ui: &Ui) {
         let t = ui.ctx().animate_bool_with_time(
             id.with("lit"),
             on,
-            crate::theme::motion::time(ui.ctx(), crate::theme::motion::FAST),
+            crate::theme::motion::time(ui.ctx(), crate::theme::motion::FEEDBACK),
         );
         if e.near && !rest {
             ui.ctx().request_repaint_after_secs(REST);
@@ -417,9 +417,9 @@ mod tests {
         });
         assert!(layout::collapsed(&harness.ctx));
         assert!(harness.query_by_label("Breite der Kanalliste").is_none());
-        // The rail and the user panel's settings stay.
+        // The rail and the account stay.
         assert!(harness.query_by_label("Direktnachrichten").is_some());
-        assert!(harness.query_by_label("Einstellungen").is_some());
+        let _ = crate::app::testkit::account_button(&harness, "Lena");
         click(&mut harness, "Kanalliste");
         wait_for_label(&mut harness, "Übersicht");
         assert!(!layout::collapsed(&harness.ctx));
@@ -451,5 +451,37 @@ mod tests {
             crate::app::testkit::focused_label(&harness).as_deref(),
             Some("Kanalliste")
         );
+    }
+
+    /// Dragging the edge sets the list's width; far in, it folds the list.
+    #[test]
+    fn a_drag_on_the_edge_sets_the_width() {
+        let _config = TempConfig::new("edges-drag");
+        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+        let mut h = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for_label(&mut h, "Übersicht");
+        let at = h.get_by_label("Breite der Kanalliste").rect().center();
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        h.event(egui::Event::PointerMoved(at));
+        h.run_steps(2);
+        h.event(button(at, true));
+        h.run_steps(2);
+        let wider = at + egui::vec2(40.0, 0.0);
+        h.event(egui::Event::PointerMoved(wider));
+        h.run_steps(2);
+        let edge = h.get_by_label("Breite der Kanalliste").rect().center();
+        assert_eq!(edge.x, wider.x);
+        assert!(layout::sidebars(&h.ctx).sidebar.is_some());
+        let far = egui::pos2(80.0, at.y);
+        h.event(egui::Event::PointerMoved(far));
+        h.run_steps(2);
+        assert!(layout::collapsed(&h.ctx));
+        h.event(button(far, false));
+        h.run_steps(2);
     }
 }

@@ -46,6 +46,11 @@ export async function revokesSettled(serverId: string): Promise<void> {
   }
 }
 
+// Links someone may hold, whoever showed them: the overview's first steps and
+// the dialog over them can show the same one, and what is copied in one must
+// outlive the other.
+const taken = new Set<string>();
+
 export type InviteSession = {
   /** A link with these terms, an own one from before if there is one: now,
    * or once the terms rested (`wait`). */
@@ -86,18 +91,20 @@ export function inviteSession({
 }): InviteSession {
   let current: { invite: Invite; terms: InviteTerms; made: boolean } | null =
     null;
-  let handedOut = false;
   let closed = false;
   let latest = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let known: readonly Invite[] | null = null;
   let asking: Promise<readonly Invite[]> | null = null;
 
+  const dropUnseen = (link: typeof current) => {
+    if (link?.made && !taken.has(link.invite.code)) revoke(link.invite.code);
+  };
+
   const put = (invite: Invite, terms: InviteTerms, made: boolean) => {
     const previous = current;
     current = { invite, terms, made };
-    if (previous?.made && !handedOut) revoke(previous.invite.code);
-    handedOut = false;
+    dropUnseen(previous);
     shown(invite, terms, previous !== null, made);
   };
 
@@ -156,12 +163,12 @@ export function inviteSession({
       make(terms);
     },
     handOut() {
-      handedOut = true;
+      if (current) taken.add(current.invite.code);
     },
     close() {
       closed = true;
       clearTimeout(timer);
-      if (current?.made && !handedOut) revoke(current.invite.code);
+      dropUnseen(current);
       current = null;
     },
     open() {

@@ -141,35 +141,21 @@ pub(crate) fn open_message_link(ctx: &egui::Context, app: &mut AppCtx, href: &st
     }
 }
 
-/// The address of a message: its conversation's with `?m=`; a direct
-/// message has no server.
-pub(super) fn message_path(server: Option<Uuid>, channel: Uuid, message: Uuid) -> String {
-    let route = match server {
-        Some(server) => crate::route::Route::Channel(server, channel),
-        None => crate::route::Route::Dm(channel),
-    };
-    format!("{}?m={message}", route.path())
-}
-
 /// Where the reader is in the conversation: in the context shown, or in
 /// the list.
-pub(super) fn here(chat: &mut ChatState, channel: Uuid, now: f64) -> place::Place {
-    let searching = chat
-        .searches
-        .get_mut(&channel)
-        .is_some_and(|s| s.active(now));
+pub(super) fn here(chat: &ChatState, channel: Uuid) -> place::Place {
     match chat.contexts.get(&channel) {
-        Some(view) if view.query.is_some() == searching => view.place(),
-        _ => chat
+        Some(view) => view.place(),
+        None => chat
             .panes
             .get(&channel)
             .map_or(place::Place::Latest, PaneState::place),
     }
 }
 
-/// `jumpTo`: the search and the panel close; a loaded message is scrolled to, one that
-/// is not opens in its context. `from`, where the reader was, is where
-/// "Zurück zur vorherigen Stelle" goes back to.
+/// `jumpTo`: a loaded message is scrolled to, one that is not opens in its
+/// context. `from`, where the reader was, is where "Zurück zur vorherigen
+/// Stelle" goes back to.
 pub(super) fn jump_to(
     chat: &mut ChatState,
     client: &Client,
@@ -177,32 +163,28 @@ pub(super) fn jump_to(
     id: Uuid,
     from: Option<place::Place>,
 ) {
+    super::looking::stay(chat, channel);
     if let Some(from) = from {
         chat.panes.entry(channel).or_default().back.push(from);
     }
-    if let Some(s) = chat.searches.get_mut(&channel) {
-        s.text.clear();
-    }
-    chat.panes.entry(channel).or_default().panel = None;
-    let loaded = client.with_state(|s| s.messages(channel).is_some_and(|h| h.get(id).is_some()));
-    if loaded {
-        chat.contexts.remove(&channel);
-        chat.panes.entry(channel).or_default().focus = Some(id);
-    } else {
-        chat.contexts
-            .insert(channel, context::ContextState::new(id, None));
+    super::looking::show_at(chat, client, channel, id, (false, 0.0));
+}
+
+/// "Zurück zur vorherigen Stelle": the place before the last jump.
+pub(super) fn go_back(chat: &mut ChatState, client: &Client, channel: Uuid) {
+    let pane = chat.panes.entry(channel).or_default();
+    if let Some(place) = pane.back.pop() {
+        restore(chat, client, channel, place);
     }
 }
 
-/// "Zurück zur vorherigen Stelle": the place before the last jump, in the
-/// list when it holds the row, otherwise in a context around it.
-pub(super) fn go_back(chat: &mut ChatState, client: &Client, channel: Uuid) {
-    let pane = chat.panes.entry(channel).or_default();
-    let Some(place) = pane.back.pop() else {
-        return;
-    };
+/// Shows `place` again: in the list when it holds the row, otherwise in a
+/// context around it.
+pub(super) fn restore(chat: &mut ChatState, client: &Client, channel: Uuid, place: place::Place) {
     let loaded =
         |id| client.with_state(|s| s.messages(channel).is_some_and(|h| h.get(id).is_some()));
+    chat.arriving.remove(&channel);
+    let pane = chat.panes.entry(channel).or_default();
     match place::restore(place, loaded) {
         place::Restore::Latest => {
             chat.contexts.remove(&channel);
@@ -213,8 +195,9 @@ pub(super) fn go_back(chat: &mut ChatState, client: &Client, channel: Uuid) {
             pane.place_at = Some((id, offset));
         }
         place::Restore::Context { target, id, offset } => {
-            chat.contexts
-                .insert(channel, context::ContextState::at(target, id, offset));
+            let view = context::ContextState::at(target, id, offset);
+            let arriving = super::looking::Arriving::new(view, 0.0, false);
+            chat.arriving.insert(channel, arriving);
         }
     }
 }
@@ -276,7 +259,9 @@ pub(super) fn row_action(
                 .unwrap_or_default();
             react(ui.ctx(), client, pane, me, id, &emoji, add, now_t);
         }
-        RowAction::Picker(id) => pane.picker = Some(id),
+        RowAction::Picker(id) => {
+            pane.picker = Some((id, super::emoji::PickerState::short()));
+        }
         RowAction::Reply(id, quiet) => {
             let reply = client.with_state(|s| {
                 s.find_message(id)
@@ -323,22 +308,21 @@ pub(super) fn row_action(
         RowAction::ServerTag(server) => {
             crate::screens::shell::overlays::open_listing(ui.ctx(), server);
         }
-        RowAction::Reactions(id, emoji, anchor) => {
+        RowAction::Reactions(id, emoji) => {
             pane.menu = None;
-            pane.reaction_menu = Some((id, emoji, anchor));
+            pane.reactors = Some((id, emoji));
         }
         // The bar's "Löschen" (Shift on my own message), as the menu's.
         RowAction::Delete(id, skip) => {
-            if skip {
-                client.delete_message(id);
-            } else {
-                pane.confirm_delete = Some(id);
-            }
+            super::delete_question::delete(client, pane, id, skip);
         }
         RowAction::Poll(id, action) => match action {
             PollAction::Vote(answer) => client.toggle_poll_vote(id, answer),
             PollAction::Voters(answer, text) => {
                 pane.poll_voters = Some(poll_dialogs::Voters::new(id, answer, text));
+            }
+            PollAction::Peek(answer, at) => {
+                poll_dialogs::Peek::at(&mut pane.poll_peek, id, answer, at, ui.ctx());
             }
             PollAction::End => pane.confirm_end_poll = Some(id),
         },
@@ -435,7 +419,8 @@ pub(super) fn row_action(
                 return;
             };
             if leaves_nothing(client, id, draft, &pane.edit_ui.files.removed) {
-                pane.confirm_delete = Some(id);
+                super::delete_question::delete(client, pane, id, false);
+                pane.keys.edit_closed(id);
             } else if edit_error(ui.ctx(), conv, draft, &pane.edit_ui.picked).is_none()
                 && let Some((_, draft)) = pane.editing.take()
             {
@@ -563,6 +548,8 @@ pub(super) fn react(
         Some(same.emoji.clone())
     });
     let emoji = given.as_deref().unwrap_or(emoji);
+    let first = add && given.is_none();
+    super::reactions::changed(ctx, row::row_id(id), emoji, first);
     pane.intents.insert((id, emoji.to_owned()), (add, now_t));
     client.set_reaction(id, emoji, add);
     note_reaction(ctx, me, emoji, add);

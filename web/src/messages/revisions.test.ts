@@ -4,17 +4,12 @@ import { login, resetSessionForTests } from "../auth/session.ts";
 import { takeStamp } from "../auth/scope.ts";
 import { applyChannelEvent, messageQueryOptions } from "./queries.ts";
 import type { Message, MessagePage } from "./types.ts";
+import { fakeUser } from "../auth/user.testing.ts";
 
-const user = {
-  id: "revision-user",
-  name: "R",
-  username: "r",
-  username_chosen: true,
+const user = fakeUser("revision-user", "R", {
   email: "r@example.test",
-  locale: "de",
-  avatar_url: null,
   created_at: "2026-09-28T00:00:00Z",
-};
+});
 const message = (
   id: string,
   revision: number,
@@ -32,10 +27,7 @@ const message = (
   mention_everyone: false,
   attachments: [],
 });
-const json = (body: unknown) =>
-  new Response(JSON.stringify(body), {
-    headers: { "Content-Type": "application/json" },
-  });
+const json = (body: unknown) => Response.json(body);
 let client: QueryClient;
 let response: (method: string) => Response | Promise<Response>;
 function options() {
@@ -59,13 +51,6 @@ function cached() {
   return client
     .getQueryData<InfiniteData<MessagePage>>(options().queryKey)
     ?.pages.flatMap((p) => p.messages);
-}
-function held() {
-  let resolve!: (r: Response) => void;
-  const promise = new Promise<Response>((r) => {
-    resolve = r;
-  });
-  return { resolve, promise };
 }
 beforeEach(async () => {
   resetSessionForTests();
@@ -101,7 +86,7 @@ describe("durable entity revisions across REST lifetimes and transport epochs", 
   });
   it("keeps a delete floor after cancellation, cache removal, and reopening", async () => {
     await client.fetchInfiniteQuery(options());
-    const late = held();
+    const late = Promise.withResolvers<Response>();
     response = () => late.promise;
     const read = client.fetchInfiniteQuery(options()).catch(() => undefined);
     await vi.waitFor(() => expect(client.isFetching()).toBe(1));
@@ -143,7 +128,7 @@ describe("durable entity revisions across REST lifetimes and transport epochs", 
   });
   it("held stale HTTP cannot replace newer edits or revive deleted rows", async () => {
     await client.fetchInfiniteQuery(options());
-    const late = held();
+    const late = Promise.withResolvers<Response>();
     response = () => late.promise;
     const read = client.fetchInfiniteQuery(options());
     await vi.waitFor(() => expect(client.isFetching()).toBe(1));
@@ -172,7 +157,7 @@ it("HTTP edit reply with a higher revision still wins over an intervening older 
   const { MutationObserver } = await import("@tanstack/react-query");
   const { editMessageOptions } = await import("./queries.ts");
   await client.fetchInfiniteQuery(options());
-  const late = held();
+  const late = Promise.withResolvers<Response>();
   response = () => late.promise;
   const observer = new MutationObserver(
     client,
@@ -224,7 +209,7 @@ it.each([
     const { MutationObserver } = await import("@tanstack/react-query");
     const { editMessageOptions } = await import("./queries.ts");
     await client.fetchInfiniteQuery(options());
-    const late = held();
+    const late = Promise.withResolvers<Response>();
     const rest = { ...message("one", restRevision), edited_at: restTime };
     const patch = { ...message("one", 3), edited_at: patchTime };
     response = (method) =>

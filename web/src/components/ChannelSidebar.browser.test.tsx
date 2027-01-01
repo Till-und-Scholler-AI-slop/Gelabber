@@ -21,18 +21,7 @@ const fixture = vi.hoisted(() => ({
 
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-router")>()),
-  // A plain link with the row's attributes, without the router.
-  Link: (props: Record<string, unknown>) => (
-    <a
-      href="#channel"
-      {...Object.fromEntries(
-        Object.entries(props).filter(
-          ([name]) => name !== "to" && name !== "params",
-        ),
-      )}
-    />
-  ),
-  useNavigate: () => () => Promise.resolve(),
+  ...(await import("./plainLink.testing.ts")),
 }));
 vi.mock("../messages/useBadge.ts", () => ({
   useBadge: ({ channelId }: { channelId?: string }) =>
@@ -65,6 +54,8 @@ import {
   ChannelRow,
   ParticipantRowView,
 } from "./ChannelSidebar.tsx";
+import { fakeChannel, fakeServerDetail } from "../servers/fixtures.testing.ts";
+import { quietList } from "./channelList.testing.tsx";
 
 beforeEach(() => {
   fixture.badges = {};
@@ -80,50 +71,14 @@ const channel = (
   id: string,
   category_id: string | null,
   kind: Channel["kind"] = "text",
-): Channel => ({
-  id,
-  server_id: "s1",
-  category_id,
-  name: id,
-  kind,
-  created_at,
-  limited: false,
-  role_ids: [],
-  user_limit: null,
-  audio_quality: "standard",
-  topic: null,
-  content_warning: null,
-});
-const server: ServerDetail = {
-  default_notify_level: "all",
-  afk_channel_id: null,
-  afk_timeout_s: 900,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
+): Channel => fakeChannel(id, { category_id, kind, created_at });
+const server = fakeServerDetail({
   id: "s1",
   name: "Spieleabend",
   owner_id: "u1",
   created_at,
   role: "member",
   permissions: [],
-  member_permissions: [],
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
   categories: [
     {
       id: "cat",
@@ -142,15 +97,7 @@ const server: ServerDetail = {
     channel("wohnzimmer", null, "voice"),
     channel("termine", "cat"),
   ],
-  members: [],
-  roles: [],
-  emoji: [],
-  welcome: null,
-  directory_join_mode: null,
-  channel_notices: [],
-  forums: true,
-  rules: null,
-};
+});
 
 const wrap = (node: ReactNode) =>
   render(
@@ -160,7 +107,6 @@ const wrap = (node: ReactNode) =>
   );
 
 async function renderList() {
-  const noop = () => {};
   const screen = await wrap(
     <>
       <button type="button">davor</button>
@@ -169,16 +115,7 @@ async function renderList() {
         rows={sidebarRows(server)}
         activeChannelId="wohnzimmer"
         voiceChannelId={null}
-        liveChannels={{}}
-        manageChannels={false}
-        onEditChannel={noop}
-        onDuplicateChannel={() => {}}
-        onCreateChannel={noop}
-        onEditCategory={noop}
-        onOpenProfile={noop}
-        onSetStatus={noop}
-        onChannelNotifications={noop}
-        onCategoryNotifications={noop}
+        {...quietList}
       />
     </>,
   );
@@ -252,7 +189,6 @@ describe("empty channel list", () => {
   };
 
   async function renderEmpty(manageChannels: boolean) {
-    const noop = () => {};
     const onCreateChannel = vi.fn();
     const screen = await wrap(
       <ChannelList
@@ -260,16 +196,9 @@ describe("empty channel list", () => {
         rows={sidebarRows(empty)}
         activeChannelId={undefined}
         voiceChannelId={null}
-        liveChannels={{}}
+        {...quietList}
         manageChannels={manageChannels}
-        onEditChannel={noop}
-        onDuplicateChannel={() => {}}
         onCreateChannel={onCreateChannel}
-        onEditCategory={noop}
-        onOpenProfile={noop}
-        onSetStatus={noop}
-        onChannelNotifications={noop}
-        onCategoryNotifications={noop}
       />,
     );
     return { screen, onCreateChannel };
@@ -288,7 +217,7 @@ describe("empty channel list", () => {
   it("tells a member there is nothing for them, without the button", async () => {
     const { screen } = await renderEmpty(false);
     await expect
-      .element(screen.getByText("Für dich gibt es hier noch keine Kanäle."))
+      .element(screen.getByText("Noch keine Kanäle für dich."))
       .toBeInTheDocument();
     expect(screen.getByRole("button").query()).toBeNull();
   });
