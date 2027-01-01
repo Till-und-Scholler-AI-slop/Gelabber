@@ -79,7 +79,7 @@ Server (env-configurable, defaults shown) — `backend/api/src/config.rs:20-25,8
 | media ticket TTL | `MEDIA_TICKET_TTL_SECS` | 30 s | | `config.rs:89` |
 | outbound queue | — | 1024 frames | overflow closes the socket (client reconnects/resyncs) | `hub.rs:28-36,105-112` |
 | catch-up buffer | — | 128 live events buffered across topics while subscribing; overflow closes socket | `hub/fanout.rs:8,226-235` |
-| frame budget | `API_RATE_WS_FRAMES_PER_MIN`, `API_RATE_WS_FRAMES_BURST` | 1200/min, burst 300 | client frames per socket; past it the server stops reading until it refills (§2) | `limits.rs` (`WS_FRAMES`), `gateway/budget.rs` |
+| frame budget | `API_RATE_WS_FRAMES_PER_MIN`, `API_RATE_WS_FRAMES_BURST` | 1200/min, burst 300 | client frames per socket, a `u` and most `s` count a sixteenth (v0.34); past it the server stops reading until it refills (§2) | `limits.rs` (`WS_FRAMES`), `gateway/budget.rs` |
 | typing budget | `API_RATE_WS_TYPING_PER_MIN`, `API_RATE_WS_TYPING_BURST` | 30/min, burst 10 | `y` frames per socket; past it they are dropped | `limits.rs` (`WS_TYPING`) |
 | signal budget | `API_RATE_WS_SIG_PER_MIN`, `API_RATE_WS_SIG_BURST` | 120/min, burst 20 | `sig` frames per socket; past it they wait like other frames | `limits.rs` (`WS_SIG`) |
 | presence budget | `API_RATE_WS_PRESENCE_PER_MIN`, `API_RATE_WS_PRESENCE_BURST` | 30/min, burst 10 | `p` frames per socket; past it they wait like other frames | `limits.rs` (`WS_PRESENCE`) |
@@ -226,7 +226,10 @@ session expiry (throttled) — `conn.rs:122-129,165-168,247-273`. A heartbeat do
 **Frame budget (v0.13, GEL-55).** Every message a socket sends (text, ping,
 pong, binary) spends a token of its frame budget, `sig` frames also one of
 the signal budget (`vst` frames too), `p` frames one of the presence budget, `y` frames one of
-the typing budget (defaults and env in §1.2). Over the frame, signal or
+the typing budget (defaults and env in §1.2). From v0.34 (GEL-1110) a `u`, and
+an `s` that shares the access check of the one before it (§2.2) and replays no
+events, spend a sixteenth of a token, so that changing between servers of many
+channels does not hold up the frames behind it. Over the frame, signal or
 presence budget the server holds the frame and reads nothing more from the
 socket until the budget refills: the client's sends back up in TCP, in
 order, and none is lost. A `y` over the typing budget is dropped. There is
