@@ -16,6 +16,7 @@
 //! Those frames are not mixed into `op: "e"`.
 
 mod budget;
+mod checks;
 mod conn;
 pub mod delivery;
 mod hub;

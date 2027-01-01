@@ -2650,7 +2650,9 @@ INSERT INTO channel_members (channel_id, user_id)
 /// SQL functions say channel by channel and server by server.
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn access_read_at_once_is_what_the_functions_say(pool: PgPool) {
-    use gelabber_api::servers::membership::{ChannelAccess, channel_access, revisions};
+    use gelabber_api::servers::membership::{
+        ChannelAccess, channel_access, channel_access_of_pairs, members_revisions, revisions,
+    };
     type Revision = (Uuid, chrono::DateTime<chrono::Utc>, i32);
     let mut answers = std::collections::HashMap::<(bool, bool), usize>::new();
     let mut held_back = 0;
@@ -2678,9 +2680,24 @@ async fn access_read_at_once_is_what_the_functions_say(pool: PgPool) {
         let mut channels = all(&mut tx, "channels").await;
         // A channel that is gone.
         channels.push(Uuid::new_v4());
+        let pairs = users.iter().flat_map(|u| channels.iter().map(|c| (*u, *c)));
+        let (pair_users, pair_channels): (Vec<Uuid>, Vec<Uuid>) = pairs.unzip();
+        let together = channel_access_of_pairs(&mut *tx, &pair_channels, &pair_users);
+        let mut together = together.await.unwrap();
+        together.sort_by_key(|(user, channel)| (*user, channel.id));
+        let mut together = together.into_iter();
+        let mut members = std::collections::HashMap::new();
+        for server in &servers {
+            let found = members_revisions(&mut *tx, *server, &users).await.unwrap();
+            members.extend(
+                found
+                    .into_iter()
+                    .map(|(user, held)| ((user, *server), held)),
+            );
+        }
         for user in users {
             let expected: Vec<ChannelAccess> = sqlx::query_as(
-                "SELECT id, channel_visible_to(id, $1) AS sees, channel_talks_to(id, $1) AS talks \
+                "SELECT id, server_id, channel_visible_to(id, $1) AS sees, channel_talks_to(id, $1) AS talks \
                  FROM channels ORDER BY id",
             )
             .bind(user)
@@ -2690,6 +2707,10 @@ async fn access_read_at_once_is_what_the_functions_say(pool: PgPool) {
             let mut got = channel_access(&mut *tx, user, &channels).await.unwrap();
             got.sort_by_key(|channel| channel.id);
             assert_eq!(got, expected, "round {round}, user {user}");
+            for channel in &expected {
+                let all = Some((user, *channel));
+                assert_eq!(together.next(), all, "round {round}, everyone at once");
+            }
             for channel in &expected {
                 *answers.entry((channel.sees, channel.talks)).or_default() += 1;
             }
@@ -2718,8 +2739,16 @@ async fn access_read_at_once_is_what_the_functions_say(pool: PgPool) {
                 .collect();
             got.sort_unstable();
             assert_eq!(got, expected, "round {round}, user {user}");
+            let all = members.iter().filter(|((member, _), _)| *member == user);
+            let mut all: Vec<Revision> = all.map(|((_, s), (at, bits))| (*s, *at, *bits)).collect();
+            all.sort_unstable();
+            assert_eq!(
+                all, expected,
+                "round {round}, user {user}, everyone at once"
+            );
             held_back += expected.iter().filter(|(.., bits)| bits & 4 == 0).count();
         }
+        assert_eq!(together.next(), None, "round {round}");
         tx.rollback().await.unwrap();
     }
     // Every answer came up often: the servers are neither all open nor all shut.

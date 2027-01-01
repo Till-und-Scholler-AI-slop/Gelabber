@@ -324,6 +324,19 @@ pub async fn reload(db: &PgPool, id: Uuid) -> Result<User, ApiError> {
         .ok_or_else(|| ApiError::Internal(format!("user {id} vanished mid-request")))
 }
 
+/// The sessions whose hash is `$hash` and that are live, with their accounts.
+macro_rules! live_sql {
+    ($hash:literal) => {
+        concat!(
+            "SELECT s.token_hash, s.user_id FROM sessions s JOIN users u ON u.id = s.user_id \
+             WHERE s.expires_at > now() AND u.disabled_at IS NULL \
+                 AND u.deactivated_at IS NULL AND u.deleted_at IS NULL \
+                 AND s.token_hash ",
+            $hash
+        )
+    };
+}
+
 /// The exact session that authorized a long-lived connection or media ticket.
 /// The cookie itself never leaves the extractor.
 #[derive(Debug, Clone)]
@@ -391,18 +404,31 @@ impl CurrentSession {
         if let Some(server_id) = self.bot {
             return crate::bots::lock_row(db, &self.hash, server_id).await;
         }
-        Ok(sqlx::query_scalar(
-            "SELECT s.token_hash FROM sessions s JOIN users u ON u.id = s.user_id \
-             WHERE s.token_hash = $1 AND s.user_id = $2 AND s.expires_at > now() \
-                 AND u.disabled_at IS NULL AND u.deactivated_at IS NULL \
-                 AND u.deleted_at IS NULL \
-             FOR SHARE OF s",
-        )
+        Ok(sqlx::query_as::<_, (Vec<u8>, Uuid)>(concat!(
+            live_sql!("= $1"),
+            " AND s.user_id = $2 FOR SHARE OF s"
+        ))
         .bind(&self.hash)
         .bind(self.user.id)
         .fetch_optional(db)
-        .await?)
+        .await?
+        .map(|(hash, _)| hash))
     }
+}
+
+/// Those of the sessions `hashes` that are live, each with its account: what
+/// [`CurrentSession::lock_live`] asks, without the lock. Sessions of people
+/// only.
+pub(crate) async fn live(
+    db: &mut sqlx::PgConnection,
+    hashes: &[&[u8]],
+) -> Result<std::collections::HashSet<(Vec<u8>, Uuid)>, ApiError> {
+    Ok(sqlx::query_as::<_, (Vec<u8>, Uuid)>(live_sql!("= ANY($1)"))
+        .bind(hashes)
+        .fetch_all(db)
+        .await?
+        .into_iter()
+        .collect())
 }
 
 impl FromRequestParts<AppState> for CurrentSession {

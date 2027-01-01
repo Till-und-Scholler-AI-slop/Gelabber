@@ -78,6 +78,8 @@ pub struct AppState {
     /// How long a typing stop waits for the message it comes with
     /// ([`STOP_WAIT`]).
     pub ws_stop_wait: Duration,
+    /// `Config::ws_shared_checks`.
+    pub ws_shared_checks: bool,
     pub ice_servers: Vec<IceServer>,
     pub turn_auth_secret: Option<String>,
     pub turn_cred_ttl: Duration,
@@ -478,6 +480,7 @@ impl AppState {
             ws_offline_wait: OFFLINE_WAIT,
             ws_replay_deadline: REPLAY_DEADLINE,
             ws_stop_wait: STOP_WAIT,
+            ws_shared_checks: config.ws_shared_checks,
             ice_servers: config.ice_servers.clone(),
             turn_auth_secret: config.turn_auth_secret.clone(),
             turn_cred_ttl: config.turn_cred_ttl,
