@@ -6251,6 +6251,39 @@ describe("GEL-290: a call is an intention that outlives interruptions", () => {
   });
 });
 
+describe("GEL-1106: the media server restarts", () => {
+  afterEach(() => {
+    resetVoiceForTests();
+    resetVoiceRoster();
+    resetMediaSettingsForTests();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("looks for it every second, one try at a time, and is back with the first that answers", async () => {
+    let down = false;
+    const f = install({ refuseMedia: () => down });
+    joinVoice(LOUNGE);
+    await until(() => expect(f.peers[0]?.audio).toBeTruthy());
+    f.peers[0]!.setTransportState("send", "connected");
+    f.peers[0]!.setTransportState("recv", "connected");
+    const before = f.ticketCalls();
+    down = true;
+    f.closeMedia();
+    // At 0.25, 0.75, 1.75 and 2.75 s.
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(f.ticketCalls() - before).toBe(4);
+    down = false;
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(f.ticketCalls() - before).toBe(5);
+    expect(f.peers[1]?.audio).toBeTruthy();
+    expect(useVoice.getState()).toMatchObject({
+      status: "joined",
+      connection: "connected",
+    });
+  });
+});
+
 describe("GEL-304: a call moved to another device of the account", () => {
   const MOVED: AccountFrame = { op: "vm", s: "srv", c: "elsewhere" };
 
