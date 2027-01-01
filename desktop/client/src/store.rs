@@ -1300,6 +1300,14 @@ impl State {
         }
     }
 
+    /// A message of mine, with the server's answer.
+    pub fn apply_sent(&mut self, message: Message) {
+        if let Some(channel) = self.channels.get_mut(&message.channel_id) {
+            channel.note_answer(&message);
+        }
+        self.apply_message(message);
+    }
+
     /// A message from a REST answer or a create/edit event. Histories not
     /// loaded yet stay untouched: opening fetches them.
     pub fn apply_message(&mut self, message: Message) {
@@ -1367,10 +1375,11 @@ impl State {
                     if let Some(typers) = self.typing.get_mut(&message.channel_id) {
                         typers.remove(&message.author.id);
                     }
-                    if event.t == EventKind::E
-                        && let Some(history) = self.channels.get_mut(&message.channel_id)
-                    {
-                        history.note_edit(&message);
+                    if let Some(history) = self.channels.get_mut(&message.channel_id) {
+                        match event.t {
+                            EventKind::E => history.note_edit(&message),
+                            _ => history.note_event(&message),
+                        }
                     }
                     self.apply_message(message);
                 }

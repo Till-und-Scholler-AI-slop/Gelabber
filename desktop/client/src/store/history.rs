@@ -33,6 +33,9 @@ pub struct ChannelMessages {
     /// The newest message held when events were last missed: one up to it
     /// that a page read since then lacks was deleted.
     pub(super) heard: Option<(Timestamp, Uuid)>,
+    /// The newest row before those the server answered me with, until their
+    /// own events come: what was missed in between is not known yet.
+    pub(super) answered: Option<(Timestamp, Uuid)>,
     /// How often events were missed, for a page asked for before that.
     pub(crate) gaps: u64,
     /// The last read mark was not saved ("Lesestatus nicht gespeichert.").
@@ -406,7 +409,23 @@ impl ChannelMessages {
         self.unsure = self.heard;
         if self.joined.is_none() {
             // No row: earlier than any message.
-            self.joined = Some(self.newest().unwrap_or_default());
+            self.joined = Some(self.answered.or(self.newest()).unwrap_or_default());
+        }
+        self.answered = None;
+    }
+
+    /// A message of mine comes with the answer, ahead of its event.
+    pub(super) fn note_answer(&mut self, message: &Message) {
+        let newest = self.newest();
+        if Some(message.order_key()) > newest {
+            self.answered.get_or_insert(newest.unwrap_or_default());
+        }
+    }
+
+    /// An event brings `message`; all before it came too.
+    pub(super) fn note_event(&mut self, message: &Message) {
+        if Some(message.order_key()) >= self.newest() {
+            self.answered = None;
         }
     }
 

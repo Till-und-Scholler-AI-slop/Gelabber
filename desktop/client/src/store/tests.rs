@@ -3089,3 +3089,34 @@ fn a_late_newest_page_hides_no_hole() {
     c.merge_latest(more(rows(20..=25)));
     assert_eq!(orders(&c.messages), (40..=45).collect::<Vec<_>>());
 }
+
+/// Messages were missed, then I wrote one, and only then the client hears
+/// that some are missing: mine does not hide the hole above it.
+#[test]
+fn a_message_of_mine_hides_no_hole_of_missed_events() {
+    let mut s = State::default();
+    s.channel_mut(id(100)).replace(page(rows(1..=3)));
+    s.apply_sent(message(9, 90, 0));
+    s.events_missed(None);
+    let c = s.channel_mut(id(100));
+    c.merge_latest(more(rows(6..=9)));
+    assert_eq!(orders(&c.messages), [6, 7, 8, 9]);
+    assert!(c.has_more);
+}
+
+/// Its own event says that nothing was missed before it.
+#[test]
+fn a_message_of_mine_joins_the_rows_with_its_event() {
+    let mut s = State::default();
+    s.channel_mut(id(100)).replace(page(rows(1..=3)));
+    s.apply_sent(message(9, 90, 0));
+    let mine = serde_json::json!(message(9, 90, 0));
+    s.apply_event(&EventFrame {
+        c: Some(id(100)),
+        ..server_event(EventKind::C, Some(id(9)), mine)
+    });
+    s.events_missed(None);
+    let c = s.channel_mut(id(100));
+    c.merge_latest(more(rows(9..=12)));
+    assert_eq!(orders(&c.messages), [1, 2, 3, 9, 10, 11, 12]);
+}
