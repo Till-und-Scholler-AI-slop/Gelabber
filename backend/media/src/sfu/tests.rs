@@ -1575,6 +1575,39 @@ async fn a_sender_hears_when_no_viewer_takes_its_full_layer_and_when_one_does() 
     f.viewer.revoke(&f.sfu).await;
 }
 
+/// GEL-1084: the sender's line got slower, its full layer dried up.
+#[tokio::test]
+async fn viewers_get_half_of_a_camera_while_its_full_layer_is_dry() {
+    let f = layer_fixture().await;
+    let camera = f.video.publication.clone();
+    let preferred = || {
+        let layers = f.video.consumer.resource.with(|c| c.preferred_layers());
+        layers.flatten().map(|l| l.spatial_layer)
+    };
+    f.ready(&f.video).await;
+    f.prefer(&f.video, None).await.unwrap();
+    assert_eq!(preferred(), Some(2));
+    assert_eq!(camera.packets(&f.room.engine).await, Some((0, 0)));
+
+    f.room.full_layer_dry(&camera, true).await;
+    assert_eq!(preferred(), Some(1));
+    // Asked for again, or smaller, meanwhile.
+    f.viewer_peer.line.forget();
+    f.prefer(&f.video, None).await.unwrap();
+    assert_eq!(preferred(), Some(1));
+    f.prefer(&f.video, Some(0)).await.unwrap();
+    f.room.full_layer_dry(&camera, true).await;
+    assert_eq!(preferred(), Some(0));
+    f.viewer_peer.line.forget();
+    f.prefer(&f.video, None).await.unwrap();
+    assert_eq!(preferred(), Some(1));
+
+    f.viewer_peer.line.forget();
+    f.room.full_layer_dry(&camera, false).await;
+    assert_eq!(preferred(), Some(2));
+    f.leave().await;
+}
+
 /// GEL-489's layer probe on a real viewer transport of a real worker.
 #[tokio::test]
 async fn a_layer_probe_caps_a_real_viewer_transport_and_lifts_the_cap() {
