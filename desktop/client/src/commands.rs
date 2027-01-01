@@ -319,6 +319,8 @@ mod tests_polls;
 #[cfg(test)]
 mod tests_rail;
 #[cfg(test)]
+mod tests_random_history;
+#[cfg(test)]
 mod tests_shared;
 #[cfg(test)]
 mod tests_whiteboard;
