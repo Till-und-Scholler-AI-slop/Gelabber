@@ -1,5 +1,10 @@
 [
   {
+    "version": "0.34.0",
+    "de": "Gelabber sieht neu aus: kurze Menüs, acht Bereiche in den Einstellungen mit einer Suche, und Suche, Angepinntes, Medien und Links stehen in einer Spalte neben dem Chat. Erwähnungen, Ungelesenes, Gespeichertes und Geplantes findest du zusammen im Posteingang. Ein Kanal mit vielen ungelesenen Nachrichten öffnet jetzt bei der ersten, die du noch nicht kennst, und ein Knopf bringt dich zur neuesten. Wechselst du das Netz, kommen Nachrichten und Anrufe nach wenigen Sekunden von selbst zurück.",
+    "en": "Gelabber has a new look: short menus, eight areas in the settings with a search, and search, pins, media and links in one column beside the chat. Mentions, unread, saved and scheduled messages are together in the inbox. A channel with many unread messages now opens at the first one you have not seen, and a button takes you to the newest. When you change networks, messages and calls come back by themselves within a few seconds."
+  },
+  {
     "version": "0.33.0",
     "de": "Diese Version behebt kleine Fehler rund um Foren, Bots und Inhaltswarnungen. Wenn du @everyone und @here ignorierst, meldet dir ein Forenbeitrag, dem du folgst, so eine Nachricht nicht mehr als Erwähnung. In der Web-App siehst du den Titel eines Beitrags hinter einer Inhaltswarnung erst, wenn du den Hinweis bestätigt hast, auch bei gespeicherten Nachrichten und beim Weiterleiten.",
     "en": "This version fixes small errors around forums, bots and content warnings. If you ignore @everyone and @here, a forum post you follow no longer reports such a message as a mention. In the web app you see the title of a post behind a content warning only once you have confirmed the notice, also in saved messages and when forwarding."
