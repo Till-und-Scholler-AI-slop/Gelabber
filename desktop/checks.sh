@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The desktop checks of .agents/toolkit.json (the pre-push hook, queue
-# workers): desktop/checks.sh lint|test|build, from the repository root.
+# The desktop checks of .agents/toolkit.json (the pre-push hook):
+# desktop/checks.sh lint|test|build, from the repository root.
 #
 # macOS has no native media core (libwebrtc, desktop/native), so there the
 # checks leave out what links it: the tests of gelabber-media-core, gelabber

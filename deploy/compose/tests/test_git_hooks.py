@@ -134,6 +134,30 @@ class Changed(unittest.TestCase):
         self.assertEqual(hook.changed(self.repo, 'origin/v1', [(head, gone)]), {'web/a.ts'})
 
 
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.repo = Path(self.tmp.name)
+        git(self.repo, 'init', '-q', '-b', 'main')
+        self.head = commit(self.repo, 'README')
+        self.remote('main')
+        git(self.repo, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def remote(self, branch):
+        git(self.repo, 'update-ref', f'refs/remotes/origin/{branch}', self.head)
+
+    def test_a_new_branch_is_compared_with_the_newest_version_branch(self):
+        for branch in ('v0.9', 'v0.10', 'vendor'):
+            self.remote(branch)
+        self.assertEqual(hook.base_ref(self.repo), 'origin/v0.10')
+
+    def test_without_a_version_branch_the_default_branch_is_the_base(self):
+        self.assertEqual(hook.base_ref(self.repo), 'origin/main')
+
+
 class Run(unittest.TestCase):
     """The hook as git runs it, in a repository with a package."""
 
@@ -143,7 +167,6 @@ class Run(unittest.TestCase):
         git(self.repo, 'init', '-q', '-b', 'v1')
         (self.repo / '.agents').mkdir()
         (self.repo / '.agents/toolkit.json').write_text(json.dumps({
-            'queue': {'baseBranch': 'v1'},
             'packages': {'web': {'path': 'web', 'commands': {
                 'lint': 'test -f web/ok', 'test': 'echo tested; echo "pre-push: left out the slow ones"'}}}}))
         self.base = commit(self.repo, 'README')

@@ -9,7 +9,7 @@ Skip once: git push --no-verify
 The checks run on the working tree, so it must hold the pushed commit:
 HEAD, without uncommitted changes to tracked files. A branch that was
 pushed before is checked for the packages its new commits change; a new
-branch for those it changes against the base branch. At most
+branch for those it changes against the development line. At most
 GELABBER_HOOK_SLOTS (default 3) of these runs check at once on one machine,
 each from its own worktree; the others wait for a free slot.
 
@@ -53,10 +53,12 @@ def config(root):
     return found
 
 
-def base_ref(root, cfg):
-    branch = cfg.get('queue', {}).get('baseBranch')
-    if branch:
-        return f'origin/{branch}'
+def base_ref(root):
+    """The development line: the newest origin/v* branch, as AGENTS.md says."""
+    line = git(root, 'for-each-ref', '--sort=-version:refname', '--count=1',
+               '--format=%(refname:short)', 'refs/remotes/origin/v[0-9]*').strip()
+    if line:
+        return line
     try:
         return git(root, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD').strip()
     except subprocess.CalledProcessError:
@@ -144,7 +146,7 @@ def main():
     updates = pushed(sys.stdin.read().splitlines())
     if not updates:
         return 0
-    todo, skipped = steps(cfg, changed(root, base_ref(root, cfg), updates))
+    todo, skipped = steps(cfg, changed(root, base_ref(root), updates))
     for package in skipped:
         print(f'pre-push: skipped {package}', file=sys.stderr)
     if not todo:
